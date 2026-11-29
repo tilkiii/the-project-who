@@ -6,9 +6,10 @@ Generates tailored communications calibrated to target rhetoric with adversarial
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from who.config import call_llm
+from who.harvest.social_context_ingestor import load_cultural_signals
 from who.utils.logger import get_logger
 
 logger = get_logger("who.engine.composer")
@@ -42,6 +43,28 @@ class Composer:
         epistemic = features.get("epistemic_markers", {})
         cal_ratio = epistemic.get("epistemic_calibration_ratio", 1.0)
 
+        cultural_signals = load_cultural_signals(self.dirs.vault_dir)
+        cultural_hooks: List[str] = []
+        seen_hooks = set()
+        raw_hooks = (
+            list(cultural_signals.get("cultural_themes", [])[:4])
+            + [a.get("name", "") for a in cultural_signals.get("top_artists", [])[:3]]
+            + [g.get("name", "") for g in cultural_signals.get("top_genres", [])[:3]]
+        )
+        for hook in raw_hooks:
+            h_clean = str(hook).strip()
+            if h_clean and h_clean.lower() not in seen_hooks:
+                seen_hooks.add(h_clean.lower())
+                cultural_hooks.append(h_clean)
+            if len(cultural_hooks) >= 4:
+                break
+
+        cultural_cue_line = (
+            f"- Cultural resonance cues (optional subtle tone context): {', '.join(cultural_hooks)}\n"
+            if cultural_hooks
+            else ""
+        )
+
         # Step 1: Initial Draft Generation
         draft_prompt = (
             f"Write an outreach message/email to {self.target_name}.\n"
@@ -49,7 +72,8 @@ class Composer:
             f"ADDITIONAL CONTEXT: {context or 'Direct professional engagement'}\n"
             f"TARGET RHETORIC PROFILE:\n"
             f"- Characteristic terms to resonate with: {', '.join(terms[:5])}\n"
-            f"- Epistemic style: {'High uncertainty calibration and empirical rigor' if cal_ratio > 1.0 else 'Direct, decisive and focused'}\n\n"
+            f"- Epistemic style: {'High uncertainty calibration and empirical rigor' if cal_ratio > 1.0 else 'Direct, decisive and focused'}\n"
+            f"{cultural_cue_line}\n"
             "Produce a compelling, concise outreach letter in the same language as the GOAL."
         )
 
@@ -86,4 +110,5 @@ class Composer:
             "adversarial_rejection_analysis": adversarial_critique,
             "optimized_final_pitch": final_outreach,
             "calibrated_terms_used": terms[:5],
+            "cultural_hooks_used": cultural_hooks,
         }

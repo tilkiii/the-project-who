@@ -27,6 +27,37 @@ from who.vault.mindset_profiler import MindsetProfiler
 from who.vault.vector_embedder import VectorEmbedder
 
 
+def _parse_doc_metadata(fpath: Path, content: str) -> dict:
+    """Extract visibility and source_type from YAML frontmatter or filename conventions."""
+    vis = ""
+    src_type = ""
+    fm_match = re.match(r"^---\s*\n(.*?)\n---", content, re.DOTALL)
+    if fm_match:
+        for raw_ln in fm_match.group(1).splitlines():
+            if ":" not in raw_ln:
+                continue
+            k, v = raw_ln.split(":", 1)
+            k_low = k.strip().lower()
+            if k_low == "visibility":
+                vis = v.strip().lower()
+            elif k_low == "source_type":
+                src_type = v.strip().lower()
+
+    if not vis:
+        if fpath.name.startswith("dialogue_"):
+            vis = "private_dialogue"
+        elif fpath.name.startswith(("social_", "web_")) or src_type in (
+            "web_article",
+            "rss_entry",
+            "social_public_text",
+            "social_visual_caption",
+        ):
+            vis = "public_persona"
+        else:
+            vis = "unspecified"
+    return {"visibility": vis, "source_type": src_type or "document"}
+
+
 def learn(
     target: str = typer.Option(..., "--target", "-t", help="Target individual name"),
 ) -> None:
@@ -49,7 +80,14 @@ def learn(
     for df in doc_files:
         try:
             content = df.read_text(encoding="utf-8")
-            docs.append({"content": content, "source_id": df.name})
+            meta = _parse_doc_metadata(df, content)
+            docs.append({
+                "content": content,
+                "file_name": df.name,
+                "source_id": df.name,
+                "visibility": meta["visibility"],
+                "source_type": meta["source_type"],
+            })
             texts.append(content)
         except Exception:
             pass
@@ -118,6 +156,12 @@ def learn(
         table.add_row(
             "CAPS Contextual Plasticity",
             f"Plasticity={caps.get('contextual_plasticity_index', 0.0)} across {len(caps.get('if_then_signatures', []))} IF-THEN domains"
+        )
+    pub_priv = features.get("public_vs_private_divergence", {})
+    if pub_priv.get("available"):
+        table.add_row(
+            "Public vs. Private Persona",
+            f"Δ={pub_priv.get('divergence_index')} ({pub_priv.get('verdict')})"
         )
     if chron:
         table.add_row(
@@ -254,7 +298,14 @@ def build_vault(
     for df in doc_files:
         try:
             content = df.read_text(encoding="utf-8")
-            documents.append({"content": content, "file_name": df.name, "source_id": df.name})
+            meta = _parse_doc_metadata(df, content)
+            documents.append({
+                "content": content,
+                "file_name": df.name,
+                "source_id": df.name,
+                "visibility": meta["visibility"],
+                "source_type": meta["source_type"],
+            })
             body_no_fm = re.sub(r"^---\s*\n.*?\n---\s*", "", content, flags=re.DOTALL)
             for raw_line in body_no_fm.split("\n"):
                 line = raw_line.strip()

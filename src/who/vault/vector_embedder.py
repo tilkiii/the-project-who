@@ -61,6 +61,8 @@ class VectorEmbedder:
             source_id = doc.get("source_url") or doc.get("file_name") or doc.get("source_id") or f"doc_{idx}"
             content = doc.get("content", "")
 
+            visibility = str(doc.get("visibility") or "public")
+
             # Chunk document
             chunks = chunk_text(
                 content,
@@ -70,7 +72,7 @@ class VectorEmbedder:
                     "source_id": str(source_id),
                     "source_type": str(source_type),
                     "speaker": str(speaker),
-                    "visibility": "public",
+                    "visibility": visibility,
                     "target_name": self.target_name,
                 },
             )
@@ -92,7 +94,7 @@ class VectorEmbedder:
                         "source_id": str(source_id),
                         "source_type": str(source_type),
                         "speaker": str(speaker),
-                        "visibility": "public",
+                        "visibility": visibility,
                         "target_name": self.target_name,
                     },
                 }

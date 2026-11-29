@@ -19,6 +19,7 @@ from who.harvest.media_harvester import MediaHarvester
 from who.harvest.ocr_processor import OCRProcessor
 from who.harvest.web_harvester import WebHarvester
 from who.harvest.live_monitor import LiveMonitor
+from who.harvest.social_context_ingestor import SocialContextIngestor
 from who.harvest.social_osint import SocialOSINTHunter
 from who.utils.logger import console, print_banner
 from who.utils.text_cleaner import sanitize_slug
@@ -30,6 +31,17 @@ def harvest(
     docs_dir: Optional[str] = typer.Option(None, "--docs-dir", "-d", help="Directory containing PDFs, DOCX, PPTX, or images"),
     chat_logs: Optional[str] = typer.Option(None, "--chat-logs", "-c", help="Path to chat export (.txt, .json, .vtt)"),
     target_alias: Optional[str] = typer.Option(None, "--target-alias", "-a", help="Target alias for dialogue attribution"),
+    social_dir: Optional[str] = typer.Option(
+        None,
+        "--social-dir",
+        "-s",
+        help="Directory containing manual social exports (Instagram/X JSON/text/screenshots, Spotify CSV/text)",
+    ),
+    spotify_urls: Optional[str] = typer.Option(
+        None,
+        "--spotify-urls",
+        help="Comma-separated public Spotify playlist URLs (stored isolated in vault/cultural_signals.json)",
+    ),
     author_papers: bool = typer.Option(
         False,
         "--author-papers",
@@ -107,8 +119,42 @@ def harvest(
         for p in pubs:
             harvested_records.append((f"Academic Publication: {p.get('title')}", "[green]✓ INGESTED[/green]"))
 
-    if not harvested_records and not list(dirs.raw_data_dir.glob("*.md")):
-        console.print("[yellow]No primary corpus documents were ingested. Provide --docs-dir, --urls, --chat-logs, or --author-papers.[/yellow]\n")
+    # 5. Manual Social Context & Spotify Cultural Signals (v1.1.0 - Zero Scraping)
+    if social_dir or spotify_urls:
+        social_ingestor = SocialContextIngestor(target, dirs)
+
+        if social_dir:
+            s_path = Path(social_dir)
+            if not s_path.exists() or not s_path.is_dir():
+                console.print(f"[bold red]Error:[/bold red] Social context directory not found: [cyan]{s_path}[/cyan]")
+                raise typer.Exit(1)
+            console.print(f"[*] Ingesting manual social artifacts from: {s_path}...")
+            s_results = social_ingestor.ingest_social_directory(s_path)
+            for sr in s_results:
+                status = sr.get("status", "FAILED")
+                label = sr.get("title") or sr.get("file_name") or sr.get("source") or "Social Asset"
+                kind = sr.get("source_type") or sr.get("platform") or "social"
+                if status == "OK":
+                    harvested_records.append((f"Social ({kind}): {label}", "[green]✓ INGESTED[/green]"))
+                elif status == "VISION_UNAVAILABLE":
+                    harvested_records.append((f"Social Visual ({kind}): {label}", "[yellow]! VISION_UNAVAILABLE[/yellow]"))
+                else:
+                    harvested_records.append((f"Social ({kind}): {label}", "[red]✗ FAILED[/red]"))
+
+        if spotify_urls:
+            sp_list = [u.strip() for u in spotify_urls.split(",") if u.strip()]
+            console.print(f"[*] Fetching {len(sp_list)} public Spotify playlist(s) (isolated to cultural_signals.json)...")
+            for sp_u in sp_list:
+                sp_res = social_ingestor.ingest_spotify_url(sp_u)
+                if sp_res.get("status") == "OK":
+                    title = sp_res.get("title") or sp_u
+                    count = sp_res.get("track_count", 0)
+                    harvested_records.append((f"Spotify Playlist ({count} tracks): {title}", "[green]✓ INGESTED[/green]"))
+                else:
+                    harvested_records.append((f"Spotify Playlist: {sp_u}", "[red]✗ FAILED[/red]"))
+
+    if not harvested_records and not list(dirs.raw_data_dir.glob("*.md")) and not (dirs.vault_dir / "cultural_signals.json").exists():
+        console.print("[yellow]No primary corpus documents were ingested. Provide --docs-dir, --urls, --chat-logs, --social-dir, --spotify-urls, or --author-papers.[/yellow]\n")
         return
 
     # Render summary table

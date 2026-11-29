@@ -13,6 +13,7 @@ import re
 from typing import Any, Dict, List, Optional
 
 from who import __version__
+from who.harvest.social_context_ingestor import load_cultural_signals
 from who.utils.logger import get_logger
 
 logger = get_logger("who.vault.mindset")
@@ -251,6 +252,48 @@ class MindsetProfiler:
             "Epistemic Manipulation Index: Not yet computed from corpus features (run 'who learn')."
         )
 
+        # 4. Public vs. Private Persona Divergence & Supporting Cultural Context
+        pub_priv = features.get("public_vs_private_divergence", {})
+        pub_priv_line = ""
+        if pub_priv.get("available"):
+            pub_priv_line = f"\n- **Public vs. Private Persona Divergence:** {pub_priv.get('summary')}"
+
+        cultural_signals = load_cultural_signals(self.vault_dir)
+        cultural_section = ""
+        if cultural_signals and (
+            cultural_signals.get("playlists") or cultural_signals.get("visual_showcase_observations")
+        ):
+            artists_str = ", ".join(
+                a.get("name", "") for a in cultural_signals.get("top_artists", [])[:6] if a.get("name")
+            ) or "None extracted"
+            genres_str = ", ".join(
+                g.get("name", "") for g in cultural_signals.get("top_genres", [])[:5] if g.get("name")
+            ) or "None specified"
+            themes_str = ", ".join(
+                str(t) for t in cultural_signals.get("cultural_themes", [])[:8] if t
+            ) or "None observed"
+            pl_count = len(cultural_signals.get("playlists", []))
+            vis_obs = cultural_signals.get("visual_showcase_observations", [])
+            vis_lines = "\n".join(
+                f"- **[{obs.get('platform', 'social')}] {obs.get('file_name', '')}:** "
+                f"Themes: {', '.join(obs.get('observed_themes', [])) or 'N/A'} | "
+                f"Presentation: {obs.get('presentation_style', 'N/A')}"
+                for obs in vis_obs[:5]
+            )
+            disclaimer = cultural_signals.get("scientific_disclaimer", "")
+            cultural_section = (
+                f"\n---\n\n"
+                f"## 9. Cultural & Visual Showcase Context (Supporting Signals)\n"
+                f"- **Playlists Ingested:** `{pl_count}` (`{cultural_signals.get('total_tracks_analyzed', 0)}` tracks isolated from speech corpus)\n"
+                f"- **Top Musical Artists:** {artists_str}\n"
+                f"- **Genres:** {genres_str}\n"
+                f"- **Observable Cultural Themes:** {themes_str}\n"
+            )
+            if vis_lines:
+                cultural_section += f"{vis_lines}\n"
+            if disclaimer:
+                cultural_section += f"\n> [!NOTE]\n> {disclaimer}\n"
+
         return f"""# Evidence-Based Cognitive & Mindset Profile: {self.target_name}
 *Generated on {timestamp} by who?? v{__version__}*
 
@@ -263,7 +306,7 @@ class MindsetProfiler:
 ## 1. Observed Reasoning Patterns
 - **Cognitive Stance:** The data suggests a plausible alignment with a **{cog_style}** reasoning architecture.
 - **Social & Interlocutor Orientation:** Observed corpus indicates a **{social}** communication mode.
-- **Epistemic Calibration Ratio:** `{cal_ratio}` (Ratio of tentative uncertainty qualifiers to rigid certainty assertions).
+- **Epistemic Calibration Ratio:** `{cal_ratio}` (Ratio of tentative uncertainty qualifiers to rigid certainty assertions).{pub_priv_line}
 
 ---
 
@@ -312,7 +355,7 @@ Direct primary evidence anchors:
   * "The data suggests a plausible alignment with [Pattern Y]..."
   * "Confidence Score: X% (Derived from [N] supporting primary quotes)"
 - **Forbidden Claims:** Deterministic assertions of intent, psychic certainty, ungrounded speculation.
-"""
+{cultural_section}"""
 
     def _generate_evidence_report(
         self,

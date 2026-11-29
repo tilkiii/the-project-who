@@ -43,6 +43,19 @@ class BaseLLMProvider(ABC):
         """Generate normalized vector embedding for the given text."""
         pass
 
+    def generate_with_image(
+        self,
+        prompt: str,
+        image_bytes: bytes,
+        mime_type: str = "image/png",
+        system_prompt: Optional[str] = None,
+        model: Optional[str] = None,
+        temperature: float = 0.2,
+        max_tokens: int = 1024,
+    ) -> str:
+        """Generate text from a multimodal prompt + image bytes when supported by the provider."""
+        raise NotImplementedError(f"Vision generation is not supported by provider '{self.provider_id}'.")
+
     def get_info(self) -> Dict[str, Any]:
         """Metadata for CLI status display."""
         return {

@@ -135,6 +135,20 @@ REVEALED_AUTONOMOUS_EXIT_MARKERS: Set[str] = {
     "reddetti", "reddettik", "çekildi", "veto", "iptal", "sonlandırdı", "sonlandırdık", "bloke",
 }
 
+POSITIVE_SENTIMENT_MARKERS: Set[str] = {
+    "great", "excellent", "superb", "constructive", "insightful", "promising", "breakthrough", "success", "effective", "valuable",
+    "amazing", "wonderful", "grateful", "happy", "love", "inspiring", "excited", "proud", "blessed",
+    "harika", "mükemmel", "mukemmel", "başarılı", "basarili", "faydalı", "faydali", "önemli", "onemli", "değerli", "degerli",
+    "mutlu", "harikulade", "ilham", "güzel", "guzel", "şahane", "sahane", "minnettar",
+}
+
+CRITICAL_SENTIMENT_MARKERS: Set[str] = {
+    "flawed", "erroneous", "inefficient", "risk", "failure", "deceptive", "critical", "vulnerable", "concern", "problem",
+    "broken", "useless", "skeptical", "doubt", "hate", "annoying", "ridiculous", "overhyped",
+    "hatalı", "hatali", "yanlış", "yanlis", "başarısız", "basarisiz", "risk", "tehlike", "sorun", "kriz", "çelişki", "celiski",
+    "saçma", "sacma", "berbat", "kötü", "kotu", "şüpheli", "supheli", "bozuk",
+}
+
 
 class FeatureExtractor:
     """Extracts quantitative linguistic, cognitive, Bayesian psychometric, and CAPS behavioral markers."""
@@ -399,17 +413,8 @@ class FeatureExtractor:
         causal_count = sum(1 for w in words if w in causal_lexicon)
 
         # 3. Emotional valence indicators (Clause-bounded negation-aware)
-        positive_lexicon = {
-            "great", "excellent", "superb", "constructive", "insightful", "promising", "breakthrough", "success", "effective", "valuable",
-            "harika", "mükemmel", "mukemmel", "başarılı", "basarili", "faydalı", "faydali", "önemli", "onemli", "değerli", "degerli"
-        }
-        critical_lexicon = {
-            "flawed", "erroneous", "inefficient", "risk", "failure", "deceptive", "critical", "vulnerable", "concern", "problem",
-            "hatalı", "hatali", "yanlış", "yanlis", "başarısız", "basarisiz", "risk", "tehlike", "sorun", "kriz", "çelişki", "celiski"
-        }
-
         pos_count, crit_count, valence_reversals = self._count_negation_aware_clauses(
-            clauses, positive_lexicon, critical_lexicon
+            clauses, POSITIVE_SENTIMENT_MARKERS, CRITICAL_SENTIMENT_MARKERS
         )
 
         # 4. Lexical diversity (Type-Token Ratio)
@@ -469,6 +474,9 @@ class FeatureExtractor:
         # 12. Conditional Commitments & Sacred-Value Red-Line Guard Extraction
         conditional_commitments = self._extract_conditional_commitments(sentences)
 
+        # 13. Channel-Aware Public Persona (IG/X/Web) vs. Private Dialogue (WhatsApp/DM) Divergence
+        public_vs_private = self._calculate_public_vs_private_divergence(documents)
+
         features = {
             "measurement_methodology": {
                 "signal_type": "LEXICAL_BEHAVIORAL_INDICATOR",
@@ -518,6 +526,7 @@ class FeatureExtractor:
             "caps_contextual_matrix": caps_matrix,
             "stated_vs_revealed_preference": preference_divergence,
             "conditional_commitments": conditional_commitments,
+            "public_vs_private_divergence": public_vs_private,
             "emotional_cadence": {
                 "positive_density": round((pos_count / total_words) * 1000, 2),
                 "critical_density": round((crit_count / total_words) * 1000, 2),
@@ -535,7 +544,7 @@ class FeatureExtractor:
             self.output_dir.mkdir(parents=True, exist_ok=True)
             out_file = self.output_dir / "features.json"
             with open(out_file, "w", encoding="utf-8") as f:
-                json.dump(features, f, indent=2, default=str)
+                json.dump(features, f, indent=2, default=str, ensure_ascii=False)
             logger.info(f"Saved behavioral signal features to {out_file}")
 
         return features
@@ -1177,6 +1186,165 @@ class FeatureExtractor:
             "rules": commitments[:8],
         }
 
+    @staticmethod
+    def _extract_target_body(text: str) -> str:
+        """Strip YAML frontmatter, diarization tags, PII markers, and interlocutor lines from raw text."""
+        body = re.sub(r"^---\s*\n.*?\n---\s*", "", text or "", flags=re.DOTALL)
+        kept: List[str] = []
+        for raw_line in body.splitlines():
+            line = raw_line.strip()
+            if not line or line.lower().startswith("# diarized dialogue:"):
+                continue
+            if "[INTERLOCUTOR_CONTEXT]" in line.upper():
+                continue
+            line = re.sub(r"^(?:\[[^\]]+\]\s*)*\[TARGET_PRIMARY\]:\s*", "", line)
+            line = re.sub(r"\[REDACTED_[A-Z_]+\]", " ", line).strip()
+            if line:
+                kept.append(line)
+        return "\n".join(kept)
+
+    def _compute_channel_profile(self, channel_text: str) -> Dict[str, Any]:
+        """Compute normalized style, sentiment, and calibration profile for a single visibility channel."""
+        words = _TOKEN_RE.findall(channel_text.lower())
+        word_count = len(words)
+        if word_count == 0:
+            return {
+                "word_count": 0,
+                "positive_per_1k": 0.0,
+                "critical_per_1k": 0.0,
+                "epistemic_calibration_ratio": 1.0,
+                "avg_sentence_length": 0.0,
+                "type_token_ratio": 0.0,
+            }
+        clauses = self._split_clauses(channel_text) or [words]
+        sentences = [s.strip() for s in re.split(r"[.!?]+", channel_text) if s.strip()]
+        sent_count = len(sentences) or 1
+
+        cert_cnt, tent_cnt, _ = self._count_negation_aware_clauses(clauses, CERTAINTY_MARKERS, TENTATIVE_MARKERS)
+        pos_cnt, crit_cnt, _ = self._count_negation_aware_clauses(clauses, POSITIVE_SENTIMENT_MARKERS, CRITICAL_SENTIMENT_MARKERS)
+
+        return {
+            "word_count": word_count,
+            "positive_per_1k": round((pos_cnt / word_count) * 1000.0, 2),
+            "critical_per_1k": round((crit_cnt / word_count) * 1000.0, 2),
+            "epistemic_calibration_ratio": round(tent_cnt / (cert_cnt or 1), 2),
+            "avg_sentence_length": round(word_count / sent_count, 2),
+            "type_token_ratio": round(len(set(words)) / word_count, 3),
+        }
+
+    def _calculate_public_vs_private_divergence(
+        self,
+        documents: Optional[List[Dict[str, Any]]],
+    ) -> Dict[str, Any]:
+        """
+        Quantify linguistic and framing divergence between Public Persona channels
+        (Instagram, Twitter/X, Web articles) and Private Dialogue channels (WhatsApp, Telegram, Email/DM).
+        """
+        if not documents:
+            return {
+                "available": False,
+                "public_word_count": 0,
+                "private_word_count": 0,
+                "divergence_index": None,
+                "verdict": "INSUFFICIENT_DUAL_CHANNEL_DATA",
+                "summary": "Provide both public social/web records and private dialogue logs to quantify Public Persona vs. Private Dialogue divergence.",
+            }
+
+        pub_texts: List[str] = []
+        priv_texts: List[str] = []
+
+        for doc in documents:
+            raw_content = str(doc.get("content") or "")
+            vis = str(doc.get("visibility") or "").strip().lower()
+            src_name = str(doc.get("file_name") or doc.get("source_id") or "").strip().lower()
+            src_type = str(doc.get("source_type") or "").strip().lower()
+
+            if not vis:
+                if src_name.startswith(("social_", "web_")) or src_type in (
+                    "web_article",
+                    "rss_entry",
+                    "social_public_text",
+                    "social_visual_caption",
+                ):
+                    vis = "public_persona"
+                elif src_name.startswith("dialogue_") or src_type in ("whatsapp", "telegram", "email_thread", "zoom_teams_vtt"):
+                    vis = "private_dialogue"
+
+            if vis in ("public_persona", "public") and (
+                src_name.startswith(("social_", "web_"))
+                or vis == "public_persona"
+            ):
+                clean_body = self._extract_target_body(raw_content)
+                if clean_body:
+                    pub_texts.append(clean_body)
+            elif vis in ("private_dialogue", "private"):
+                clean_body = self._extract_target_body(raw_content)
+                if clean_body:
+                    priv_texts.append(clean_body)
+
+        pub_profile = self._compute_channel_profile("\n".join(pub_texts))
+        priv_profile = self._compute_channel_profile("\n".join(priv_texts))
+
+        if pub_profile["word_count"] < 15 or priv_profile["word_count"] < 15:
+            return {
+                "available": False,
+                "public_word_count": pub_profile["word_count"],
+                "private_word_count": priv_profile["word_count"],
+                "divergence_index": None,
+                "verdict": "INSUFFICIENT_DUAL_CHANNEL_DATA",
+                "summary": "Provide both public social/web records and private dialogue logs to quantify Public Persona vs. Private Dialogue divergence.",
+            }
+
+        pos_delta = min(1.0, abs(pub_profile["positive_per_1k"] - priv_profile["positive_per_1k"]) / 40.0)
+        crit_delta = min(1.0, abs(priv_profile["critical_per_1k"] - pub_profile["critical_per_1k"]) / 40.0)
+        cal_delta = min(
+            1.0,
+            abs(pub_profile["epistemic_calibration_ratio"] - priv_profile["epistemic_calibration_ratio"]) / 2.5,
+        )
+        len_delta = min(
+            1.0,
+            abs(pub_profile["avg_sentence_length"] - priv_profile["avg_sentence_length"]) / 15.0,
+        )
+        div_idx = round(min(1.0, (pos_delta + crit_delta + cal_delta + len_delta) / 4.0), 3)
+
+        if div_idx >= 0.55:
+            verdict = "HIGH_PERSONA_SEPARATION"
+        elif div_idx >= 0.25:
+            verdict = "MODERATE_CONTEXTUAL_SHIFT"
+        else:
+            verdict = "CONSISTENT_CROSS_CHANNEL_VOICE"
+
+        tone_shift_note = (
+            "public persona displays higher positive polish while private dialogue shows sharper critical candor"
+            if (
+                pub_profile["positive_per_1k"] > priv_profile["positive_per_1k"]
+                and priv_profile["critical_per_1k"] > pub_profile["critical_per_1k"]
+            )
+            else (
+                "sentence cadence and sentiment framing vary noticeably across public and private contexts"
+                if div_idx >= 0.25
+                else "tone and epistemic calibration stay relatively aligned across public and private channels"
+            )
+        )
+        summary = (
+            f"Public vs. Private Persona ({verdict}, Δ={div_idx}): Observed across "
+            f"{pub_profile['word_count']} public words and {priv_profile['word_count']} private words; "
+            f"{tone_shift_note} (positivity {pub_profile['positive_per_1k']} vs {priv_profile['positive_per_1k']}/1k; "
+            f"criticality {pub_profile['critical_per_1k']} vs {priv_profile['critical_per_1k']}/1k; "
+            f"avg sentence {pub_profile['avg_sentence_length']} vs {priv_profile['avg_sentence_length']} words)."
+        )
+
+        return {
+            "available": True,
+            "public_word_count": pub_profile["word_count"],
+            "private_word_count": priv_profile["word_count"],
+            "divergence_index": div_idx,
+            "verdict": verdict,
+            "public_metrics": pub_profile,
+            "private_metrics": priv_profile,
+            "summary": summary,
+        }
+
     def _empty_feature_set(self) -> Dict[str, Any]:
         return {
             "measurement_methodology": {
@@ -1258,6 +1426,14 @@ class FeatureExtractor:
                 "conditional_count": 0,
                 "protected_concepts": [],
                 "rules": [],
+            },
+            "public_vs_private_divergence": {
+                "available": False,
+                "public_word_count": 0,
+                "private_word_count": 0,
+                "divergence_index": None,
+                "verdict": "INSUFFICIENT_DUAL_CHANNEL_DATA",
+                "summary": "Provide both public social/web records and private dialogue logs to quantify Public Persona vs. Private Dialogue divergence.",
             },
             "top_characteristic_terms": [],
         }

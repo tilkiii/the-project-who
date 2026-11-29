@@ -6,8 +6,9 @@ Uses httpx directly without external heavy dependencies.
 
 from __future__ import annotations
 
+import base64
 import os
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 import httpx
 
 from who.providers.base import BaseLLMProvider
@@ -101,6 +102,63 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
         messages.append({"role": "user", "content": prompt})
+
+        headers = {
+            "Content-Type": "application/json",
+            **self.extra_headers,
+        }
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+
+        payload = {
+            "model": target_model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+
+        with httpx.Client(timeout=45.0) as client:
+            resp = client.post(endpoint, json=payload, headers=headers)
+            resp.raise_for_status()
+            data = resp.json()
+            choices = data.get("choices", [])
+            if choices:
+                return choices[0].get("message", {}).get("content", "") or ""
+            return ""
+
+    def generate_with_image(
+        self,
+        prompt: str,
+        image_bytes: bytes,
+        mime_type: str = "image/png",
+        system_prompt: Optional[str] = None,
+        model: Optional[str] = None,
+        temperature: float = 0.2,
+        max_tokens: int = 1024,
+    ) -> str:
+        """Generate multimodal vision response via OpenAI-compatible Chat Completions image_url schema."""
+        api_key = self._get_api_key()
+        if self.requires_api_key and not api_key:
+            raise ValueError(f"API key missing for {self.display_name}. Set {self.env_keys[0]}.")
+
+        target_model = model or os.getenv(f"{self.provider_id.upper()}_MODEL", self.default_model)
+        if target_model.startswith(f"{self.provider_id}/"):
+            target_model = target_model[len(f"{self.provider_id}/"):]
+
+        base_url = self._get_base_url()
+        endpoint = f"{base_url}/chat/completions"
+
+        b64_img = base64.b64encode(image_bytes).decode("ascii")
+        messages: List[Dict[str, Any]] = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.append({
+            "role": "user",
+            "content": [
+                {"type": "text", "text": prompt},
+                {"type": "image_url", "image_url": {"url": f"data:{mime_type};base64,{b64_img}"}},
+            ],
+        })
 
         headers = {
             "Content-Type": "application/json",

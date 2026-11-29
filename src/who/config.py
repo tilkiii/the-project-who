@@ -191,6 +191,56 @@ def call_llm(
         )
 
 
+def call_llm_vision(
+    prompt: str,
+    image_path: Path | str,
+    system_prompt: Optional[str] = None,
+    model: Optional[str] = None,
+    temperature: float = 0.2,
+    max_tokens: int = 1024,
+    provider_id: Optional[str] = None,
+) -> Optional[str]:
+    """
+    Execute a multimodal Vision LLM call on a local image file.
+    Returns None cleanly when running in Offline mode or when the active provider fails/lacks vision support.
+    """
+    provider = provider_manager.get_provider(provider_id)
+    if provider.provider_id == "offline":
+        return None
+
+    img_file = Path(image_path)
+    if not img_file.exists() or not img_file.is_file():
+        return None
+
+    ext = img_file.suffix.lower()
+    mime_map = {
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
+        ".gif": "image/gif",
+    }
+    mime_type = mime_map.get(ext, "image/png")
+
+    try:
+        image_bytes = img_file.read_bytes()
+        return provider.generate_with_image(
+            prompt=prompt,
+            image_bytes=image_bytes,
+            mime_type=mime_type,
+            system_prompt=system_prompt,
+            model=model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+    except NotImplementedError:
+        logger.debug(f"Provider '{provider.display_name}' does not support vision queries.")
+        return None
+    except Exception as exc:
+        logger.warning(f"Vision query via '{provider.display_name}' failed for {img_file.name}: {exc}")
+        return None
+
+
 def get_embedding(text: str, model: Optional[str] = None, provider_id: Optional[str] = None) -> List[float]:
     """
     Generate normalized vector embeddings via the active provider (e.g. Gemini text-embedding-004,

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Dict
 
 from who.config import call_llm
+from who.harvest.social_context_ingestor import load_cultural_signals
 from who.utils.logger import get_logger
 
 logger = get_logger("who.engine.psych_insights")
@@ -107,8 +108,10 @@ class PsychInsights:
                 except Exception:
                     pass
 
-        # Epistemic manipulation index
+        # Epistemic manipulation index & Public vs. Private Persona divergence
         manipulation = features.get("epistemic_manipulation_index", {})
+        pub_priv = features.get("public_vs_private_divergence", {})
+        cultural_signals = load_cultural_signals(self.dirs.vault_dir)
 
         # 3. Load graph metrics (includes cognitive dissonance clusters)
         graph_metrics_file = self.dirs.vault_dir / "graph_metrics.json"
@@ -161,6 +164,18 @@ class PsychInsights:
             "Epistemic Manipulation Index: Not yet computed from corpus features (run 'who learn')."
         )
 
+        # d. Public vs. Private Persona Divergence
+        public_vs_private_stmt = pub_priv.get("summary") or (
+            "Public vs. Private Persona: Provide both public social/web records and private dialogue logs to quantify divergence."
+        )
+
+        cultural_cue = ""
+        if cultural_signals:
+            top_artists = [a.get("name", "") for a in cultural_signals.get("top_artists", [])[:4] if a.get("name")]
+            themes = [str(t) for t in cultural_signals.get("cultural_themes", [])[:4] if t]
+            if top_artists or themes:
+                cultural_cue = f"- Cultural Showcase Context (Supporting Only): artists={top_artists}, themes={themes}\n"
+
         system_prompt = (
             f"You are the Scientific Behavioral Intelligence Engine for {self.target_name}.\n"
             "STRICT EPISTEMIC STANDARD:\n"
@@ -178,6 +193,8 @@ class PsychInsights:
             f"- Cognitive Chronomics (Circadian Epistemic Shift): {json.dumps(chronomics.get('circadian_drift_summary', {}))}\n"
             f"- Epistemic Manipulation Index: {json.dumps(manipulation)}\n"
             f"- Graph-Driven Cognitive Dissonance Clusters: {json.dumps(top_dissonance_clusters[:2])}\n"
+            f"- Public vs. Private Persona Divergence: {public_vs_private_stmt}\n"
+            f"{cultural_cue}"
             f"- Primary Quotes: {json.dumps(quotes[:4])}\n\n"
             f"CANONICAL PSYCHOINFORMATIC FINDINGS:\n"
             f"- {chronomics_stmt}\n"
@@ -240,6 +257,34 @@ class PsychInsights:
                 f"- **{manipulation_stmt}**\n"
             )
 
+        if pub_priv.get("available") and "Public vs. Private Persona" not in report_content:
+            report_content += (
+                f"\n\n---\n\n### 🎭 Public Persona vs. Private Dialogue Divergence\n"
+                f"- **{public_vs_private_stmt}**\n"
+            )
+
+        if (
+            cultural_signals
+            and (
+                cultural_signals.get("playlists")
+                or cultural_signals.get("top_artists")
+                or cultural_signals.get("visual_showcase_observations")
+            )
+            and "Cultural & Visual Showcase Context" not in report_content
+        ):
+            artists_str = ", ".join(
+                a.get("name", "") for a in cultural_signals.get("top_artists", [])[:5] if a.get("name")
+            ) or "None"
+            themes_str = ", ".join(str(t) for t in cultural_signals.get("cultural_themes", [])[:6]) or "None"
+            disclaimer = cultural_signals.get("scientific_disclaimer", "")
+            report_content += (
+                f"\n\n---\n\n### 🎵 Cultural & Visual Showcase Context (Supporting Signals)\n"
+                f"- **Top Artists:** {artists_str}\n"
+                f"- **Observable Cultural Themes:** {themes_str}\n"
+            )
+            if disclaimer:
+                report_content += f"- *Methodological Note:* {disclaimer}\n"
+
         return {
             "target_name": self.target_name,
             "report_markdown": report_content,
@@ -248,12 +293,16 @@ class PsychInsights:
             "chronomics_statement": chronomics_stmt,
             "dissonance_statement": dissonance_stmt,
             "manipulation_statement": manipulation_stmt,
+            "public_vs_private_divergence": pub_priv,
+            "public_vs_private_statement": public_vs_private_stmt,
+            "cultural_signals": cultural_signals,
             "scientific_weights": list(calibrated_weights.values()),
             "agent_reasoning_items": agent_reasoning_items,
             "innovative_metrics": {
                 "chronomics": chronomics,
                 "cognitive_dissonance": dissonance,
                 "epistemic_manipulation": manipulation,
+                "public_vs_private_divergence": pub_priv,
             },
             "confidence_score": 0.88,
         }

@@ -16,6 +16,7 @@ from who.engine.explainability_engine import ExplainabilityEngine
 from who.engine.oracle import Oracle
 from who.engine.simulator import Simulator
 from who.engine.twin_chat import TwinChat
+from who.harvest.social_context_ingestor import load_cultural_signals
 from who.learn.autonomous_researcher import AutonomousAcademicResearcher
 from who.learn.scientific_referee import ScientificReferee
 from who.utils.text_cleaner import sanitize_slug
@@ -204,10 +205,14 @@ class CognitiveTwin:
         """
         return self.composer.compose_outreach(goal=goal, context=context)
 
+    def get_cultural_signals(self) -> Dict[str, Any]:
+        """Retrieve isolated cultural preferences and visual showcase observations from vault/cultural_signals.json."""
+        return load_cultural_signals(self.dirs.vault_dir)
+
     def get_profile(self) -> Dict[str, Any]:
         """
         Get target's comprehensive psychometric profile, CAPS matrix, stated vs revealed preferences,
-        empirical boundaries, active rules, and lore.
+        empirical boundaries, active rules, cultural signals, channel divergence, and lore.
         """
         profile: Dict[str, Any] = {
             "name": self.target_name,
@@ -221,6 +226,8 @@ class CognitiveTwin:
             "operational_rules": [],
             "character_lore": {},
             "mindset_summary": "",
+            "cultural_signals": {},
+            "public_vs_private_divergence": {},
         }
 
         # 1. Load generated mapping skills & psychometrics
@@ -257,6 +264,17 @@ class CognitiveTwin:
         if mindset_file.exists():
             try:
                 profile["mindset_summary"] = mindset_file.read_text(encoding="utf-8")
+            except Exception:
+                pass
+
+        # 4. Load isolated cultural signals & Public vs. Private Persona divergence
+        profile["cultural_signals"] = self.get_cultural_signals()
+        features_file = self.dirs.learned_skills_dir / "features.json"
+        if features_file.exists():
+            try:
+                with open(features_file, "r", encoding="utf-8") as f:
+                    feat_data = json.load(f)
+                profile["public_vs_private_divergence"] = feat_data.get("public_vs_private_divergence", {})
             except Exception:
                 pass
 

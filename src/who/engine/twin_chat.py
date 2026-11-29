@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional
 
 from who.config import call_llm
 from who.engine.evaluator import ProfileEvaluator
+from who.harvest.social_context_ingestor import load_cultural_signals
 from who.learn.feature_extractor import CAPS_CONTEXT_MARKERS
 from who.utils.logger import get_logger
 from who.utils.text_cleaner import is_boilerplate_or_junk
@@ -36,6 +37,7 @@ class TwinChat:
         self.character = self._load_character()
         self.mindset_summary = self._load_mindset()
         self.operational_rules = self._load_operational_rules()
+        self.cultural_signals = load_cultural_signals(self.dirs.vault_dir)
 
     INFORMAL_STYLE_MARKERS = (
         "küçük harf", "samimi", "gündelik", "casual", "informal",
@@ -181,6 +183,23 @@ class TwinChat:
                 "5. Behavioral Decision Boundaries (the subject's character.json style and real voice samples "
                 f"take precedence over generic corporate phrasing for tone, address, and diction):\n{rules_text}"
             )
+
+        if self.cultural_signals:
+            artists = [a.get("name", "") for a in self.cultural_signals.get("top_artists", [])[:5] if a.get("name")]
+            genres = [g.get("name", "") for g in self.cultural_signals.get("top_genres", [])[:4] if g.get("name")]
+            themes = [str(t) for t in self.cultural_signals.get("cultural_themes", [])[:5] if t]
+            bg_parts = []
+            if artists:
+                bg_parts.append(f"Music/Artists: {', '.join(artists)}")
+            if genres:
+                bg_parts.append(f"Genres: {', '.join(genres)}")
+            if themes:
+                bg_parts.append(f"Observable Themes: {', '.join(themes)}")
+            if bg_parts:
+                sections.append(
+                    "6. Cultural & Interest Background (supporting context only; use naturally when relevant):\n- "
+                    + " | ".join(bg_parts)
+                )
 
         return "\n".join(sections)
 

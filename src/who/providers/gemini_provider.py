@@ -6,6 +6,7 @@ Uses official google-genai SDK with resilient model-chain fallback.
 
 from __future__ import annotations
 
+import base64
 import os
 from typing import Any, Dict, List, Optional
 import httpx
@@ -146,6 +147,93 @@ class GeminiProvider(BaseLLMProvider):
                 logger.debug(f"Gemini REST fallback with model '{target_model}' error: {e}")
 
         raise RuntimeError("All Gemini candidate models failed to generate content.")
+
+    def generate_with_image(
+        self,
+        prompt: str,
+        image_bytes: bytes,
+        mime_type: str = "image/png",
+        system_prompt: Optional[str] = None,
+        model: Optional[str] = None,
+        temperature: float = 0.2,
+        max_tokens: int = 1024,
+    ) -> str:
+        """Generate observable analysis from a multimodal prompt and image bytes via Gemini."""
+        api_key = self._get_api_key()
+        if not api_key:
+            raise ValueError("GEMINI_API_KEY is not set.")
+
+        if self._client is None:
+            self._init_sdk()
+
+        preferred_model = model or os.getenv("GEMINI_MODEL", self.default_model)
+        if preferred_model.startswith("gemini/"):
+            preferred_model = preferred_model[len("gemini/"):]
+
+        trial_models = [preferred_model]
+        for m in CANDIDATE_GENERATION_MODELS:
+            if m not in trial_models:
+                trial_models.append(m)
+
+        # 1. Try google-genai SDK
+        if self._client is not None:
+            from google.genai import types
+            config_kwargs: Dict[str, Any] = {
+                "temperature": temperature,
+                "max_output_tokens": max_tokens,
+            }
+            if system_prompt:
+                config_kwargs["system_instruction"] = system_prompt
+            config = types.GenerateContentConfig(**config_kwargs)
+            image_part = types.Part.from_bytes(data=image_bytes, mime_type=mime_type)
+
+            for target_model in trial_models:
+                try:
+                    response = self._client.models.generate_content(
+                        model=target_model,
+                        contents=[prompt, image_part],
+                        config=config,
+                    )
+                    if response and hasattr(response, "text") and response.text:
+                        return response.text
+                except Exception as e:
+                    logger.debug(f"Gemini SDK vision generation with '{target_model}' error: {e}")
+
+        # 2. REST inlineData fallback
+        b64_img = base64.b64encode(image_bytes).decode("ascii")
+        for target_model in trial_models:
+            try:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{target_model}:generateContent?key={api_key}"
+                payload: Dict[str, Any] = {
+                    "contents": [
+                        {
+                            "parts": [
+                                {"text": prompt},
+                                {"inlineData": {"mimeType": mime_type, "data": b64_img}},
+                            ]
+                        }
+                    ],
+                    "generationConfig": {
+                        "temperature": temperature,
+                        "maxOutputTokens": max_tokens,
+                    },
+                }
+                if system_prompt:
+                    payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
+                with httpx.Client(timeout=30.0) as client:
+                    resp = client.post(url, json=payload)
+                    resp.raise_for_status()
+                    data = resp.json()
+                    candidates = data.get("candidates", [])
+                    if candidates:
+                        parts = candidates[0].get("content", {}).get("parts", [])
+                        out = "".join(p.get("text", "") for p in parts if "text" in p)
+                        if out:
+                            return out
+            except Exception as e:
+                logger.debug(f"Gemini REST vision fallback with '{target_model}' error: {e}")
+
+        raise RuntimeError("All Gemini candidate models failed to generate vision content.")
 
     def _generate_rest(
         self,

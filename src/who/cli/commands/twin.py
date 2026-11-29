@@ -137,9 +137,41 @@ def psych_insights(
         "Epistemic Manipulation Index",
         report.get("manipulation_statement", "Dogmatic and unsubstantiated absolutist framing tendency evaluated.")
     )
+    if report.get("public_vs_private_statement"):
+        table.add_row(
+            "Public vs. Private Persona",
+            report["public_vs_private_statement"],
+        )
 
     console.print(table)
     console.print()
+
+    cultural = report.get("cultural_signals") or {}
+    if cultural.get("playlists") or cultural.get("top_artists") or cultural.get("visual_showcase_observations"):
+        artists = ", ".join(a.get("name", "") for a in cultural.get("top_artists", [])[:6] if a.get("name")) or "None"
+        genres = ", ".join(g.get("name", "") for g in cultural.get("top_genres", [])[:5] if g.get("name")) or "None"
+        themes = ", ".join(str(t) for t in cultural.get("cultural_themes", [])[:8] if t) or "None"
+        vis_obs = cultural.get("visual_showcase_observations", [])
+        panel_lines = [
+            f"[bold white]Playlists Isolated:[/bold white] {len(cultural.get('playlists', []))} ({cultural.get('total_tracks_analyzed', 0)} tracks)",
+            f"[bold white]Top Artists:[/bold white] {artists}",
+            f"[bold white]Genres:[/bold white] {genres}",
+            f"[bold white]Observable Themes:[/bold white] {themes}",
+        ]
+        if vis_obs:
+            obs_summary = "; ".join(
+                f"{o.get('platform', 'social')}: {', '.join(o.get('observed_themes', []))}"
+                for o in vis_obs[:3]
+            )
+            panel_lines.append(f"[bold white]Visual Showcase Observations:[/bold white] {obs_summary}")
+        if cultural.get("scientific_disclaimer"):
+            panel_lines.append(f"[dim]{cultural['scientific_disclaimer']}[/dim]")
+        console.print(Panel(
+            "\n".join(panel_lines),
+            title="[bold cyan]Cultural & Showcase Context (Supporting Signals)[/bold cyan]",
+            border_style="blue",
+        ))
+        console.print()
 
     weights = report.get("scientific_weights", [])
     if weights:

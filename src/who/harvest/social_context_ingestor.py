@@ -1,0 +1,710 @@
+"""
+Manual social context & cultural signal ingestor for who?? v1.1.0.
+Handles user-supplied social exports (Instagram/X text, JSON, screenshots) and
+Spotify playlists (Exportify CSV, text tracklists, public playlist embed URLs)
+without brittle scraping and without polluting the speech corpus with song titles.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+import csv
+from datetime import datetime, timezone
+import hashlib
+import io
+import json
+from pathlib import Path
+import re
+from typing import Any, Dict, List, Optional
+from urllib.parse import quote_plus
+import httpx
+
+from who.config import call_llm_vision
+from who.harvest.ocr_processor import OCRProcessor
+from who.utils.logger import get_logger
+from who.utils.text_cleaner import clean_text, redact_pii, sanitize_slug
+
+logger = get_logger("who.harvest.social_context")
+
+CULTURAL_EPISTEMIC_DISCLAIMER = (
+    "Cultural preferences (music playlists, genres, and visual showcase themes) exhibit modest empirical "
+    "correlations with personality dimensions (typically r ~ 0.15-0.30 in Rentfrow & Gosling / Greenberg et al.). "
+    "Use strictly as supporting cultural context and Public Persona framing — never as diagnostic proof."
+)
+
+_THEME_STOPWORDS = {
+    "the", "and", "for", "with", "playlist", "mix", "songs", "music", "vibes",
+    "best", "top", "hits", "favorites", "spotify", "bir", "icin", "ile", "veya",
+}
+
+_VISION_SHOWCASE_PROMPT = (
+    "You are analyzing a user-supplied screenshot of a person's social media profile or post.\n"
+    "STRICT SCIENTIFIC RULES:\n"
+    "- Report ONLY directly observable visual themes, settings, hobbies, presentation style, and visible text.\n"
+    "- NEVER make clinical claims, psychological diagnoses, or invent hidden motives or numeric trait scores.\n"
+    "- Return ONLY valid JSON matching this exact schema:\n"
+    "{\n"
+    '  "platform": "instagram|twitter|spotify|linkedin|other",\n'
+    '  "observed_themes": ["string (2-6 concrete observable topics/settings, e.g. travel, coffee, books, architecture)"],\n'
+    '  "presentation_style": "concise factual description of public presentation style",\n'
+    '  "extracted_bio_or_captions": ["exact visible bio or post caption text lines, empty list if none readable"],\n'
+    '  "observable_summary": "1-2 factual sentences summarizing strictly what is visible on screen"\n'
+    "}"
+)
+
+
+def load_cultural_signals(vault_dir: Optional[Path]) -> Dict[str, Any]:
+    """Load vault/cultural_signals.json safely if it exists."""
+    if not vault_dir:
+        return {}
+    sig_file = Path(vault_dir) / "cultural_signals.json"
+    if not sig_file.exists():
+        return {}
+    try:
+        data = json.loads(sig_file.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception as exc:
+        logger.debug(f"Could not read cultural_signals.json: {exc}")
+        return {}
+
+
+class SocialContextIngestor:
+    """
+    Ingests manual social artifacts into two isolated destinations:
+    - Spotify playlists & Vision showcase themes -> vault/cultural_signals.json
+    - Public posts, bios, captions -> raw_data/social_*.md (visibility: public_persona)
+    """
+
+    def __init__(self, target_name: str, target_dirs: Any):
+        self.target_name = target_name
+        self.dirs = target_dirs
+        self.cultural_file = Path(target_dirs.vault_dir) / "cultural_signals.json"
+
+    # ------------------------------------------------------------------
+    # Platform & File Classification Helpers
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _infer_platform(path_or_name: Path | str, explicit: Optional[str] = None) -> str:
+        if explicit and explicit.strip():
+            return explicit.strip().lower()
+        name_low = Path(path_or_name).stem.lower()
+        if any(k in name_low for k in ("instagram", "insta", "ig_", "_ig")):
+            return "instagram"
+        if any(k in name_low for k in ("twitter", "tweet", "x_posts", "x_bio")):
+            return "twitter"
+        if "linkedin" in name_low:
+            return "linkedin"
+        if "threads" in name_low:
+            return "threads"
+        if "spotify" in name_low:
+            return "spotify"
+        return "social_public"
+
+    @staticmethod
+    def _extract_spotify_playlist_id(url: str) -> Optional[str]:
+        raw = (url or "").strip()
+        m_uri = re.match(r"^spotify:playlist:([A-Za-z0-9]+)$", raw)
+        if m_uri:
+            return m_uri.group(1)
+        m_url = re.search(r"open\.spotify\.com/(?:embed/|intl-[^/]+/)?playlist/([A-Za-z0-9]+)", raw)
+        return m_url.group(1) if m_url else None
+
+    @staticmethod
+    def _parse_artist_track_line(line: str) -> Optional[Dict[str, str]]:
+        cleaned = re.sub(r"^\s*\d+[.)]\s*", "", line.strip())
+        if not cleaned or cleaned.startswith("#"):
+            return None
+        for sep in (" - ", " — ", " – "):
+            if sep in cleaned:
+                artist_part, title_part = cleaned.split(sep, 1)
+                artist = artist_part.strip()
+                title = title_part.strip()
+                if artist and title:
+                    return {"artist": artist, "title": title, "genre": ""}
+        return None
+
+    @staticmethod
+    def _looks_like_spotify_json(data: Any) -> bool:
+        if isinstance(data, dict):
+            if any(k in data for k in ("trackList", "playlist_name")):
+                return True
+            cand = data.get("tracks") or data.get("items")
+            if isinstance(cand, list) and cand:
+                data = cand
+            elif isinstance(cand, dict) and isinstance(cand.get("items"), list):
+                data = cand["items"]
+            else:
+                return False
+        if isinstance(data, list) and data and isinstance(data[0], dict):
+            first = data[0]
+            if isinstance(first.get("track"), dict):
+                return True
+            has_artist = any(k in first for k in ("artist", "artists", "artistName", "artist_name", "Artist Name(s)", "subtitle"))
+            has_track = any(k in first for k in ("title", "track", "trackName", "track_name", "Track Name", "name"))
+            return has_artist and has_track
+        return False
+
+    # ------------------------------------------------------------------
+    # Cultural Signals Persistence (vault/cultural_signals.json)
+    # ------------------------------------------------------------------
+
+    def _load_or_init_signals(self) -> Dict[str, Any]:
+        existing = load_cultural_signals(self.dirs.vault_dir)
+        if existing:
+            existing.setdefault("playlists", [])
+            existing.setdefault("visual_showcase_observations", [])
+            return existing
+        return {
+            "target_name": self.target_name,
+            "epistemic_framing": "SUPPORTING_CULTURAL_CONTEXT_ONLY",
+            "scientific_disclaimer": CULTURAL_EPISTEMIC_DISCLAIMER,
+            "total_tracks_analyzed": 0,
+            "top_artists": [],
+            "top_genres": [],
+            "cultural_themes": [],
+            "playlists": [],
+            "visual_showcase_observations": [],
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+
+    def _recompute_aggregates_and_save(self, payload: Dict[str, Any]) -> None:
+        artist_counts: Counter[str] = Counter()
+        genre_counts: Counter[str] = Counter()
+        theme_counts: Counter[str] = Counter()
+        total_tracks = 0
+
+        for pl in payload.get("playlists", []):
+            tracks = pl.get("tracks", [])
+            total_tracks += int(pl.get("track_count", len(tracks)))
+            for tr in tracks:
+                for art in re.split(r"\s*[,;&]\s*", str(tr.get("artist", ""))):
+                    art_clean = art.strip()
+                    if art_clean:
+                        artist_counts[art_clean] += 1
+                for gen in re.split(r"\s*[,;]\s*", str(tr.get("genre", ""))):
+                    gen_clean = gen.strip().lower()
+                    if gen_clean:
+                        genre_counts[gen_clean] += 1
+            for kw in pl.get("theme_keywords", []):
+                kw_clean = str(kw).strip().lower()
+                if kw_clean:
+                    theme_counts[kw_clean] += 1
+
+        for obs in payload.get("visual_showcase_observations", []):
+            for th in obs.get("observed_themes", []):
+                th_clean = str(th).strip().lower()
+                if th_clean:
+                    theme_counts[th_clean] += 2
+
+        payload["total_tracks_analyzed"] = total_tracks
+        payload["top_artists"] = [
+            {"name": name, "mentions": cnt} for name, cnt in artist_counts.most_common(12)
+        ]
+        payload["top_genres"] = [
+            {"name": name, "mentions": cnt} for name, cnt in genre_counts.most_common(10)
+        ]
+        payload["cultural_themes"] = [theme for theme, _ in theme_counts.most_common(12)]
+        payload["epistemic_framing"] = "SUPPORTING_CULTURAL_CONTEXT_ONLY"
+        payload["scientific_disclaimer"] = CULTURAL_EPISTEMIC_DISCLAIMER
+        payload["updated_at"] = datetime.now(timezone.utc).isoformat()
+
+        self.cultural_file.parent.mkdir(parents=True, exist_ok=True)
+        self.cultural_file.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    def _upsert_playlist_record(
+        self,
+        title: str,
+        source: str,
+        source_type: str,
+        tracks: List[Dict[str, str]],
+    ) -> Dict[str, Any]:
+        clean_title = clean_text(title) or Path(source).stem
+        theme_kws = [
+            w for w in re.findall(r"\b[^\W\d_]{3,}\b", clean_title.replace("İ", "i").lower(), re.UNICODE)
+            if w not in _THEME_STOPWORDS
+        ][:8]
+
+        record = {
+            "title": clean_title,
+            "source": str(source),
+            "source_type": source_type,
+            "track_count": len(tracks),
+            "theme_keywords": theme_kws,
+            "tracks": tracks[:100],
+            "ingested_at": datetime.now(timezone.utc).isoformat(),
+        }
+
+        payload = self._load_or_init_signals()
+        playlists = [p for p in payload.get("playlists", []) if p.get("source") != record["source"]]
+        playlists.append(record)
+        payload["playlists"] = playlists
+        self._recompute_aggregates_and_save(payload)
+
+        logger.info(f"Stored Spotify cultural signal '{clean_title}' ({len(tracks)} tracks) into {self.cultural_file}")
+        return {
+            "status": "OK",
+            "title": clean_title,
+            "source": str(source),
+            "source_type": source_type,
+            "track_count": len(tracks),
+        }
+
+    # ------------------------------------------------------------------
+    # 1. Spotify Playlist URL & Manual File Ingestion
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _find_spotify_embed_entity(obj: Any) -> Dict[str, Any]:
+        """Recursively search Next.js __NEXT_DATA__ payload for Spotify playlist entity + trackList."""
+        if isinstance(obj, dict):
+            if isinstance(obj.get("trackList"), list) and ("name" in obj or "title" in obj):
+                return obj
+            for val in obj.values():
+                found = SocialContextIngestor._find_spotify_embed_entity(val)
+                if found:
+                    return found
+        elif isinstance(obj, list):
+            for item in obj:
+                found = SocialContextIngestor._find_spotify_embed_entity(item)
+                if found:
+                    return found
+        return {}
+
+    def ingest_spotify_url(self, url: str) -> Dict[str, Any]:
+        """Fetch public Spotify playlist metadata/tracklist via Spotify embed/oEmbed JSON without login scraping."""
+        playlist_id = self._extract_spotify_playlist_id(url)
+        if not playlist_id:
+            return {
+                "status": "FAILED",
+                "source": url,
+                "source_type": "spotify_playlist_url",
+                "reason": "Invalid Spotify playlist URL (expected open.spotify.com/playlist/<id>).",
+            }
+
+        embed_url = f"https://open.spotify.com/embed/playlist/{playlist_id}"
+        headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+        playlist_title = ""
+        tracks: List[Dict[str, str]] = []
+
+        try:
+            with httpx.Client(timeout=10.0, follow_redirects=True, headers=headers) as client:
+                resp = client.get(embed_url)
+                if resp.status_code == 200:
+                    m_next = re.search(
+                        r'<script[^>]*id=["\']__NEXT_DATA__["\'][^>]*>(.*?)</script>',
+                        resp.text,
+                        re.DOTALL | re.IGNORECASE,
+                    )
+                    if m_next:
+                        next_data = json.loads(m_next.group(1))
+                        entity = self._find_spotify_embed_entity(next_data)
+                        playlist_title = str(entity.get("name") or entity.get("title") or "").strip()
+                        for tr in entity.get("trackList", []):
+                            if not isinstance(tr, dict):
+                                continue
+                            track_name = str(tr.get("title") or "").strip()
+                            artist_name = str(tr.get("subtitle") or "").replace("\xa0", " ").strip()
+                            if track_name or artist_name:
+                                tracks.append({"artist": artist_name, "title": track_name, "genre": ""})
+
+                if not playlist_title:
+                    oembed_url = f"https://open.spotify.com/oembed?url={quote_plus(f'https://open.spotify.com/playlist/{playlist_id}')}"
+                    oe_resp = client.get(oembed_url)
+                    if oe_resp.status_code == 200:
+                        playlist_title = str(oe_resp.json().get("title") or "").strip()
+        except Exception as exc:
+            logger.warning(f"Spotify public embed lookup failed for {url}: {exc}")
+            return {
+                "status": "FAILED",
+                "source": url,
+                "source_type": "spotify_playlist_url",
+                "reason": str(exc),
+            }
+
+        if not playlist_title and not tracks:
+            return {
+                "status": "FAILED",
+                "source": url,
+                "source_type": "spotify_playlist_url",
+                "reason": "Playlist is private, removed, or yielded no public track metadata.",
+            }
+
+        return self._upsert_playlist_record(
+            title=playlist_title or f"Spotify Playlist {playlist_id}",
+            source=url,
+            source_type="spotify_playlist_url",
+            tracks=tracks,
+        )
+
+    def ingest_spotify_file(self, file_path: Path | str) -> Dict[str, Any]:
+        """Ingest Exportify CSV, Spotify JSON tracklist, or 'Artist - Track' text file into cultural_signals.json."""
+        path = Path(file_path)
+        if not path.exists() or not path.is_file():
+            raise FileNotFoundError(f"Spotify file not found: {path}")
+
+        suffix = path.suffix.lower()
+        tracks: List[Dict[str, str]] = []
+        playlist_title = path.stem.replace("_", " ").strip()
+
+        if suffix == ".csv":
+            raw_csv = path.read_text(encoding="utf-8-sig", errors="replace")
+            reader = csv.DictReader(io.StringIO(raw_csv))
+            for row in reader:
+                norm = {str(k).strip().lower(): str(v).strip() for k, v in row.items() if k is not None and v is not None}
+                title = (
+                    norm.get("track name")
+                    or norm.get("track")
+                    or norm.get("title")
+                    or norm.get("name")
+                    or norm.get("song")
+                    or ""
+                )
+                artist = (
+                    norm.get("artist name(s)")
+                    or norm.get("artist name")
+                    or norm.get("artists")
+                    or norm.get("artist")
+                    or ""
+                )
+                genre = (
+                    norm.get("genres")
+                    or norm.get("artist genres")
+                    or norm.get("genre")
+                    or ""
+                )
+                if title or artist:
+                    tracks.append({"artist": artist, "title": title, "genre": genre})
+        elif suffix == ".json":
+            data = json.loads(path.read_text(encoding="utf-8-sig", errors="replace"))
+            raw_items: List[Any] = []
+            if isinstance(data, dict):
+                playlist_title = str(data.get("name") or data.get("playlist_name") or playlist_title)
+                cand = data.get("trackList") or data.get("tracks") or data.get("items") or []
+                if isinstance(cand, dict):
+                    cand = cand.get("items", [])
+                if isinstance(cand, list):
+                    raw_items = cand
+            elif isinstance(data, list):
+                raw_items = data
+
+            for item in raw_items:
+                if not isinstance(item, dict):
+                    continue
+                inner = item.get("track") if isinstance(item.get("track"), dict) else item
+                raw_track_field = inner.get("track") if isinstance(inner.get("track"), str) else ""
+                title = str(
+                    inner.get("title")
+                    or inner.get("trackName")
+                    or inner.get("track_name")
+                    or inner.get("Track Name")
+                    or raw_track_field
+                    or inner.get("name")
+                    or ""
+                ).strip()
+                art_val = (
+                    inner.get("artist")
+                    or inner.get("artistName")
+                    or inner.get("artist_name")
+                    or inner.get("Artist Name(s)")
+                    or inner.get("subtitle")
+                    or inner.get("artists")
+                )
+                if isinstance(art_val, list):
+                    artist = ", ".join(
+                        str(a.get("name", a) if isinstance(a, dict) else a).strip()
+                        for a in art_val
+                        if a
+                    )
+                else:
+                    artist = str(art_val or "").strip()
+                gen_val = inner.get("genres") or inner.get("genre") or ""
+                if isinstance(gen_val, list):
+                    genre = ", ".join(str(g).strip() for g in gen_val if g)
+                else:
+                    genre = str(gen_val).strip()
+                if title or artist:
+                    tracks.append({"artist": artist, "title": title, "genre": genre})
+        else:
+            raw_txt = path.read_text(encoding="utf-8-sig", errors="replace")
+            for raw_line in raw_txt.splitlines():
+                stripped = raw_line.strip()
+                if stripped.lower().startswith(("# playlist:", "playlist:")):
+                    playlist_title = stripped.split(":", 1)[1].strip() or playlist_title
+                    continue
+                parsed = self._parse_artist_track_line(stripped)
+                if parsed:
+                    tracks.append(parsed)
+
+        if not tracks:
+            return {
+                "status": "EXTRACTION_FAILED",
+                "source": str(path.name),
+                "source_type": "spotify_playlist_file",
+                "reason": "No tracks detected in Spotify export file.",
+            }
+
+        return self._upsert_playlist_record(
+            title=playlist_title,
+            source=str(path.name),
+            source_type="spotify_playlist_file",
+            tracks=tracks,
+        )
+
+    # ------------------------------------------------------------------
+    # 2. Manual Public Social Text Ingestion (visibility: public_persona)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _extract_json_social_posts(data: Any) -> List[str]:
+        posts: List[str] = []
+        if isinstance(data, dict):
+            bio = data.get("bio") or data.get("description")
+            if isinstance(bio, str) and bio.strip():
+                posts.append(f"Bio: {bio.strip()}")
+            for key in ("posts", "tweets", "captions", "items", "entries", "data"):
+                val = data.get(key)
+                if isinstance(val, list):
+                    posts.extend(SocialContextIngestor._extract_json_social_posts(val))
+            for key in ("full_text", "text", "caption", "content", "body"):
+                val = data.get(key)
+                if isinstance(val, str) and val.strip():
+                    posts.append(val.strip())
+        elif isinstance(data, list):
+            for item in data:
+                if isinstance(item, str) and item.strip():
+                    posts.append(item.strip())
+                elif isinstance(item, dict):
+                    posts.extend(SocialContextIngestor._extract_json_social_posts(item))
+        return posts
+
+    def ingest_social_text_file(
+        self,
+        file_path: Path | str,
+        platform: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Ingest user-supplied Twitter/X or Instagram posts/bio text into raw_data with public_persona visibility."""
+        path = Path(file_path)
+        if not path.exists() or not path.is_file():
+            raise FileNotFoundError(f"Social text file not found: {path}")
+
+        plat = self._infer_platform(path, platform)
+        if path.suffix.lower() == ".json":
+            try:
+                parsed = json.loads(path.read_text(encoding="utf-8-sig", errors="replace"))
+                extracted = self._extract_json_social_posts(parsed)
+                raw_content = "\n\n".join(extracted)
+            except Exception as exc:
+                logger.warning(f"Failed parsing JSON social export {path.name}: {exc}")
+                raw_content = ""
+        else:
+            raw_content = path.read_text(encoding="utf-8-sig", errors="replace")
+
+        cleaned = redact_pii(clean_text(raw_content))
+        if not cleaned:
+            return {
+                "status": "EXTRACTION_FAILED",
+                "file_name": path.name,
+                "platform": plat,
+                "source_type": "social_public_text",
+                "visibility": "public_persona",
+                "content": "",
+            }
+
+        self.dirs.raw_data_dir.mkdir(parents=True, exist_ok=True)
+        h = hashlib.md5(path.name.encode("utf-8")).hexdigest()[:10]
+        safe_stem = sanitize_slug(path.stem)[:40] or "post"
+        out_path = Path(self.dirs.raw_data_dir) / f"social_{h}_{safe_stem}.md"
+        out_path.write_text(
+            (
+                f"---\n"
+                f"file_name: {path.name}\n"
+                f"platform: {plat}\n"
+                f"source_type: social_public_text\n"
+                f"visibility: public_persona\n"
+                f"---\n\n"
+                f"{cleaned}\n"
+            ),
+            encoding="utf-8",
+        )
+        logger.info(f"Ingested public_persona social text from '{path.name}' -> {out_path.name}")
+        return {
+            "status": "OK",
+            "file_name": path.name,
+            "platform": plat,
+            "source_type": "social_public_text",
+            "visibility": "public_persona",
+            "output_file": out_path.name,
+            "content": cleaned,
+        }
+
+    # ------------------------------------------------------------------
+    # 3. Visual Social Screenshots (Vision LLM + Honest Offline Fallback)
+    # ------------------------------------------------------------------
+
+    def ingest_social_screenshot(
+        self,
+        image_path: Path | str,
+        platform: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Analyze social screenshot via Vision LLM (observable themes/captions only) with OCR-only fallback."""
+        path = Path(image_path)
+        if not path.exists() or not path.is_file():
+            raise FileNotFoundError(f"Social screenshot not found: {path}")
+
+        inferred_platform = self._infer_platform(path, platform)
+        raw_vision = call_llm_vision(
+            prompt=f"Analyze this social media screenshot (hint: {inferred_platform}) and return the strict JSON summary.",
+            image_path=path,
+            system_prompt=_VISION_SHOWCASE_PROMPT,
+            temperature=0.1,
+        )
+
+        if raw_vision:
+            json_match = re.search(r"\{.*\}", raw_vision, re.DOTALL)
+            if json_match:
+                try:
+                    parsed = json.loads(json_match.group(0))
+                    obs_themes = [str(t).strip() for t in parsed.get("observed_themes", []) if str(t).strip()][:8]
+                    style = str(parsed.get("presentation_style") or "").strip()
+                    captions = [
+                        redact_pii(clean_text(str(c)))
+                        for c in parsed.get("extracted_bio_or_captions", [])
+                        if str(c).strip()
+                    ]
+                    captions = [c for c in captions if c]
+                    summary = clean_text(str(parsed.get("observable_summary") or ""))
+                    detected_plat = str(parsed.get("platform") or inferred_platform).strip().lower()
+
+                    obs_record = {
+                        "file_name": path.name,
+                        "platform": detected_plat,
+                        "observed_themes": obs_themes,
+                        "presentation_style": style,
+                        "extracted_bio_or_captions": captions,
+                        "observable_summary": summary,
+                        "analyzed_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                    payload = self._load_or_init_signals()
+                    existing_obs = [
+                        o for o in payload.get("visual_showcase_observations", [])
+                        if o.get("file_name") != path.name
+                    ]
+                    existing_obs.append(obs_record)
+                    payload["visual_showcase_observations"] = existing_obs
+                    self._recompute_aggregates_and_save(payload)
+
+                    captions_joined = "\n\n".join(captions).strip()
+                    if len(captions_joined) >= 20:
+                        self.dirs.raw_data_dir.mkdir(parents=True, exist_ok=True)
+                        h = hashlib.md5(path.name.encode("utf-8")).hexdigest()[:10]
+                        safe_stem = sanitize_slug(path.stem)[:35] or "visual"
+                        vis_md = Path(self.dirs.raw_data_dir) / f"social_visual_{h}_{safe_stem}.md"
+                        vis_md.write_text(
+                            (
+                                f"---\n"
+                                f"file_name: {path.name}\n"
+                                f"platform: {detected_plat}\n"
+                                f"source_type: social_visual_caption\n"
+                                f"visibility: public_persona\n"
+                                f"---\n\n"
+                                f"{captions_joined}\n"
+                            ),
+                            encoding="utf-8",
+                        )
+
+                    return {
+                        "status": "OK",
+                        "mode": "vision",
+                        "file_name": path.name,
+                        "platform": detected_plat,
+                        "observed_themes": obs_themes,
+                        "captions_count": len(captions),
+                    }
+                except Exception as exc:
+                    logger.warning(f"Failed parsing Vision JSON for {path.name}: {exc}")
+
+        # Fallback: local OCR only if OCR backend exists (zero placeholder fabrication)
+        try:
+            ocr_res = OCRProcessor(output_dir=None).extract_text_from_image(path)
+            ocr_text = redact_pii(clean_text(ocr_res.get("content", "")))
+            if ocr_res.get("ocr_available") and ocr_text:
+                self.dirs.raw_data_dir.mkdir(parents=True, exist_ok=True)
+                h = hashlib.md5(path.name.encode("utf-8")).hexdigest()[:10]
+                safe_stem = sanitize_slug(path.stem)[:35] or "visual"
+                vis_md = Path(self.dirs.raw_data_dir) / f"social_visual_{h}_{safe_stem}.md"
+                vis_md.write_text(
+                    (
+                        f"---\n"
+                        f"file_name: {path.name}\n"
+                        f"platform: {inferred_platform}\n"
+                        f"source_type: social_visual_caption\n"
+                        f"visibility: public_persona\n"
+                        f"---\n\n"
+                        f"{ocr_text}\n"
+                    ),
+                    encoding="utf-8",
+                )
+                return {
+                    "status": "OK",
+                    "mode": "ocr_only",
+                    "file_name": path.name,
+                    "platform": inferred_platform,
+                }
+        except Exception as exc:
+            logger.debug(f"OCR fallback note for {path.name}: {exc}")
+
+        return {
+            "status": "VISION_UNAVAILABLE",
+            "file_name": path.name,
+            "platform": inferred_platform,
+            "reason": "Configure GEMINI_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY (or local OCR) to analyze social screenshots.",
+        }
+
+    # ------------------------------------------------------------------
+    # 4. Drop-Folder Auto-Router
+    # ------------------------------------------------------------------
+
+    def ingest_social_directory(self, social_dir: Path | str) -> List[Dict[str, Any]]:
+        """Auto-route user-supplied social files (Spotify CSV/txt/JSON, IG/X text/JSON, screenshots) from a directory."""
+        directory = Path(social_dir)
+        if not directory.exists() or not directory.is_dir():
+            logger.warning(f"Social directory does not exist: {social_dir}")
+            return []
+
+        image_exts = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+        text_exts = {".txt", ".md"}
+        results: List[Dict[str, Any]] = []
+
+        for fpath in sorted(directory.rglob("*")):
+            if not fpath.is_file():
+                continue
+            ext = fpath.suffix.lower()
+            try:
+                if ext == ".csv":
+                    results.append(self.ingest_spotify_file(fpath))
+                elif ext in image_exts:
+                    results.append(self.ingest_social_screenshot(fpath))
+                elif ext == ".json":
+                    try:
+                        parsed = json.loads(fpath.read_text(encoding="utf-8-sig", errors="replace"))
+                    except Exception:
+                        parsed = None
+                    if self._looks_like_spotify_json(parsed) or any(k in fpath.stem.lower() for k in ("spotify", "playlist")):
+                        results.append(self.ingest_spotify_file(fpath))
+                    else:
+                        results.append(self.ingest_social_text_file(fpath))
+                elif ext in text_exts:
+                    raw = fpath.read_text(encoding="utf-8-sig", errors="replace")
+                    lines = [ln.strip() for ln in raw.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+                    track_hits = sum(1 for ln in lines if self._parse_artist_track_line(ln) is not None)
+                    name_hint = any(k in fpath.stem.lower() for k in ("spotify", "playlist", "music"))
+                    if name_hint or (len(lines) >= 2 and (track_hits / len(lines)) >= 0.5):
+                        results.append(self.ingest_spotify_file(fpath))
+                    else:
+                        results.append(self.ingest_social_text_file(fpath))
+            except Exception as exc:
+                logger.error(f"Failed ingesting social asset '{fpath.name}': {exc}")
+                results.append({"status": "FAILED", "file_name": fpath.name, "reason": str(exc)})
+
+        return results
