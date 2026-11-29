@@ -6,7 +6,7 @@ between daytime and nocturnal windows.
 
 from __future__ import annotations
 
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 import json
 from pathlib import Path
 import re
@@ -63,44 +63,75 @@ class CognitiveChronomics:
     def extract_timestamp_segments(self, documents: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """
         Extract timestamped text segments from raw documents, headers, and chat logs.
+        Never fabricates synthetic clock times for undated prose or relative VTT offsets.
         Each segment contains: {'text': str, 'timestamp': datetime, 'window': str}
         """
         segments: List[Dict[str, Any]] = []
 
-        # Common datetime patterns
-        iso_pattern = re.compile(r"\b(\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)\b")
+        iso_pattern = re.compile(r"\b(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)\b")
         date_header_pattern = re.compile(r"(?:\*\*Tarih:\*\*|\*\*Date:\*\*|Date:|Tarih:)\s*([^\n\r]+)", re.IGNORECASE)
         chat_ts_pattern = re.compile(r"(?:\[|\()(\d{1,4}[-/\.]\d{1,2}[-/\.]\d{1,4}[,\s]+(\d{1,2}:\d{2}(?::\d{2})?))(?:\s*[APap][Mm])?(?:\]|\))")
         vtt_time_pattern = re.compile(r"(\d{2}):(\d{2}):(\d{2})\.\d{3}\s*-->")
 
         for doc_idx, doc in enumerate(documents):
-            content = doc.get("content", "")
+            content = re.sub(r"^---\s*\n.*?\n---\s*", "", doc.get("content", ""), flags=re.DOTALL)
             doc_ts = doc.get("timestamp") or doc.get("date")
 
             parsed_doc_dt: Optional[datetime] = None
             if doc_ts:
-                parsed_doc_dt = self._parse_iso_or_custom(str(doc_ts))
+                parsed_doc_dt = self._parse_iso_or_custom(str(doc_ts), require_time=True)
 
-            # Look for explicit header date in content if doc timestamp is absent
+            # Look for explicit clock-timed header date in content if doc timestamp is absent
             if not parsed_doc_dt:
                 hdr_match = date_header_pattern.search(content)
                 if hdr_match:
-                    parsed_doc_dt = self._parse_iso_or_custom(hdr_match.group(1).strip())
+                    parsed_doc_dt = self._parse_iso_or_custom(hdr_match.group(1).strip(), require_time=True)
 
-            # Check if this is a chat or timestamp-segmented file
             lines = content.split("\n")
             line_segments_found = False
+            in_interlocutor_block = False
+            pending_vtt_offset: Optional[timedelta] = None
+            pending_vtt_text_lines: List[str] = []
+
+            def _flush_vtt_cue() -> None:
+                nonlocal pending_vtt_offset, pending_vtt_text_lines, line_segments_found
+                if pending_vtt_offset is not None and parsed_doc_dt is not None and pending_vtt_text_lines:
+                    cue_dt = parsed_doc_dt + pending_vtt_offset
+                    cue_text = " ".join(pending_vtt_text_lines).strip()
+                    if len(cue_text) > 10:
+                        win = self._assign_circadian_window(cue_dt.time())
+                        segments.append({
+                            "text": cue_text,
+                            "timestamp": cue_dt,
+                            "window": win,
+                            "source_doc": doc.get("file_name", f"doc_{doc_idx}"),
+                        })
+                        line_segments_found = True
+                pending_vtt_offset = None
+                pending_vtt_text_lines = []
 
             for line in lines:
                 line_str = line.strip()
                 if not line_str:
+                    _flush_vtt_cue()
                     continue
+
+                upper_line = line_str.upper()
+                if "[INTERLOCUTOR_CONTEXT]" in upper_line:
+                    in_interlocutor_block = True
+                    continue
+                if "[TARGET_PRIMARY]" in upper_line:
+                    in_interlocutor_block = False
+                    line_str = re.sub(r"\[TARGET_PRIMARY\]:\s*", "", line_str, flags=re.IGNORECASE).strip()
 
                 # 1. Chat line timestamp
                 chat_match = chat_ts_pattern.search(line_str)
                 if chat_match:
+                    _flush_vtt_cue()
+                    if in_interlocutor_block:
+                        continue
                     ts_str = chat_match.group(1)
-                    parsed_dt = self._parse_iso_or_custom(ts_str)
+                    parsed_dt = self._parse_iso_or_custom(ts_str, require_time=True)
                     if parsed_dt:
                         clean_line = chat_ts_pattern.sub("", line_str).strip()
                         if len(clean_line) > 10:
@@ -114,38 +145,59 @@ class CognitiveChronomics:
                             line_segments_found = True
                             continue
 
-                # 2. VTT subtitle cue timestamp (relative cue hours)
+                # 2. Inline ISO-8601 timestamp with clock time
+                iso_match = iso_pattern.search(line_str)
+                if iso_match:
+                    _flush_vtt_cue()
+                    if in_interlocutor_block:
+                        continue
+                    parsed_iso = self._parse_iso_or_custom(iso_match.group(1), require_time=True)
+                    if parsed_iso:
+                        clean_line = iso_pattern.sub("", line_str).lstrip(" :-|").strip()
+                        if len(clean_line) > 10:
+                            win = self._assign_circadian_window(parsed_iso.time())
+                            segments.append({
+                                "text": clean_line,
+                                "timestamp": parsed_iso,
+                                "window": win,
+                                "source_doc": doc.get("file_name", f"doc_{doc_idx}"),
+                            })
+                            line_segments_found = True
+                            continue
+
+                # 3. VTT subtitle cue offset: ONLY valid when anchored to an absolute recording start datetime
                 vtt_match = vtt_time_pattern.search(line_str)
                 if vtt_match:
-                    hh, mm, ss = int(vtt_match.group(1)), int(vtt_match.group(2)), int(vtt_match.group(3))
-                    # Convert to a relative time
-                    try:
-                        cue_time = time(min(23, hh), min(59, mm), min(59, ss))
-                        win = self._assign_circadian_window(cue_time)
-                        # The text follows the cue
+                    _flush_vtt_cue()
+                    if parsed_doc_dt is not None:
+                        hh, mm, ss = int(vtt_match.group(1)), int(vtt_match.group(2)), int(vtt_match.group(3))
+                        pending_vtt_offset = timedelta(hours=hh, minutes=mm, seconds=ss)
+                    continue
+
+                if in_interlocutor_block:
+                    continue
+
+                if pending_vtt_offset is not None and parsed_doc_dt is not None:
+                    if not line_str.isdigit() and not line_str.upper().startswith("WEBVTT"):
+                        pending_vtt_text_lines.append(line_str)
+
+            _flush_vtt_cue()
+
+            # Document-level paragraphs: ONLY when document itself has an explicit clock timestamp
+            if not line_segments_found and parsed_doc_dt is not None:
+                win = self._assign_circadian_window(parsed_doc_dt.time())
+                paragraphs = [p.strip() for p in content.split("\n\n") if len(p.strip()) > 30]
+                for p in paragraphs:
+                    if "[INTERLOCUTOR_CONTEXT]" in p.upper():
+                        continue
+                    p_clean = re.sub(r"\[TARGET_PRIMARY\]:\s*", "", p, flags=re.IGNORECASE).strip()
+                    if len(p_clean) > 30:
                         segments.append({
-                            "text": line_str,
-                            "timestamp": datetime.combine(datetime.now().date(), cue_time),
+                            "text": p_clean,
+                            "timestamp": parsed_doc_dt,
                             "window": win,
                             "source_doc": doc.get("file_name", f"doc_{doc_idx}"),
                         })
-                        line_segments_found = True
-                    except Exception:
-                        pass
-
-            # If no fine-grained line timestamps were found, use the document-level timestamp
-            if not line_segments_found:
-                # Synthetic/heuristic distribution if doc datetime exists
-                target_dt = parsed_doc_dt or datetime(2026, 1, 1, 14, 0, 0)
-                win = self._assign_circadian_window(target_dt.time())
-                paragraphs = [p.strip() for p in content.split("\n\n") if len(p.strip()) > 30]
-                for p in paragraphs:
-                    segments.append({
-                        "text": p,
-                        "timestamp": target_dt,
-                        "window": win,
-                        "source_doc": doc.get("file_name", f"doc_{doc_idx}"),
-                    })
 
         return segments
 
@@ -287,26 +339,31 @@ class CognitiveChronomics:
                 return win
         return "DAY"
 
-    def _parse_iso_or_custom(self, s: str) -> Optional[datetime]:
-        """Attempt to parse various common date and time formats."""
+    def _parse_iso_or_custom(self, s: str, require_time: bool = False) -> Optional[datetime]:
+        """Attempt to parse common date/time formats; optionally reject date-only strings lacking clock time."""
         s_clean = s.strip()
         s_clean = re.sub(r"^[\[\(]+|[\]\)]+$", "", s_clean).strip()
-        s_norm = re.sub(r",\s*", " ", s_clean)
+        # Trim timezone suffix (Z, +03:00) and fractional seconds if present for clean strptime matching
+        s_no_tz = re.sub(r"(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$", "", s_clean).strip()
+        s_norm = re.sub(r",\s*", " ", s_no_tz)
 
-        formats = [
+        datetime_formats = [
             "%Y-%m-%d %H:%M:%S",
             "%Y-%m-%d %H:%M",
             "%Y-%m-%dT%H:%M:%S",
-            "%Y-%m-%dT%H:%M:%SZ",
+            "%Y-%m-%dT%H:%M",
             "%d.%m.%Y %H:%M:%S",
             "%d.%m.%Y %H:%M",
             "%d/%m/%Y %H:%M:%S",
             "%d/%m/%Y %H:%M",
+        ]
+        date_only_formats = [
             "%Y-%m-%d",
             "%d.%m.%Y",
             "%d/%m/%Y",
         ]
-        for candidate in [s_norm, s_clean]:
+        formats = datetime_formats if require_time else (datetime_formats + date_only_formats)
+        for candidate in [s_norm, s_no_tz, s_clean]:
             for fmt in formats:
                 try:
                     return datetime.strptime(candidate, fmt)
@@ -323,6 +380,7 @@ class CognitiveChronomics:
                 "lexical_diversity_decay_pct": 0.0,
                 "critical_valence_increase_pct": 0.0,
                 "confidence_score": 0.0,
+                "has_direct_night_corpus": False,
             },
             "probabilistic_statement": "Insufficient timestamped data to perform circadian drift analysis.",
         }

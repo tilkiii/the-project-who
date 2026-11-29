@@ -21,13 +21,14 @@ class DocumentIngestor:
     def __init__(self, output_dir: Optional[Path] = None):
         self.output_dir = output_dir
 
-    def ingest_file(self, file_path: Path | str) -> Dict[str, Any]:
+    def ingest_file(self, file_path: Path | str, source_key: Optional[str] = None) -> Dict[str, Any]:
         """Convert a single PDF, DOCX, PPTX, or text document into structured Markdown."""
         path = Path(file_path)
         if not path.exists():
             raise FileNotFoundError(f"Target document not found: {path}")
 
-        logger.info(f"Ingesting structured document: {path.name}")
+        effective_key = str(source_key or path.name)
+        logger.info(f"Ingesting structured document: {effective_key}")
         content_markdown = ""
         doc_type = path.suffix.lower()
 
@@ -61,6 +62,7 @@ class DocumentIngestor:
         clean_md = clean_text(content_markdown) if content_markdown.strip() else ""
         record = {
             "file_name": path.name,
+            "source_key": effective_key,
             "source_path": str(path.absolute()),
             "doc_type": doc_type,
             "content": clean_md,
@@ -70,9 +72,9 @@ class DocumentIngestor:
         }
 
         if self.output_dir and clean_md:
-            self._save_record(record, path.name)
+            self._save_record(record, effective_key)
         elif not clean_md:
-            logger.warning(f"Extraction yielded no text for '{path.name}'; skipping save without placeholder text.")
+            logger.warning(f"Extraction yielded no text for '{effective_key}'; skipping save without placeholder text.")
 
         return record
 
@@ -85,10 +87,11 @@ class DocumentIngestor:
 
         supported_exts = {".pdf", ".docx", ".pptx", ".txt", ".md", ".html", ".htm"}
         results = []
-        for file_path in directory.rglob("*"):
+        for file_path in sorted(directory.rglob("*")):
             if file_path.is_file() and file_path.suffix.lower() in supported_exts:
                 try:
-                    res = self.ingest_file(file_path)
+                    rel_key = file_path.relative_to(directory).as_posix()
+                    res = self.ingest_file(file_path, source_key=rel_key)
                     results.append(res)
                 except Exception as e:
                     logger.error(f"Failed to ingest document {file_path}: {e}")

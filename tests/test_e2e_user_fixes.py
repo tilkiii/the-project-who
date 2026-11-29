@@ -79,11 +79,16 @@ def test_cypher_rel_type_sanitization():
 
 def test_dialogue_harvester_speaker_boundary_ios_unicode_email_and_zero_turns(tmp_path: Path):
     """DialogueHarvester separates Ece vs Ecem, strips iOS marks, parses From:+Subject: emails, skips empty files."""
-    # 1. Similar speaker names must not collide
+    # 1. Strict Zero-Substitution speaker matching (explicit aliases only, never partial/substring)
     dh = DialogueHarvester(output_dir=tmp_path / "wa_out", target_alias="Ece")
     assert dh.is_target_speaker("Ece") is True
-    assert dh.is_target_speaker("Ece Yılmaz") is True
+    assert dh.is_target_speaker("Ece Yılmaz") is False
     assert dh.is_target_speaker("Ecem") is False
+    assert dh.is_target_speaker("Primary Support") is False
+
+    dh_multi = DialogueHarvester(output_dir=tmp_path / "wa_out", target_alias="Ece, Ece Yılmaz")
+    assert dh_multi.is_target_speaker("Ece") is True
+    assert dh_multi.is_target_speaker("Ece Yılmaz") is True
 
     # 2. iOS WhatsApp BOM + \u200e + Telegram Ece vs Ecem
     wa_file = tmp_path / "ios_wa.txt"

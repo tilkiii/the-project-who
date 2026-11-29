@@ -82,9 +82,16 @@ class GraphStore:
             cleaned = f"REL_{cleaned}"
         return cleaned
 
-    def store_graph(self, entities: List[Dict[str, Any]], relationships: List[Dict[str, Any]]) -> None:
+    def store_graph(
+        self,
+        entities: List[Dict[str, Any]],
+        relationships: List[Dict[str, Any]],
+        replace: bool = False,
+    ) -> None:
         """Persist entities and relationships into Neo4j and local store."""
         logger.info(f"Storing {len(entities)} entities and {len(relationships)} relationships.")
+        if replace:
+            self.nx_graph.clear()
 
         # 1. Store in local NetworkX graph
         for ent in entities:

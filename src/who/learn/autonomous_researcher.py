@@ -620,6 +620,46 @@ class AutonomousAcademicResearcher:
 
         return extracted_findings
 
+    @staticmethod
+    def _normalize_paper_id(val: Any) -> str:
+        """Normalize DOI or repository URL into a canonical lowercase paper identifier."""
+        s = str(val or "").strip().lower()
+        if not s:
+            return ""
+        for prefix in ("https://doi.org/", "http://doi.org/", "https://dx.doi.org/", "http://dx.doi.org/", "doi:"):
+            if s.startswith(prefix):
+                s = s[len(prefix):].strip()
+        return s.rstrip("/")
+
+    @classmethod
+    def _finding_matches_paper(cls, paper: Dict[str, Any], finding: Dict[str, Any]) -> bool:
+        """Strict paper-to-finding provenance check by canonical DOI/URL ID or exact normalized title."""
+        p_id = cls._normalize_paper_id(paper.get("doi")) or cls._normalize_paper_id(paper.get("doi_or_url"))
+        f_id = cls._normalize_paper_id(finding.get("evidence_source")) or cls._normalize_paper_id(finding.get("doi_url"))
+        if p_id and f_id:
+            return p_id == f_id
+        p_title = " ".join(str(paper.get("title") or "").strip().lower().split())
+        f_title = " ".join(str(finding.get("paper_title") or "").strip().lower().split())
+        return bool(p_title and f_title and p_title == f_title)
+
+    @classmethod
+    def _attach_findings_to_papers(cls, papers: List[Dict[str, Any]], findings: List[Dict[str, Any]]) -> None:
+        """Attach each statistical finding strictly to the paper it was extracted from."""
+        for p in papers:
+            for f in findings:
+                if cls._finding_matches_paper(p, f):
+                    if f.get("correlation_coefficient_r") is not None or f.get("sample_size_n") is not None:
+                        p["statistical_metrics"] = {
+                            "correlation_coefficient_r": f.get("correlation_coefficient_r"),
+                            "p_value": f.get("p_value"),
+                            "sample_size_n": f.get("sample_size_n"),
+                            "confidence_score": f.get("confidence_score"),
+                            "evidence_type": f.get("evidence_type", "QUALITATIVE_ABSTRACT_MATCH"),
+                        }
+                    p["evidence_type"] = f.get("evidence_type", "QUALITATIVE_ABSTRACT_MATCH")
+                    p["agent_reasoning_note"] = f.get("agent_reasoning_note")
+                    break
+
     def _llm_metric_extraction(
         self,
         paper_title: str,
@@ -725,6 +765,7 @@ class AutonomousAcademicResearcher:
                                 f"({item['evidence_type']}): {note_txt}".strip()
                             )
                         item["agent_reasoning_note"] = note_txt
+                        item["paper_title"] = paper_title
                         item["evidence_source"] = doi
                         item["doi_url"] = doi_url or (f"https://doi.org/{doi.replace('DOI:', '')}" if doi.startswith("DOI:") else "")
                         item["extracted_at"] = datetime.datetime.now(timezone.utc).isoformat()
@@ -808,6 +849,7 @@ class AutonomousAcademicResearcher:
             "evidence_source": doi,
             "doi_url": resolved_doi_url,
             "agent_reasoning_note": reasoning,
+            "paper_title": paper_title,
             "extracted_at": datetime.datetime.now(timezone.utc).isoformat(),
         }]
 
@@ -1275,9 +1317,10 @@ class AutonomousAcademicResearcher:
             boundaries_map=all_synthesized_boundaries,
         )
 
+        self._attach_findings_to_papers(deduped_papers, statistical_findings)
+
         # 8. Enrich Paper Metadata with AI Rigor Evaluation & Reasoning
         for p in deduped_papers:
-            doi = p.get("doi", "")
             # Score individual paper
             paper_eval = self.referee.score_paper_rigor(p, marker=p.get("query_matched", "general"))
             p["rigor_evaluation"] = {
@@ -1289,19 +1332,6 @@ class AutonomousAcademicResearcher:
                 "venue_score": paper_eval["scores"]["venue_score"],
                 "consensus_score": paper_eval["scores"]["consensus_score"],
             }
-
-            for f in statistical_findings:
-                if f.get("evidence_source") == doi or f.get("behavioral_marker") in p.get("query_matched", ""):
-                    p["statistical_metrics"] = {
-                        "correlation_coefficient_r": f.get("correlation_coefficient_r"),
-                        "p_value": f.get("p_value"),
-                        "sample_size_n": f.get("sample_size_n"),
-                        "confidence_score": f.get("confidence_score"),
-                        "evidence_type": f.get("evidence_type", "QUALITATIVE_ABSTRACT_MATCH"),
-                    }
-                    p["evidence_type"] = f.get("evidence_type", "QUALITATIVE_ABSTRACT_MATCH")
-                    p["agent_reasoning_note"] = f.get("agent_reasoning_note")
-                    break
             p.setdefault(
                 "evidence_type",
                 "REFERENCE_BASELINE_PRIOR" if p.get("is_reference_prior") else "QUALITATIVE_ABSTRACT_MATCH",
@@ -1388,21 +1418,9 @@ class AutonomousAcademicResearcher:
         }]
         findings = self.extract_metrics_from_papers(deduped_papers[:6], synthetic_anomalies)
 
-        # Attach statistical findings to papers
+        # Attach statistical findings strictly to their matching source papers
+        self._attach_findings_to_papers(deduped_papers, findings)
         for p in deduped_papers:
-            doi = p.get("doi", "")
-            for f in findings:
-                if f.get("evidence_source") == doi or f.get("behavioral_marker") in p.get("title", ""):
-                    p["statistical_metrics"] = {
-                        "correlation_coefficient_r": f.get("correlation_coefficient_r"),
-                        "p_value": f.get("p_value"),
-                        "sample_size_n": f.get("sample_size_n"),
-                        "confidence_score": f.get("confidence_score"),
-                        "evidence_type": f.get("evidence_type", "QUALITATIVE_ABSTRACT_MATCH"),
-                    }
-                    p["evidence_type"] = f.get("evidence_type", "QUALITATIVE_ABSTRACT_MATCH")
-                    p["agent_reasoning_note"] = f.get("agent_reasoning_note")
-                    break
             p.setdefault(
                 "evidence_type",
                 "REFERENCE_BASELINE_PRIOR" if p.get("is_reference_prior") else "QUALITATIVE_ABSTRACT_MATCH",

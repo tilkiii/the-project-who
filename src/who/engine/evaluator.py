@@ -1633,7 +1633,7 @@ class ProfileEvaluator:
             if match_ratio >= 0.50:
                 verified_count += 1
 
-        citation_validity_score = (verified_count / len(quotes_to_verify)) if quotes_to_verify else 1.0
+        citation_validity_score = (verified_count / len(quotes_to_verify)) if quotes_to_verify else 0.0
 
         # 4. Profile Consistency Check
         skill_file = self.dirs.learned_skills_dir / "generated_mapping_skill.json"
@@ -1644,7 +1644,7 @@ class ProfileEvaluator:
         consistency_elements = [has_skill, has_mindset, has_graph, bool(character_data)]
         profile_consistency_score = sum(1 for el in consistency_elements if el) / len(consistency_elements)
 
-        # 5. Retrieval Quality Score
+        # 5. Retrieval Quality Score (strictly 0.0 when index is empty, monotonic in chunks_indexed)
         chroma_idx = self.dirs.chroma_dir / "local_vector_index.json"
         chunks_indexed = 0
         if chroma_idx.exists():
@@ -1654,26 +1654,41 @@ class ProfileEvaluator:
             except Exception:
                 pass
 
-        retrieval_quality_score = min(1.0, chunks_indexed / 10.0) if chunks_indexed > 0 else 0.75
+        retrieval_quality_score = min(1.0, chunks_indexed / 10.0) if chunks_indexed > 0 else 0.0
 
-        # 6. Hallucination Rate Assessment
-        unverified_ratio = 1.0 - citation_validity_score
-        hallucination_rate = round(unverified_ratio * 0.15, 3)
+        # 6. Hallucination Rate Assessment (only evaluated when citations exist)
+        if quotes_to_verify:
+            unverified_ratio = 1.0 - citation_validity_score
+            hallucination_rate: Optional[float] = round(unverified_ratio * 0.15, 3)
+            hallucination_component = 1.0 - hallucination_rate
+            hallucination_status = "PASS" if hallucination_rate <= 0.05 else "AUDIT_RECOMMENDED"
+        else:
+            hallucination_rate = None
+            hallucination_component = 0.0
+            hallucination_status = "NOT_EVALUATED"
 
         # 7. Out-of-Sample Temporal Holdout Backtest (Brier Score)
         backtest_report = self.run_temporal_backtest(holdout_ratio=0.25)
         brier_score = backtest_report.get("brier_score")
         raw_emp = backtest_report.get("empirical_confidence_score")
-        empirical_conf = float(raw_emp) if raw_emp is not None else float(backtest_report.get("prior_fallback_confidence", 0.68))
+        is_prior_fallback = bool(backtest_report.get("is_prior_fallback", False) or raw_emp is None)
+        empirical_conf_for_score = 0.0 if is_prior_fallback else float(raw_emp)
 
-        # Overall Benchmark Score
+        # Overall Benchmark Score (missing empirical components contribute 0.0, never inflated priors)
         overall_score = round(
             (citation_validity_score * 0.30)
             + (profile_consistency_score * 0.30)
             + (retrieval_quality_score * 0.15)
-            + ((1.0 - hallucination_rate) * 0.10)
-            + (empirical_conf * 0.15),
+            + (hallucination_component * 0.10)
+            + (empirical_conf_for_score * 0.15),
             2,
+        )
+
+        is_research_grade = (
+            overall_score >= 0.80
+            and verified_count >= 2
+            and chunks_indexed >= 3
+            and not is_prior_fallback
         )
 
         results = {
@@ -1698,11 +1713,11 @@ class ProfileEvaluator:
                 },
                 "hallucination_rate": {
                     "score": hallucination_rate,
-                    "status": "PASS" if hallucination_rate <= 0.05 else "AUDIT_RECOMMENDED",
+                    "status": hallucination_status,
                 },
                 "temporal_holdout_backtest": {
                     "brier_score": brier_score,
-                    "is_prior_fallback": backtest_report.get("is_prior_fallback", False),
+                    "is_prior_fallback": is_prior_fallback,
                     "holdout_accuracy_pct": backtest_report.get("holdout_accuracy_pct"),
                     "empirical_confidence_score": backtest_report.get("empirical_confidence_score"),
                     "prior_fallback_confidence": backtest_report.get("prior_fallback_confidence", 0.68),
@@ -1710,7 +1725,7 @@ class ProfileEvaluator:
                 },
             },
             "temporal_backtest": backtest_report,
-            "evaluation_verdict": "RESEARCH_GRADE" if overall_score >= 0.80 else "NEEDS_MORE_CORPUS_DATA",
+            "evaluation_verdict": "RESEARCH_GRADE" if is_research_grade else "NEEDS_MORE_CORPUS_DATA",
         }
 
         # Save evaluation report to vault

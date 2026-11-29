@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import re
 from typing import Any, Dict, List, Optional
+import unicodedata
 
 from who.utils.logger import get_logger
 from who.utils.text_cleaner import redact_pii
@@ -27,28 +28,33 @@ class DialogueHarvester:
         auto_redact_pii: bool = True,
     ):
         self.output_dir = output_dir
-        self.target_alias = target_alias.lower()
+        self.target_aliases = {
+            self._normalize_speaker_key(a)
+            for a in str(target_alias or "").split(",")
+            if self._normalize_speaker_key(a)
+        }
+        self.target_alias = next(iter(self.target_aliases), "") if len(self.target_aliases) == 1 else self._normalize_speaker_key(target_alias)
         self.auto_redact_pii = auto_redact_pii
 
+    @staticmethod
+    def _normalize_speaker_key(name: str) -> str:
+        """Normalize speaker label safely for Unicode without conflating Turkish dotless/dotted characters."""
+        norm = unicodedata.normalize("NFC", str(name or ""))
+        norm = norm.replace("İ", "i").lower()
+        return re.sub(r"\s+", " ", norm).strip()
+
     def is_target_speaker(self, speaker_name: str) -> bool:
-        """Verify whether speaker name matches the target without substring collisions (e.g. 'Ece' vs 'Ecem')."""
+        """Strictly verify exact match against [TARGET_PRIMARY] or user-supplied explicit aliases."""
         if not speaker_name:
             return False
-        spk = speaker_name.lower().strip()
-        alias = self.target_alias.strip()
-        if spk in ("me", "target_primary") or "primary" in spk:
-            return True
-        if not alias:
+        spk = self._normalize_speaker_key(speaker_name)
+        if not spk:
             return False
-        if spk == alias:
+        if spk in ("target_primary", "[target_primary]"):
             return True
-        if len(alias) >= 2 and re.search(rf"(?<!\w){re.escape(alias)}(?!\w)", spk):
-            return True
-        if " " in alias:
-            first_tok = alias.split()[0]
-            if len(first_tok) >= 3 and spk == first_tok:
-                return True
-        return False
+        if not self.target_aliases:
+            return False
+        return spk in self.target_aliases
 
     @staticmethod
     def _strip_invisible_marks(line: str) -> str:
@@ -210,7 +216,11 @@ class DialogueHarvester:
             is_target = self.is_target_speaker(curr["speaker"])
             speaker_tag = "[TARGET_PRIMARY]" if is_target else "[INTERLOCUTOR_CONTEXT]"
             ts_prefix = f"[{curr['timestamp']}] " if curr.get("timestamp") else ""
-            diarized_markdown_lines.append(f"{ts_prefix}{speaker_tag}: {text}\n")
+            # Stamp every sub-line in multi-line turns so continuation lines never leak attribution
+            for sub_line in text.splitlines():
+                sub_clean = sub_line.strip()
+                if sub_clean:
+                    diarized_markdown_lines.append(f"{ts_prefix}{speaker_tag}: {sub_clean}\n")
 
             if is_target and i > 0:
                 prev = turns[i - 1]

@@ -17,9 +17,13 @@ Configure keys in a `.env` file at the project root.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+import json
 import os
 from pathlib import Path
+import re
 from typing import List, Optional
+import unicodedata
 from dotenv import load_dotenv
 
 # Load .env file BEFORE any provider or module is imported (prefer current working directory, then package root)!
@@ -42,6 +46,16 @@ from who.utils.text_cleaner import sanitize_slug
 logger = get_logger("who.config")
 
 
+class ProfileSlugCollisionError(ValueError):
+    """Raised when two distinct target spellings map to the same filesystem slug."""
+
+
+def _normalize_identity_key(name: str) -> str:
+    """Normalize display name for identity check while preserving Turkish diacritic distinctions."""
+    norm = unicodedata.normalize("NFC", re.sub(r"\s+", " ", str(name or "").strip()))
+    return norm.replace("İ", "i").lower()
+
+
 class TargetDirectories(BaseModel):
     """Encapsulates the standard filesystem layout for a target profile."""
 
@@ -53,10 +67,49 @@ class TargetDirectories(BaseModel):
     vault_dir: Path
     chroma_dir: Path
 
-    def ensure_exists(self) -> TargetDirectories:
-        """Create all profile subdirectories if they do not exist."""
+    @property
+    def meta_file(self) -> Path:
+        return self.base_dir / "profile_meta.json"
+
+    def ensure_exists(self, allow_slug_collision: bool = False) -> TargetDirectories:
+        """Create all profile subdirectories and record canonical target identity metadata."""
+        if self.meta_file.exists() and not allow_slug_collision:
+            try:
+                meta = json.loads(self.meta_file.read_text(encoding="utf-8"))
+                stored_name = str(meta.get("canonical_name") or "").strip()
+                if (
+                    stored_name
+                    and self.target_name.strip() != self.target_slug
+                    and _normalize_identity_key(stored_name) != _normalize_identity_key(self.target_name)
+                ):
+                    raise ProfileSlugCollisionError(
+                        f"Profile slug collision for '{self.target_slug}': existing profile belongs to "
+                        f"'{stored_name}', refusing to silently merge '{self.target_name}'."
+                    )
+            except ProfileSlugCollisionError:
+                raise
+            except Exception as exc:
+                logger.debug(f"Could not validate profile_meta.json: {exc}")
+
         for d in [self.base_dir, self.raw_data_dir, self.learned_skills_dir, self.vault_dir, self.chroma_dir]:
             d.mkdir(parents=True, exist_ok=True)
+
+        if not self.meta_file.exists():
+            try:
+                self.meta_file.write_text(
+                    json.dumps(
+                        {
+                            "canonical_name": self.target_name,
+                            "slug": self.target_slug,
+                            "created_at": datetime.now(timezone.utc).isoformat(),
+                        },
+                        indent=2,
+                        ensure_ascii=False,
+                    ),
+                    encoding="utf-8",
+                )
+            except Exception as exc:
+                logger.debug(f"Could not write profile_meta.json: {exc}")
         return self
 
 
@@ -129,7 +182,12 @@ class Settings(BaseModel):
     strict_epistemic_mode: bool = Field(default_factory=lambda: os.getenv("STRICT_EPISTEMIC_MODE", "true").lower() in ("true", "1", "yes"))
     debug: bool = Field(default_factory=lambda: os.getenv("DEBUG", "false").lower() in ("true", "1", "yes"))
 
-    def get_target_dirs(self, target_name: str, create: bool = True) -> TargetDirectories:
+    def get_target_dirs(
+        self,
+        target_name: str,
+        create: bool = True,
+        allow_slug_collision: bool = False,
+    ) -> TargetDirectories:
         """Resolve and optionally create standard profile directory structure for a target."""
         slug = sanitize_slug(target_name)
         base = self.profiles_dir / slug
@@ -146,8 +204,28 @@ class Settings(BaseModel):
             vault_dir=vault,
             chroma_dir=chroma,
         )
+        if td.meta_file.exists() and not allow_slug_collision:
+            try:
+                meta = json.loads(td.meta_file.read_text(encoding="utf-8"))
+                stored_name = str(meta.get("canonical_name") or "").strip()
+                if stored_name and _normalize_identity_key(stored_name) != _normalize_identity_key(target_name):
+                    # Exact slug lookups on read paths (e.g. CognitiveTwin("alice_smith")) remain valid
+                    is_slug_lookup = (not create) and (target_name.strip() == slug)
+                    if not is_slug_lookup:
+                        msg = (
+                            f"Profile slug collision for '{slug}': existing profile belongs to "
+                            f"'{stored_name}', refusing to silently merge '{target_name}'."
+                        )
+                        if create:
+                            raise ProfileSlugCollisionError(msg)
+                        logger.warning(msg)
+            except ProfileSlugCollisionError:
+                raise
+            except Exception as exc:
+                logger.debug(f"Could not inspect profile_meta.json: {exc}")
+
         if create:
-            td.ensure_exists()
+            td.ensure_exists(allow_slug_collision=allow_slug_collision)
         return td
 
 

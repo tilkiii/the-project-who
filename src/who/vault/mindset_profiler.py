@@ -32,6 +32,7 @@ class MindsetProfiler:
         graph_metrics: Dict[str, Any],
         sample_quotes: List[str],
         features: Optional[Dict[str, Any]] = None,
+        preserve_existing_quotes: bool = False,
     ) -> Dict[str, Any]:
         """Synthesize character.json, mindset_summary.md, and evidence reports."""
         logger.info(f"Synthesizing cognitive digital twin mindset profile for {self.target_name}.")
@@ -160,14 +161,13 @@ class MindsetProfiler:
         # Persist all files
         if self.vault_dir:
             self.vault_dir.mkdir(parents=True, exist_ok=True)
-            # Preserve existing postExamples (real corpus quotes) if already harvested
+            # Only reuse previous postExamples when caller explicitly opts in and no fresh quotes were supplied
             existing_char_file = self.vault_dir / "character.json"
-            if existing_char_file.exists():
+            if preserve_existing_quotes and not cleaned_quotes and existing_char_file.exists():
                 try:
                     with open(existing_char_file, "r", encoding="utf-8") as f:
                         existing_char = json.load(f)
                     existing_examples = existing_char.get("postExamples", [])
-                    # Keep existing quotes if they are real (longer and more numerous than defaults)
                     if len(existing_examples) > 3 and len(existing_examples[0]) > 60:
                         character_data["postExamples"] = existing_examples
                         logger.info(f"Preserved {len(existing_examples)} existing postExamples from corpus.")

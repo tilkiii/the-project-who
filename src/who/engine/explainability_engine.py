@@ -59,11 +59,39 @@ class ExplainabilityEngine:
         # 5. Check Cognitive Dissonance Tensions (Capability #2)
         dissonance_info = self._check_cognitive_dissonance(claim)
 
-        # 6. Quantify Confidence Score
+        # 6. Quantify Stance-Aware Alignment & Confidence Score
         quote_weight = min(1.0, len(supporting_quotes) / 3.0) * 0.5
         graph_weight = min(1.0, len(graph_trace_paths) / 2.0) * 0.3
         topic_weight = min(1.0, len(bertopic_themes) / 1.0) * 0.2
-        confidence_score = round(quote_weight + graph_weight + topic_weight, 2)
+        base_score = quote_weight + graph_weight + topic_weight
+
+        alignment = self._assess_evidence_alignment(claim, supporting_quotes, dissonance_info)
+        status = alignment["status"]
+        if status == "UNSUPPORTED" and not graph_trace_paths and not bertopic_themes:
+            confidence_score = 0.0
+        elif status == "CONTRADICTED_BY_CORPUS":
+            confidence_score = round(min(0.25, base_score * 0.30), 2)
+        elif status == "CONTESTED":
+            confidence_score = round(base_score * 0.55, 2)
+        elif status == "SUPPORTED":
+            confidence_score = round(base_score, 2)
+        else:
+            # TOPICAL_OVERLAP_ONLY: shared topic without clear directional polarity agreement
+            confidence_score = round(min(0.55, base_score), 2)
+
+        src_label = ", ".join(sources) if sources else "analyzed corpus"
+        if status == "CONTRADICTED_BY_CORPUS":
+            req_phrase = (
+                f"Based on observed evidence from {src_label}, primary statements conflict with "
+                f"{calibrated_claim} (contradicting_quotes={alignment['contradicting_quotes_count']}). "
+                f"Confidence Score: {int(confidence_score * 100)}%."
+            )
+        else:
+            req_phrase = (
+                f"Based on observed evidence from {src_label}, the data suggests a plausible alignment with "
+                f"{calibrated_claim}. Confidence Score: {int(confidence_score * 100)}% "
+                f"(Derived from {len(supporting_quotes)} supporting primary quotes)."
+            )
 
         # Build explainability payload
         explanation = {
@@ -72,15 +100,88 @@ class ExplainabilityEngine:
             "calibrated_probabilistic_statement": calibrated_claim,
             "confidence_score": confidence_score,
             "confidence_rating_str": f"{int(confidence_score * 100)}%",
+            "evidence_alignment_status": status,
+            "aligned_quotes_count": alignment["aligned_quotes_count"],
+            "contradicting_quotes_count": alignment["contradicting_quotes_count"],
             "primary_quotes": supporting_quotes[:3],
             "evidence_sources": sources,
             "graph_trace_paths": graph_trace_paths,
             "associated_bertopic_themes": bertopic_themes,
             "cognitive_dissonance_analysis": dissonance_info,
-            "required_phrasing": f"Based on observed evidence from {', '.join(sources) if sources else 'analyzed corpus'}, the data suggests a plausible alignment with {calibrated_claim}. Confidence Score: {int(confidence_score * 100)}% (Derived from {len(supporting_quotes)} supporting primary quotes).",
+            "required_phrasing": req_phrase,
         }
 
         return explanation
+
+    @staticmethod
+    def _detect_stance_polarity(text: str) -> int:
+        """Estimate stance polarity (+1 affirmative, -1 oppositional/negated, 0 neutral)."""
+        tokens = set(re.findall(r"\b[a-zA-ZçğıöşüÇĞİÖŞÜ']{2,}\b", (text or "").lower()))
+        affirmative = {
+            "support", "supports", "advocate", "advocates", "accept", "accepts", "embrace", "embraces",
+            "approve", "approves", "agree", "agrees", "favor", "favors", "endorse", "endorses",
+            "destekle", "destekliyor", "destekler", "savun", "savunur", "kabul", "onayla", "benimser",
+        }
+        oppositional = {
+            "never", "reject", "rejects", "oppose", "opposes", "against", "refuse", "refuses",
+            "avoid", "avoids", "not", "no", "forbid", "ban", "critique", "critiques", "condemn",
+            "asla", "reddet", "reddeder", "reddediyor", "karşı", "değil", "olmaz", "istemez", "kaçınır",
+        }
+        pos_hits = len(tokens & affirmative)
+        neg_hits = len(tokens & oppositional)
+        if neg_hits > pos_hits:
+            return -1
+        if pos_hits > neg_hits:
+            return 1
+        return 0
+
+    def _assess_evidence_alignment(
+        self,
+        claim: str,
+        supporting_quotes: List[str],
+        dissonance_info: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Distinguish directional support from corpus contradiction and pure topical overlap."""
+        if not supporting_quotes:
+            return {
+                "status": "CONTESTED" if dissonance_info.get("has_dissonance_tension") else "UNSUPPORTED",
+                "aligned_quotes_count": 0,
+                "contradicting_quotes_count": 0,
+            }
+
+        claim_pol = self._detect_stance_polarity(claim)
+        claim_topics = {
+            w for w in re.findall(r"\b[a-zA-ZçğıöşüÇĞİÖŞÜ]{4,}\b", claim.lower())
+            if w not in {"target", "about", "never", "reject", "rejects", "support", "supports", "accept", "accepts"}
+        }
+
+        aligned = 0
+        contradicting = 0
+        for q in supporting_quotes:
+            q_low = q.lower()
+            if claim_topics and not any(t in q_low for t in claim_topics):
+                continue
+            q_pol = self._detect_stance_polarity(q)
+            if claim_pol != 0 and q_pol != 0:
+                if claim_pol == q_pol:
+                    aligned += 1
+                else:
+                    contradicting += 1
+
+        if contradicting > aligned:
+            status = "CONTRADICTED_BY_CORPUS"
+        elif dissonance_info.get("has_dissonance_tension") or (contradicting > 0 and aligned > 0):
+            status = "CONTESTED"
+        elif aligned > 0:
+            status = "SUPPORTED"
+        else:
+            status = "TOPICAL_OVERLAP_ONLY"
+
+        return {
+            "status": status,
+            "aligned_quotes_count": aligned,
+            "contradicting_quotes_count": contradicting,
+        }
 
     def _check_cognitive_dissonance(self, claim: str) -> Dict[str, Any]:
         """Verify whether the audited claim intersects with known cognitive dissonance / contradiction clusters."""

@@ -29,18 +29,30 @@ class Oracle:
         """Answer query about the target with strict evidence citations and confidence scoring."""
         logger.info(f"Oracle processing query for {self.target_name}: '{query}'")
 
-        # 1. Retrieve vector chunks (with raw_data lexical fallback when unindexed)
-        vector_results = self.vector_store.search_similar(query, top_k=4)
-        quotes = [v["text"] for v in vector_results if v.get("text")]
-        if not quotes and self.dirs.raw_data_dir.exists():
-            vector_results = search_raw_corpus_paragraphs(self.dirs.raw_data_dir, query, top_k=4)
-            quotes = [v["text"] for v in vector_results if v.get("text")]
-        sources = list(dict.fromkeys(v.get("metadata", {}).get("source_id", "corpus") for v in vector_results if v.get("text")))
+        MIN_RELEVANCE_SCORE = 0.35
 
-        # 2. Retrieve graph relationships matching query terms
+        # 1. Retrieve vector chunks above relevance floor (with raw_data lexical fallback when needed)
+        raw_vector_results = self.vector_store.search_similar(query, top_k=4)
+        vector_results = [
+            v for v in raw_vector_results
+            if v.get("text") and float(v.get("similarity_score", 0.0)) >= MIN_RELEVANCE_SCORE
+        ]
+        if not vector_results and self.dirs.raw_data_dir.exists():
+            raw_fallback = search_raw_corpus_paragraphs(self.dirs.raw_data_dir, query, top_k=4)
+            vector_results = [
+                v for v in raw_fallback
+                if v.get("text") and float(v.get("similarity_score", 0.0)) >= MIN_RELEVANCE_SCORE
+            ]
+        quotes = [v["text"] for v in vector_results]
+        sources = list(dict.fromkeys(v.get("metadata", {}).get("source_id", "corpus") for v in vector_results))
+
+        # 2. Retrieve graph relationships matching meaningful query terms
+        query_terms = [t for t in query.lower().split() if len(t) >= 3]
         graph_rels = []
         for rel in self.graph_store.get_all_relationships():
-            if any(term in rel.get("target", "").lower() or term in rel.get("source", "").lower() for term in query.lower().split()):
+            src_low = rel.get("source", "").lower()
+            tgt_low = rel.get("target", "").lower()
+            if any(term in tgt_low or term in src_low for term in query_terms):
                 graph_rels.append(f"{rel.get('source')} -[{rel.get('relation')}]-> {rel.get('target')}")
 
         # 3. Read mindset summary if exists
@@ -71,17 +83,29 @@ class Oracle:
 
         raw_answer = call_llm(user_prompt, system_prompt=system_prompt, temperature=0.2)
 
-        # Calculate quantified confidence score honestly (0.0 when no evidence matched)
+        # Calculate quantified confidence score weighted by retrieval relevance & graph match
         if not quotes and not graph_rels:
             confidence_score = 0.0
+            evidence_status = "NO_RELEVANT_EVIDENCE"
         else:
-            confidence_score = min(0.95, 0.25 + (len(quotes) * 0.15) + (len(graph_rels) * 0.10))
+            avg_sim = (
+                sum(float(v.get("similarity_score", 0.0)) for v in vector_results) / len(vector_results)
+                if vector_results
+                else 0.45
+            )
+            confidence_score = min(
+                0.92,
+                (avg_sim * 0.60) + min(0.22, len(quotes) * 0.07) + min(0.15, len(graph_rels) * 0.05),
+            )
+            evidence_status = "EVIDENCE_MATCHED"
 
         return {
             "target_name": self.target_name,
             "query": query,
             "answer": raw_answer,
             "confidence_score": round(confidence_score, 2),
+            "evidence_status": evidence_status,
+            "relevance_threshold": MIN_RELEVANCE_SCORE,
             "primary_quotes": quotes[:3],
             "sources": sources,
             "graph_paths": graph_rels,

@@ -443,19 +443,19 @@ class Simulator:
         backtest = evaluator.run_temporal_backtest(holdout_ratio=0.25)
         raw_emp = backtest.get("empirical_confidence_score")
         if raw_emp is None:
-            brier_conf = float(backtest.get("prior_fallback_confidence", 0.68))
+            brier_conf = float(backtest.get("prior_fallback_confidence", 0.68)) * 0.65
         else:
             brier_conf = float(raw_emp)
 
         loss_ci = features_data.get("loss_aversion_index", {})
-        unc_margin = float(loss_ci.get("uncertainty_margin", 0.18))
-        bayesian_precision = max(0.50, min(0.95, 1.0 - (unc_margin * 0.5)))
+        unc_margin = float(loss_ci.get("uncertainty_margin", 0.35 if not features_data else 0.18))
+        bayesian_precision = max(0.20, min(0.95, 1.0 - (unc_margin * 0.8)))
 
         base_weight = (0.50 * brier_conf) + (0.30 * bayesian_precision) + (0.20 * stylometric_fidelity)
         if not has_mindset:
             base_weight *= 0.85
 
-        calibrated_conf = round(max(0.50, min(0.96, base_weight)), 2)
+        calibrated_conf = round(max(0.15, min(0.96, base_weight)), 2)
         return calibrated_conf, backtest
 
     def _evaluate_scenario_external_fields_and_commitments(

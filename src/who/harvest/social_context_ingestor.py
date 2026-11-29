@@ -88,10 +88,10 @@ class SocialContextIngestor:
     def _infer_platform(path_or_name: Path | str, explicit: Optional[str] = None) -> str:
         if explicit and explicit.strip():
             return explicit.strip().lower()
-        name_low = Path(path_or_name).stem.lower()
-        if any(k in name_low for k in ("instagram", "insta", "ig_", "_ig")):
+        name_low = str(path_or_name).lower()
+        if any(k in name_low for k in ("instagram", "insta", "ig_", "_ig", "/ig/", "\\ig\\")):
             return "instagram"
-        if any(k in name_low for k in ("twitter", "tweet", "x_posts", "x_bio")):
+        if any(k in name_low for k in ("twitter", "tweet", "x_posts", "x_bio", "/x/", "\\x\\")):
             return "twitter"
         if "linkedin" in name_low:
             return "linkedin"
@@ -177,15 +177,29 @@ class SocialContextIngestor:
         for pl in payload.get("playlists", []):
             tracks = pl.get("tracks", [])
             total_tracks += int(pl.get("track_count", len(tracks)))
-            for tr in tracks:
-                for art in re.split(r"\s*[,;&]\s*", str(tr.get("artist", ""))):
-                    art_clean = art.strip()
-                    if art_clean:
-                        artist_counts[art_clean] += 1
-                for gen in re.split(r"\s*[,;]\s*", str(tr.get("genre", ""))):
-                    gen_clean = gen.strip().lower()
-                    if gen_clean:
-                        genre_counts[gen_clean] += 1
+            pl_art_counts = pl.get("artist_counts")
+            pl_gen_counts = pl.get("genre_counts")
+            if isinstance(pl_art_counts, dict) or isinstance(pl_gen_counts, dict):
+                if isinstance(pl_art_counts, dict):
+                    for art_name, cnt in pl_art_counts.items():
+                        art_clean = str(art_name).strip()
+                        if art_clean:
+                            artist_counts[art_clean] += int(cnt)
+                if isinstance(pl_gen_counts, dict):
+                    for gen_name, cnt in pl_gen_counts.items():
+                        gen_clean = str(gen_name).strip().lower()
+                        if gen_clean:
+                            genre_counts[gen_clean] += int(cnt)
+            else:
+                for tr in tracks:
+                    for art in re.split(r"\s*[,;&]\s*", str(tr.get("artist", ""))):
+                        art_clean = art.strip()
+                        if art_clean:
+                            artist_counts[art_clean] += 1
+                    for gen in re.split(r"\s*[,;]\s*", str(tr.get("genre", ""))):
+                        gen_clean = gen.strip().lower()
+                        if gen_clean:
+                            genre_counts[gen_clean] += 1
             for kw in pl.get("theme_keywords", []):
                 kw_clean = str(kw).strip().lower()
                 if kw_clean:
@@ -225,13 +239,29 @@ class SocialContextIngestor:
             if w not in _THEME_STOPWORDS
         ][:8]
 
+        full_artist_counts: Counter[str] = Counter()
+        full_genre_counts: Counter[str] = Counter()
+        for tr in tracks:
+            for art in re.split(r"\s*[,;&]\s*", str(tr.get("artist", ""))):
+                art_clean = art.strip()
+                if art_clean:
+                    full_artist_counts[art_clean] += 1
+            for gen in re.split(r"\s*[,;]\s*", str(tr.get("genre", ""))):
+                gen_clean = gen.strip().lower()
+                if gen_clean:
+                    full_genre_counts[gen_clean] += 1
+
+        stored_tracks = tracks[:100]
         record = {
             "title": clean_title,
             "source": str(source),
             "source_type": source_type,
             "track_count": len(tracks),
+            "stored_tracks_count": len(stored_tracks),
             "theme_keywords": theme_kws,
-            "tracks": tracks[:100],
+            "artist_counts": dict(full_artist_counts),
+            "genre_counts": dict(full_genre_counts),
+            "tracks": stored_tracks,
             "ingested_at": datetime.now(timezone.utc).isoformat(),
         }
 
@@ -337,12 +367,17 @@ class SocialContextIngestor:
             tracks=tracks,
         )
 
-    def ingest_spotify_file(self, file_path: Path | str) -> Dict[str, Any]:
+    def ingest_spotify_file(
+        self,
+        file_path: Path | str,
+        source_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """Ingest Exportify CSV, Spotify JSON tracklist, or 'Artist - Track' text file into cultural_signals.json."""
         path = Path(file_path)
         if not path.exists() or not path.is_file():
             raise FileNotFoundError(f"Spotify file not found: {path}")
 
+        effective_source = str(source_key or path.name)
         suffix = path.suffix.lower()
         tracks: List[Dict[str, str]] = []
         playlist_title = path.stem.replace("_", " ").strip()
@@ -439,14 +474,14 @@ class SocialContextIngestor:
         if not tracks:
             return {
                 "status": "EXTRACTION_FAILED",
-                "source": str(path.name),
+                "source": effective_source,
                 "source_type": "spotify_playlist_file",
                 "reason": "No tracks detected in Spotify export file.",
             }
 
         return self._upsert_playlist_record(
             title=playlist_title,
-            source=str(path.name),
+            source=effective_source,
             source_type="spotify_playlist_file",
             tracks=tracks,
         )
@@ -482,13 +517,15 @@ class SocialContextIngestor:
         self,
         file_path: Path | str,
         platform: Optional[str] = None,
+        source_key: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Ingest user-supplied Twitter/X or Instagram posts/bio text into raw_data with public_persona visibility."""
         path = Path(file_path)
         if not path.exists() or not path.is_file():
             raise FileNotFoundError(f"Social text file not found: {path}")
 
-        plat = self._infer_platform(path, platform)
+        effective_key = str(source_key or path.name)
+        plat = self._infer_platform(effective_key, platform)
         if path.suffix.lower() == ".json":
             try:
                 parsed = json.loads(path.read_text(encoding="utf-8-sig", errors="replace"))
@@ -504,7 +541,7 @@ class SocialContextIngestor:
         if not cleaned:
             return {
                 "status": "EXTRACTION_FAILED",
-                "file_name": path.name,
+                "file_name": effective_key,
                 "platform": plat,
                 "source_type": "social_public_text",
                 "visibility": "public_persona",
@@ -512,13 +549,13 @@ class SocialContextIngestor:
             }
 
         self.dirs.raw_data_dir.mkdir(parents=True, exist_ok=True)
-        h = hashlib.md5(path.name.encode("utf-8")).hexdigest()[:10]
+        h = hashlib.md5(effective_key.encode("utf-8")).hexdigest()[:10]
         safe_stem = sanitize_slug(path.stem)[:40] or "post"
         out_path = Path(self.dirs.raw_data_dir) / f"social_{h}_{safe_stem}.md"
         out_path.write_text(
             (
                 f"---\n"
-                f"file_name: {path.name}\n"
+                f"file_name: {effective_key}\n"
                 f"platform: {plat}\n"
                 f"source_type: social_public_text\n"
                 f"visibility: public_persona\n"
@@ -527,10 +564,10 @@ class SocialContextIngestor:
             ),
             encoding="utf-8",
         )
-        logger.info(f"Ingested public_persona social text from '{path.name}' -> {out_path.name}")
+        logger.info(f"Ingested public_persona social text from '{effective_key}' -> {out_path.name}")
         return {
             "status": "OK",
-            "file_name": path.name,
+            "file_name": effective_key,
             "platform": plat,
             "source_type": "social_public_text",
             "visibility": "public_persona",
@@ -546,13 +583,15 @@ class SocialContextIngestor:
         self,
         image_path: Path | str,
         platform: Optional[str] = None,
+        source_key: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Analyze social screenshot via Vision LLM (observable themes/captions only) with OCR-only fallback."""
         path = Path(image_path)
         if not path.exists() or not path.is_file():
             raise FileNotFoundError(f"Social screenshot not found: {path}")
 
-        inferred_platform = self._infer_platform(path, platform)
+        effective_key = str(source_key or path.name)
+        inferred_platform = self._infer_platform(effective_key, platform)
         raw_vision = call_llm_vision(
             prompt=f"Analyze this social media screenshot (hint: {inferred_platform}) and return the strict JSON summary.",
             image_path=path,
@@ -574,10 +613,13 @@ class SocialContextIngestor:
                     ]
                     captions = [c for c in captions if c]
                     summary = clean_text(str(parsed.get("observable_summary") or ""))
+                    if not any((obs_themes, style, captions, summary)):
+                        raise ValueError("Vision LLM returned empty observation JSON.")
+
                     detected_plat = str(parsed.get("platform") or inferred_platform).strip().lower()
 
                     obs_record = {
-                        "file_name": path.name,
+                        "file_name": effective_key,
                         "platform": detected_plat,
                         "observed_themes": obs_themes,
                         "presentation_style": style,
@@ -588,7 +630,7 @@ class SocialContextIngestor:
                     payload = self._load_or_init_signals()
                     existing_obs = [
                         o for o in payload.get("visual_showcase_observations", [])
-                        if o.get("file_name") != path.name
+                        if o.get("file_name") != effective_key
                     ]
                     existing_obs.append(obs_record)
                     payload["visual_showcase_observations"] = existing_obs
@@ -597,13 +639,13 @@ class SocialContextIngestor:
                     captions_joined = "\n\n".join(captions).strip()
                     if len(captions_joined) >= 20:
                         self.dirs.raw_data_dir.mkdir(parents=True, exist_ok=True)
-                        h = hashlib.md5(path.name.encode("utf-8")).hexdigest()[:10]
+                        h = hashlib.md5(effective_key.encode("utf-8")).hexdigest()[:10]
                         safe_stem = sanitize_slug(path.stem)[:35] or "visual"
                         vis_md = Path(self.dirs.raw_data_dir) / f"social_visual_{h}_{safe_stem}.md"
                         vis_md.write_text(
                             (
                                 f"---\n"
-                                f"file_name: {path.name}\n"
+                                f"file_name: {effective_key}\n"
                                 f"platform: {detected_plat}\n"
                                 f"source_type: social_visual_caption\n"
                                 f"visibility: public_persona\n"
@@ -616,13 +658,13 @@ class SocialContextIngestor:
                     return {
                         "status": "OK",
                         "mode": "vision",
-                        "file_name": path.name,
+                        "file_name": effective_key,
                         "platform": detected_plat,
                         "observed_themes": obs_themes,
                         "captions_count": len(captions),
                     }
                 except Exception as exc:
-                    logger.warning(f"Failed parsing Vision JSON for {path.name}: {exc}")
+                    logger.warning(f"Failed parsing Vision JSON for {effective_key}: {exc}")
 
         # Fallback: local OCR only if OCR backend exists (zero placeholder fabrication)
         try:
@@ -630,13 +672,13 @@ class SocialContextIngestor:
             ocr_text = redact_pii(clean_text(ocr_res.get("content", "")))
             if ocr_res.get("ocr_available") and ocr_text:
                 self.dirs.raw_data_dir.mkdir(parents=True, exist_ok=True)
-                h = hashlib.md5(path.name.encode("utf-8")).hexdigest()[:10]
+                h = hashlib.md5(effective_key.encode("utf-8")).hexdigest()[:10]
                 safe_stem = sanitize_slug(path.stem)[:35] or "visual"
                 vis_md = Path(self.dirs.raw_data_dir) / f"social_visual_{h}_{safe_stem}.md"
                 vis_md.write_text(
                     (
                         f"---\n"
-                        f"file_name: {path.name}\n"
+                        f"file_name: {effective_key}\n"
                         f"platform: {inferred_platform}\n"
                         f"source_type: social_visual_caption\n"
                         f"visibility: public_persona\n"
@@ -648,15 +690,15 @@ class SocialContextIngestor:
                 return {
                     "status": "OK",
                     "mode": "ocr_only",
-                    "file_name": path.name,
+                    "file_name": effective_key,
                     "platform": inferred_platform,
                 }
         except Exception as exc:
-            logger.debug(f"OCR fallback note for {path.name}: {exc}")
+            logger.debug(f"OCR fallback note for {effective_key}: {exc}")
 
         return {
             "status": "VISION_UNAVAILABLE",
-            "file_name": path.name,
+            "file_name": effective_key,
             "platform": inferred_platform,
             "reason": "Configure GEMINI_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY (or local OCR) to analyze social screenshots.",
         }
@@ -680,31 +722,38 @@ class SocialContextIngestor:
             if not fpath.is_file():
                 continue
             ext = fpath.suffix.lower()
+            rel_key = fpath.relative_to(directory).as_posix()
             try:
                 if ext == ".csv":
-                    results.append(self.ingest_spotify_file(fpath))
+                    results.append(self.ingest_spotify_file(fpath, source_key=rel_key))
                 elif ext in image_exts:
-                    results.append(self.ingest_social_screenshot(fpath))
+                    results.append(self.ingest_social_screenshot(fpath, source_key=rel_key))
                 elif ext == ".json":
                     try:
                         parsed = json.loads(fpath.read_text(encoding="utf-8-sig", errors="replace"))
                     except Exception:
                         parsed = None
-                    if self._looks_like_spotify_json(parsed) or any(k in fpath.stem.lower() for k in ("spotify", "playlist")):
-                        results.append(self.ingest_spotify_file(fpath))
+                    if self._looks_like_spotify_json(parsed) or any(k in rel_key.lower() for k in ("spotify", "playlist")):
+                        results.append(self.ingest_spotify_file(fpath, source_key=rel_key))
                     else:
-                        results.append(self.ingest_social_text_file(fpath))
+                        results.append(self.ingest_social_text_file(fpath, source_key=rel_key))
                 elif ext in text_exts:
                     raw = fpath.read_text(encoding="utf-8-sig", errors="replace")
                     lines = [ln.strip() for ln in raw.splitlines() if ln.strip() and not ln.strip().startswith("#")]
                     track_hits = sum(1 for ln in lines if self._parse_artist_track_line(ln) is not None)
-                    name_hint = any(k in fpath.stem.lower() for k in ("spotify", "playlist", "music"))
-                    if name_hint or (len(lines) >= 2 and (track_hits / len(lines)) >= 0.5):
-                        results.append(self.ingest_spotify_file(fpath))
+                    name_hint = any(k in rel_key.lower() for k in ("spotify", "playlist", "music"))
+                    is_single_track_line = (
+                        len(lines) == 1
+                        and track_hits == 1
+                        and not re.search(r"[.!?]", lines[0])
+                        and len(lines[0].split()) <= 12
+                    )
+                    if name_hint or is_single_track_line or (len(lines) >= 2 and (track_hits / len(lines)) >= 0.5):
+                        results.append(self.ingest_spotify_file(fpath, source_key=rel_key))
                     else:
-                        results.append(self.ingest_social_text_file(fpath))
+                        results.append(self.ingest_social_text_file(fpath, source_key=rel_key))
             except Exception as exc:
-                logger.error(f"Failed ingesting social asset '{fpath.name}': {exc}")
-                results.append({"status": "FAILED", "file_name": fpath.name, "reason": str(exc)})
+                logger.error(f"Failed ingesting social asset '{rel_key}': {exc}")
+                results.append({"status": "FAILED", "file_name": rel_key, "reason": str(exc)})
 
         return results

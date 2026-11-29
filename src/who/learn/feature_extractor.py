@@ -330,18 +330,18 @@ class FeatureExtractor:
     def _compute_bayesian_credible_interval(
         positive_hits: float,
         opposing_hits: float,
-        total_words: int,
+        total_words: int = 0,
         prior_alpha: float = 1.5,
         prior_beta: float = 1.5,
     ) -> Dict[str, Any]:
         """
-        Compute Bayesian Beta-Binomial posterior mean and 95% Credible Interval.
-        Incorporates corpus sample size scaling so small corpora yield wide uncertainty intervals
-        and large corpora yield tight, high-precision intervals.
+        Compute exact Beta-Binomial posterior mean and 95% Credible Interval from direct hits only.
+        Adding unrelated neutral words never inflates evidence counts or narrows the interval.
         """
-        effective_evidence_scale = max(1.0, math.log1p(total_words / 50.0))
-        alpha = prior_alpha + (positive_hits * effective_evidence_scale)
-        beta = prior_beta + (opposing_hits * effective_evidence_scale)
+        pos_count = max(0.0, float(positive_hits))
+        opp_count = max(0.0, float(opposing_hits))
+        alpha = prior_alpha + pos_count
+        beta = prior_beta + opp_count
         total_ab = alpha + beta
 
         mean = alpha / total_ab
@@ -353,9 +353,10 @@ class FeatureExtractor:
         ci_high = round(min(1.0, mean + margin_95), 3)
         posterior_precision = round(max(0.0, 1.0 - (margin_95 * 2.0)), 3)
 
-        if total_words >= 800 and (positive_hits + opposing_hits) >= 8:
+        evidence_count = pos_count + opp_count
+        if evidence_count >= 12.0:
             density_tier = "HIGH_EVIDENCE_DENSITY"
-        elif total_words >= 200 and (positive_hits + opposing_hits) >= 3:
+        elif evidence_count >= 4.0:
             density_tier = "MODERATE_EVIDENCE_DENSITY"
         else:
             density_tier = "LOW_SAMPLE_WIDE_PRIOR"
@@ -376,7 +377,8 @@ class FeatureExtractor:
         """Compute comprehensive linguistic, Bayesian psychometric, CAPS, and Revealed Preference metrics."""
         if isinstance(texts, str):
             texts = [texts]
-        combined_text = " ".join(texts)
+        cleaned_texts = [self._extract_target_body(str(t)) for t in texts]
+        combined_text = " ".join(c for c in cleaned_texts if c)
         if not combined_text.strip():
             return self._empty_feature_set()
 
@@ -1188,16 +1190,30 @@ class FeatureExtractor:
 
     @staticmethod
     def _extract_target_body(text: str) -> str:
-        """Strip YAML frontmatter, diarization tags, PII markers, and interlocutor lines from raw text."""
+        """Strip YAML frontmatter, diarization headers, PII markers, and single/multi-line interlocutor blocks."""
         body = re.sub(r"^---\s*\n.*?\n---\s*", "", text or "", flags=re.DOTALL)
         kept: List[str] = []
+        in_interlocutor_block = False
         for raw_line in body.splitlines():
             line = raw_line.strip()
-            if not line or line.lower().startswith("# diarized dialogue:"):
+            if not line:
                 continue
-            if "[INTERLOCUTOR_CONTEXT]" in line.upper():
+            upper = line.upper()
+            if "[INTERLOCUTOR_CONTEXT]" in upper:
+                in_interlocutor_block = True
                 continue
-            line = re.sub(r"^(?:\[[^\]]+\]\s*)*\[TARGET_PRIMARY\]:\s*", "", line)
+            if "[TARGET_PRIMARY]" in upper:
+                in_interlocutor_block = False
+                line = re.sub(r"^(?:\[[^\]]+\]\s*)*\[TARGET_PRIMARY\]:\s*", "", line, flags=re.IGNORECASE)
+                line = re.sub(r"\[REDACTED_[A-Z_]+\]", " ", line).strip()
+                if line:
+                    kept.append(line)
+                continue
+            if line.lower().startswith("# diarized dialogue:"):
+                in_interlocutor_block = False
+                continue
+            if in_interlocutor_block:
+                continue
             line = re.sub(r"\[REDACTED_[A-Z_]+\]", " ", line).strip()
             if line:
                 kept.append(line)

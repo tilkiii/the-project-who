@@ -11,7 +11,7 @@ import typer
 from rich.panel import Panel
 from rich.table import Table
 
-from who.config import settings
+from who.config import ProfileSlugCollisionError, settings
 from who.harvest.academic_harvester import AcademicHarvester
 from who.harvest.dialogue_harvester import DialogueHarvester
 from who.harvest.document_ingestor import DocumentIngestor
@@ -50,11 +50,19 @@ def harvest(
 ) -> None:
     """Harvest public footprint, documents, media, and dialogue records."""
     print_banner()
-    dirs = settings.get_target_dirs(target)
+    try:
+        dirs = settings.get_target_dirs(target)
+    except ProfileSlugCollisionError as exc:
+        console.print(f"[bold red]Error:[/bold red] {exc}")
+        raise typer.Exit(1)
+
     console.print(f"[bold green]Starting Multimodal Harvest for:[/bold green] [bold cyan]{target}[/bold cyan]")
     console.print(f"[dim]Profile storage directory: {dirs.base_dir}[/dim]\n")
 
     harvested_records: List[tuple] = []
+    ingested_count = 0
+    failed_count = 0
+    unavailable_count = 0
 
     # 1. Harvest URLs
     if urls:
@@ -68,15 +76,19 @@ def harvest(
                 media_res = media_harvester.download_audio(u)
                 if media_res.get("audio_file_path"):
                     harvested_records.append((f"Media Audio (metadata only; transcription in v2.0): {media_res.get('title', u)}", "[green]✓ DOWNLOADED[/green]"))
+                    ingested_count += 1
                 else:
                     harvested_records.append((f"Media Audio: {u}", "[red]✗ FAILED[/red]"))
+                    failed_count += 1
             else:
                 web_res = web_harvester.harvest_urls([u])
                 for wr in web_res:
                     if wr.get("status") == "FAILED" or not (wr.get("content") or "").strip():
                         harvested_records.append((f"Web/Article: {wr.get('source_url', u)}", "[red]✗ FAILED[/red]"))
+                        failed_count += 1
                     else:
                         harvested_records.append((f"Web/Article: {wr.get('title', u)}", "[green]✓ INGESTED[/green]"))
+                        ingested_count += 1
 
     # 2. Ingest Documents & OCR
     if docs_dir:
@@ -87,15 +99,19 @@ def harvest(
 
         doc_res = doc_ingestor.ingest_directory(d_path)
         for dr in doc_res:
+            label = dr.get("source_key") or dr.get("file_name")
             if dr.get("status") == "EXTRACTION_FAILED" or not (dr.get("content") or "").strip():
-                harvested_records.append((f"Document ({dr.get('doc_type')}): {dr.get('file_name')}", "[red]✗ FAILED[/red]"))
+                harvested_records.append((f"Document ({dr.get('doc_type')}): {label}", "[red]✗ FAILED[/red]"))
+                failed_count += 1
             else:
-                harvested_records.append((f"Document ({dr.get('doc_type')}): {dr.get('file_name')}", "[green]✓ INGESTED[/green]"))
+                harvested_records.append((f"Document ({dr.get('doc_type')}): {label}", "[green]✓ INGESTED[/green]"))
+                ingested_count += 1
 
         ocr_res = ocr_processor.process_directory(d_path)
         for orc in ocr_res:
             if orc.get("ocr_available") and orc.get("content"):
                 harvested_records.append((f"OCR Scan: {orc.get('image_name')}", "[green]✓ INGESTED[/green]"))
+                ingested_count += 1
             elif orc.get("status") == "OCR_ENGINE_UNAVAILABLE":
                 console.print(f"[dim]Skipped image OCR for '{orc.get('image_name')}' (no OCR engine installed).[/dim]")
 
@@ -108,8 +124,16 @@ def harvest(
         console.print(f"[*] Parsing direct dialogue logs from: {c_path}...")
         dialogue_harvester = DialogueHarvester(output_dir=dirs.raw_data_dir, target_alias=target_alias or target)
         pairs = dialogue_harvester.parse_file(c_path)
-        pair_status = "[green]✓ INGESTED[/green]" if pairs else "[yellow]! 0 PAIRS[/yellow]"
-        harvested_records.append((f"Dialogue Logs: {len(pairs)} target-response turns from {c_path.name}", pair_status))
+        dialogue_md_exists = (dirs.raw_data_dir / f"dialogue_{c_path.stem}.md").exists()
+        if pairs:
+            harvested_records.append((f"Dialogue Logs: {len(pairs)} target-response turns from {c_path.name}", "[green]✓ INGESTED[/green]"))
+            ingested_count += 1
+        elif dialogue_md_exists:
+            harvested_records.append((f"Dialogue Logs: 0 cross-speaker pairs (turns saved) from {c_path.name}", "[yellow]! 0 PAIRS[/yellow]"))
+            ingested_count += 1
+        else:
+            harvested_records.append((f"Dialogue Logs: 0 turns extracted from {c_path.name}", "[red]✗ FAILED[/red]"))
+            failed_count += 1
 
     # 4. Optional Academic Author Footprint (opt-in via --author-papers for academic targets only)
     if author_papers:
@@ -118,6 +142,7 @@ def harvest(
         pubs = academic_harvester.search_author_publications(target, max_results=5)
         for p in pubs:
             harvested_records.append((f"Academic Publication: {p.get('title')}", "[green]✓ INGESTED[/green]"))
+            ingested_count += 1
 
     # 5. Manual Social Context & Spotify Cultural Signals (v1.1.0 - Zero Scraping)
     if social_dir or spotify_urls:
@@ -136,10 +161,13 @@ def harvest(
                 kind = sr.get("source_type") or sr.get("platform") or "social"
                 if status == "OK":
                     harvested_records.append((f"Social ({kind}): {label}", "[green]✓ INGESTED[/green]"))
+                    ingested_count += 1
                 elif status == "VISION_UNAVAILABLE":
                     harvested_records.append((f"Social Visual ({kind}): {label}", "[yellow]! VISION_UNAVAILABLE[/yellow]"))
+                    unavailable_count += 1
                 else:
                     harvested_records.append((f"Social ({kind}): {label}", "[red]✗ FAILED[/red]"))
+                    failed_count += 1
 
         if spotify_urls:
             sp_list = [u.strip() for u in spotify_urls.split(",") if u.strip()]
@@ -150,8 +178,10 @@ def harvest(
                     title = sp_res.get("title") or sp_u
                     count = sp_res.get("track_count", 0)
                     harvested_records.append((f"Spotify Playlist ({count} tracks): {title}", "[green]✓ INGESTED[/green]"))
+                    ingested_count += 1
                 else:
                     harvested_records.append((f"Spotify Playlist: {sp_u}", "[red]✗ FAILED[/red]"))
+                    failed_count += 1
 
     if not harvested_records and not list(dirs.raw_data_dir.glob("*.md")) and not (dirs.vault_dir / "cultural_signals.json").exists():
         console.print("[yellow]No primary corpus documents were ingested. Provide --docs-dir, --urls, --chat-logs, --social-dir, --spotify-urls, or --author-papers.[/yellow]\n")
@@ -167,7 +197,30 @@ def harvest(
         table.add_row(str(idx), rec, status_label)
 
     console.print(table)
-    console.print(f"[bold green]Harvest completed successfully.[/bold green] Next step: [cyan]who learn --target \"{target}\"[/cyan]\n")
+    has_speech_corpus = bool(list(dirs.raw_data_dir.glob("*.md")) or list(dirs.raw_data_dir.glob("*.txt")))
+
+    if harvested_records and ingested_count == 0:
+        console.print(
+            f"[bold red]Harvest failed: 0 assets were ingested[/bold red] "
+            f"(failed={failed_count}, vision_unavailable={unavailable_count}).\n"
+        )
+        raise typer.Exit(1)
+    elif failed_count > 0 or unavailable_count > 0:
+        console.print(
+            f"[yellow]Harvest partially completed:[/yellow] {ingested_count} ingested, "
+            f"{failed_count} failed, {unavailable_count} unavailable."
+        )
+    else:
+        console.print("[bold green]Harvest completed successfully.[/bold green]")
+
+    if has_speech_corpus:
+        console.print(f"Next step: [cyan]who learn --target \"{target}\"[/cyan]\n")
+    else:
+        console.print(
+            f"[yellow]Only cultural signals are present (no speech corpus in raw_data/). "
+            f"Add --chat-logs, --docs-dir, --urls, or social text before running[/yellow] "
+            f"[cyan]who learn --target \"{target}\"[/cyan].\n"
+        )
 
 
 def hunt(

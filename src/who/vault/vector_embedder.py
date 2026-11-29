@@ -47,13 +47,23 @@ class VectorEmbedder:
         # Fallback local index file
         self._load_local_vector_index()
 
-    def add_documents(self, documents: List[Dict[str, Any]]) -> int:
-        """Chunk, embed, and store documents with rich metadata (idempotent upsert by chunk id)."""
+    def add_documents(self, documents: List[Dict[str, Any]], replace: bool = False) -> int:
+        """Chunk, embed, and store documents with rich metadata (or replace entire collection on full rebuild)."""
         all_chunks: List[Dict[str, Any]] = []
         if self.chroma_dir:
             self.chroma_dir.mkdir(parents=True, exist_ok=True)
             if self.collection is None:
                 self._init_chroma()
+
+        if replace:
+            self.local_chunks = []
+            if self.collection is not None:
+                try:
+                    existing_ids = self.collection.get().get("ids", [])
+                    if existing_ids:
+                        self.collection.delete(ids=existing_ids)
+                except Exception as e:
+                    logger.debug(f"ChromaDB collection reset note: {e}")
 
         for idx, doc in enumerate(documents):
             source_type = doc.get("source_type", "document")

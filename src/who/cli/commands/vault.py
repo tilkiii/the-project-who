@@ -88,7 +88,9 @@ def learn(
                 "visibility": meta["visibility"],
                 "source_type": meta["source_type"],
             })
-            texts.append(content)
+            clean_target_text = FeatureExtractor._extract_target_body(content)
+            if clean_target_text:
+                texts.append(clean_target_text)
         except Exception:
             pass
 
@@ -299,21 +301,30 @@ def build_vault(
         try:
             content = df.read_text(encoding="utf-8")
             meta = _parse_doc_metadata(df, content)
+            clean_body = FeatureExtractor._extract_target_body(content)
             documents.append({
-                "content": content,
+                "content": clean_body,
                 "file_name": df.name,
                 "source_id": df.name,
                 "visibility": meta["visibility"],
                 "source_type": meta["source_type"],
             })
             body_no_fm = re.sub(r"^---\s*\n.*?\n---\s*", "", content, flags=re.DOTALL)
+            in_interlocutor_block = False
             for raw_line in body_no_fm.split("\n"):
                 line = raw_line.strip()
                 if not line or line.startswith("#") or line == "---":
+                    in_interlocutor_block = False
                     continue
-                if "[INTERLOCUTOR_CONTEXT]" in line.upper():
+                upper_line = line.upper()
+                if "[INTERLOCUTOR_CONTEXT]" in upper_line:
+                    in_interlocutor_block = True
                     continue
-                line = re.sub(r"^(?:\[[^\]]+\]\s*)*\[TARGET_PRIMARY\]:\s*", "", line).strip()
+                if "[TARGET_PRIMARY]" in upper_line:
+                    in_interlocutor_block = False
+                    line = re.sub(r"^(?:\[[^\]]+\]\s*)*\[TARGET_PRIMARY\]:\s*", "", line, flags=re.IGNORECASE).strip()
+                elif in_interlocutor_block:
+                    continue
                 if len(line) > 30 and not is_boilerplate_or_junk(line):
                     sample_quotes.append(line)
         except Exception:
@@ -328,7 +339,7 @@ def build_vault(
     gs = GraphStore(target, vault_dir=dirs.vault_dir)
     graph_backend = "Neo4j Graph Store" if gs.connected_to_neo4j else "Local NetworkX Graph Store"
     console.print(f"[*] Persisting and indexing nodes in {graph_backend}...")
-    gs.store_graph(graph_elements.get("entities", []), graph_elements.get("relationships", []))
+    gs.store_graph(graph_elements.get("entities", []), graph_elements.get("relationships", []), replace=True)
 
     # 3. Graph Data Science (GDS) Analytics
     console.print("[*] Running PageRank, centrality, community detection, and Ising analytics...")
@@ -337,7 +348,7 @@ def build_vault(
 
     # 4. Embed into Vector Memory (ChromaDB or Local Cosine Fallback)
     ve = VectorEmbedder(target, chroma_dir=dirs.chroma_dir)
-    total_chunks = ve.add_documents(documents)
+    total_chunks = ve.add_documents(documents, replace=True)
     vector_backend = "ChromaDB" if ve.collection is not None else "Local Cosine Vector Index"
     console.print(f"[*] Embedded {total_chunks} text chunks into {vector_backend}...")
 
@@ -364,6 +375,7 @@ def build_vault(
         graph_metrics=graph_metrics,
         sample_quotes=sample_quotes[:15],
         features=features_data,
+        preserve_existing_quotes=False,
     )
 
     gs.close()
