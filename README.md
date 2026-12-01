@@ -57,7 +57,7 @@
 |---|---|---|
 | **Negation-Aware Bayesian Psychometrics** | Clause-scoped syntactic negation guards (English & Turkish) + Beta-Binomial **95% Credible Intervals** across lexical markers (*Machiavellianism, Need for Closure, Prospect Loss Framing β, Affective Volatility, Moral Foundations, Epistemic Calibration*) | Prevents false keyword hits (e.g., *"no risk"*, *"not only fair"*, *"-mam gerekiyor"* vs *"kabul etmem"*) and scales credible intervals with corpus size |
 | **CAPS Context Matrix & Stated vs. Revealed Framing** | Context-conditional keyword bucketing (`IF [Context] -> THEN [Signature]`) + separation of stated ideals vs. conditional red-line commitments (`[NECESSARY_CONDITION_RED_LINE]`) | Maps how a subject's framing shifts across Academic, Crisis, Strategic, and Interpersonal contexts |
-| **Knowledge Graph & Structural Balance** | Local JSON/NetworkX + optional Neo4j concept graph extraction (`ADVOCATES`, `CRITIQUES`, `CONTRADICTS`), Signed Graph Laplacian spectrum ($\lambda_{\min}$), and simulated-annealing Ising frustration metrics | Identifies central concepts, recurring tensions, and structural contradictions across a subject's own corpus |
+| **Knowledge Graph & Structural Balance** | Local JSON/NetworkX + optional Neo4j concept graph extraction (`ADVOCATES`, `CRITIQUES`, `CONTRADICTS`), Signed Graph Laplacian spectrum (`λ_min`), and simulated-annealing Ising frustration metrics | Identifies central concepts, recurring tensions, and structural contradictions across a subject's own corpus |
 | **Boltzmann-Gibbs Scenario Simulation & Swarms** | Corpus- and knowledge-graph-conditioned Softmax/Boltzmann-Gibbs scenario models, Monte Carlo sensitivity sweeps, and multi-twin `SwarmArena` debates | Models plausible scenario reactions with explicit provenance, entropy, and free-energy diagnostics (non-predictive scenario modeling) |
 | **Temporal Drift, Chronomics & Verification** | Circadian timestamp bucketing (`CognitiveChronomics`), Ornstein-Uhlenbeck longitudinal drift analysis (`TemporalDriftDetector`), Temporal Holdout Backtesting (`ProfileEvaluator`), and stylometric Jensen-Shannon Divergence (`JSD`) | Tracks day/night rhetorical shifts, longitudinal vocabulary changes, citation validity, and candidate-response style fidelity |
 
@@ -72,7 +72,7 @@
 pip install the-project-who
 ```
 
-Or install from source:
+Or install from source (includes the bundled read-only `Target X` demo profile):
 ```bash
 git clone https://github.com/tilkiii/the-project-who.git
 cd the-project-who
@@ -125,10 +125,10 @@ GEMINI_API_KEY=your_gemini_key_here
 
 ### Option A: Direct Python SDK
 
-> **Demo Profile Note:** The bundled read-only `Target X` demo profile (`profiles/target_x/`) is included in source/sdist installs (`git clone ...` + `pip install -e .`). Wheel installs (`pip install the-project-who`) start with an empty workspace — ingest your own target data first via `who harvest --target "..."`.
+> **Demo Profile Note:** The bundled read-only `Target X` demo profile (`profiles/target_x/`) is included in source/git installs (`git clone ...` + `pip install -e .` or `pip install "git+..."`) and is write-protected against accidental overwrites unless `WHO_ALLOW_DEMO_WRITE=1` is set. Minimal wheel installs start with an empty workspace — ingest your own target data first via `who harvest --target "..."`.
 
 ```python
-from who import CognitiveTwin, AcademicResearcher, list_targets
+from who import CognitiveTwin, list_targets
 
 print(list_targets())
 
@@ -244,7 +244,7 @@ To maintain strict scientific transparency, users and researchers should account
 
 ## Documentation & Community
 
-- **Documentation**: Explore guides and architecture specifications in the [`docs/`](docs/) directory.
+- **Documentation**: Explore the [`docs/`](docs/) guides — [Overview](docs/index.md), [Getting Started](docs/getting-started.md), [Architecture](docs/architecture.md), [SDK Reference](docs/sdk-reference.md), [MCP Protocol](docs/mcp-protocol.md), and [Academic Agent](docs/academic-agent.md).
 - **Contributing**: Please read our [Contributing Guide](CONTRIBUTING.md) and [Code of Conduct](CODE_OF_CONDUCT.md).
 - **Security**: For reporting security vulnerabilities, refer to [SECURITY.md](SECURITY.md).
 
