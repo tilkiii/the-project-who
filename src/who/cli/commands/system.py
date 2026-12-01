@@ -210,6 +210,16 @@ def purge(
             console.print("[dim]Purge cancelled by user.[/dim]")
             raise typer.Exit(0)
 
+    search_tokens = {tok.lower() for tok in (raw_target, resolved_target.name) if tok and len(tok.strip()) >= 2}
+    meta_file = resolved_target / "profile_meta.json"
+    if meta_file.exists():
+        try:
+            stored_canon = str(json.loads(meta_file.read_text(encoding="utf-8")).get("canonical_name") or "").strip()
+            if len(stored_canon) >= 2:
+                search_tokens.add(stored_canon.lower())
+        except Exception:
+            pass
+
     try:
         shutil.rmtree(resolved_target)
         console.print(Panel(
@@ -221,6 +231,36 @@ def purge(
     except Exception as exc:
         console.print(f"[bold red]Failed to purge target directory:[/bold red] {exc}")
         raise typer.Exit(1)
+
+    remaining_shared: list[Path] = []
+    for shared_sub in ("arena_debates", "social_graphs"):
+        shared_dir = profiles_dir / shared_sub
+        if not shared_dir.exists() or not shared_dir.is_dir():
+            continue
+        for item in sorted(shared_dir.rglob("*")):
+            if not item.is_file():
+                continue
+            item_name_low = item.name.lower()
+            matched = any(tok in item_name_low for tok in search_tokens)
+            if not matched and item.suffix.lower() in {".json", ".md", ".txt", ".html", ".htm", ".csv"}:
+                try:
+                    text_low = item.read_text(encoding="utf-8", errors="ignore").lower()
+                    matched = any(tok in text_low for tok in search_tokens)
+                except Exception:
+                    matched = False
+            if matched:
+                remaining_shared.append(item)
+
+    if remaining_shared:
+        listed = "\n".join(f"• {p.relative_to(profiles_dir).as_posix()}" for p in remaining_shared[:20])
+        if len(remaining_shared) > 20:
+            listed += f"\n• ... and {len(remaining_shared) - 20} more shared file(s)"
+        console.print(Panel(
+            f"[yellow]Notice: The following multi-target / shared report files outside the purged profile still reference '{resolved_target.name}':[/yellow]\n\n"
+            f"{listed}",
+            title="[bold yellow]Remaining Shared Artifacts[/bold yellow]",
+            border_style="yellow",
+        ))
 
 
 def mcp() -> None:

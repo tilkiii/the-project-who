@@ -24,11 +24,28 @@ env/
 .coverage
 htmlcov/
 
-# Dynamic Target Profiles (Keep only .gitkeep and synthetic Target X demo profile)
+# Dynamic Target Profiles (Keep only .gitkeep and the exact 7 Target X demo files)
 profiles/*
 !profiles/.gitkeep
 !profiles/target_x/
-!profiles/target_x/**
+profiles/target_x/*
+!profiles/target_x/learned_skills/
+profiles/target_x/learned_skills/*
+!profiles/target_x/learned_skills/generated_mapping_skill.json
+!profiles/target_x/raw_data/
+profiles/target_x/raw_data/*
+!profiles/target_x/raw_data/systems_doctrine.md
+!profiles/target_x/vault/
+profiles/target_x/vault/*
+!profiles/target_x/vault/character.json
+!profiles/target_x/vault/concept_network.json
+!profiles/target_x/vault/graph_metrics.json
+!profiles/target_x/vault/knowledge_graph.json
+!profiles/target_x/vault/mindset_summary.md
+
+# Local manual social input / export drop folders
+social_inputs/
+social_exports/
 
 # Confidential Chat Exports, Transcripts & Personal Logs
 *whatsapp*

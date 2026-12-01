@@ -1606,10 +1606,13 @@ class ProfileEvaluator:
         """Execute evaluation suite across all benchmark dimensions including Temporal Holdout Backtesting."""
         logger.info(f"Running comprehensive evaluation suite for profile: {self.target_name}")
 
-        # 1. Check Raw Corpus
+        # 1. Check Raw Corpus (target-only bodies evaluated per document so words cannot stitch across files)
         docs = self._load_raw_documents()
-        corpus_texts = [text for _, text in docs]
-        combined_corpus = " ".join(corpus_texts).lower()
+        doc_target_bodies = [
+            (FeatureExtractor._extract_target_body(text) or "").lower()
+            for _, text in docs
+        ]
+        doc_target_bodies = [body for body in doc_target_bodies if body.strip()]
 
         # 2. Check Character & Vault Artifacts
         char_file = self.dirs.vault_dir / "character.json"
@@ -1621,16 +1624,18 @@ class ProfileEvaluator:
             except Exception:
                 pass
 
-        # 3. Citation Validity Check
+        # 3. Citation Validity Check (per-document grounding against target-only speech)
         quotes_to_verify = character_data.get("postExamples", [])
         verified_count = 0
         for q in quotes_to_verify:
             q_words = [w.lower().strip(".,!?;:\"'()[]") for w in q.split() if len(w.strip(".,!?;:\"'()[]")) >= 3]
             if not q_words:
                 continue
-            matches = sum(1 for w in q_words if w in combined_corpus)
-            match_ratio = matches / len(q_words)
-            if match_ratio >= 0.50:
+            matched_in_single_doc = any(
+                (sum(1 for w in q_words if w in doc_body) / len(q_words)) >= 0.65
+                for doc_body in doc_target_bodies
+            )
+            if matched_in_single_doc:
                 verified_count += 1
 
         citation_validity_score = (verified_count / len(quotes_to_verify)) if quotes_to_verify else 0.0

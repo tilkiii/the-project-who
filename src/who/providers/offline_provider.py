@@ -233,18 +233,18 @@ class OfflineProvider(BaseLLMProvider):
             mc_lines.append("\n(Offline mode: Configure an API key in .env for full model generation.)")
             return "\n".join(mc_lines)
 
-        # 8. Explicit Mindset Summary fallback (ONLY when explicitly requested)
+        # 8. Explicit Mindset Summary fallback (honest offline notice, never fabricates confidence or corpus analysis)
         if (
             ("mindset_summary" in p_lower or "generate a mindset profile" in p_lower)
             and "question:" not in p_lower
             and "scenario" not in p_lower
         ):
             return (
-                "# Cognitive & Mindset Profile\n\n"
-                "## 1. Core Reasoning Heuristics\n"
-                "Based on observed evidence from primary corpus, the data suggests a plausible alignment "
-                "with probabilistic epistemic frameworks.\n\n"
-                "Confidence Score: 85% (Derived from primary corpus analysis)."
+                "# Cognitive & Mindset Profile (Offline Placeholder)\n\n"
+                "## Status\n"
+                "Offline fallback active: no live LLM call or primary corpus synthesis was executed for this freeform request.\n\n"
+                "Confidence Score: N/A — Configure a live LLM provider in .env or run the full "
+                "`who harvest -> who learn -> who build-vault` pipeline for corpus-grounded synthesis."
             )
 
         # 9. Oracle Q&A or Scenario simulation fallback

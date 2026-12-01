@@ -86,11 +86,28 @@ class ExplainabilityEngine:
                 f"{calibrated_claim} (contradicting_quotes={alignment['contradicting_quotes_count']}). "
                 f"Confidence Score: {int(confidence_score * 100)}%."
             )
-        else:
+        elif status == "CONTESTED":
+            req_phrase = (
+                f"Observed evidence from {src_label} contains conflicting signals regarding "
+                f"{calibrated_claim} (aligned={alignment['aligned_quotes_count']}, "
+                f"contradicting={alignment['contradicting_quotes_count']}). "
+                f"Confidence Score: {int(confidence_score * 100)}%."
+            )
+        elif status == "TOPICAL_OVERLAP_ONLY":
+            req_phrase = (
+                f"Observed passages in {src_label} discuss overlapping topics for {calibrated_claim}, "
+                f"without clear directional stance confirmation (Confidence Score: {int(confidence_score * 100)}%)."
+            )
+        elif status == "SUPPORTED":
             req_phrase = (
                 f"Based on observed evidence from {src_label}, the data suggests a plausible alignment with "
                 f"{calibrated_claim}. Confidence Score: {int(confidence_score * 100)}% "
                 f"(Derived from {len(supporting_quotes)} supporting primary quotes)."
+            )
+        else:
+            req_phrase = (
+                f"Insufficient observed evidence in {src_label} to support {calibrated_claim}. "
+                f"Confidence Score: {int(confidence_score * 100)}%."
             )
 
         # Build explainability payload

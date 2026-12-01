@@ -68,9 +68,9 @@ class CognitiveTwin:
     """Personal Agent interface to a target's cognitive digital twin."""
 
     def __init__(self, target_name: str, mode: str = "autodetect"):
-        self.target_name = target_name
         self.slug = sanitize_slug(target_name)
-        self.dirs = settings.get_target_dirs(self.target_name, create=False)
+        self.dirs = settings.get_target_dirs(target_name, create=False)
+        self.target_name = self.dirs.target_name
         self.mode = mode
 
         # Core engines

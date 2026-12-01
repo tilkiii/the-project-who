@@ -130,11 +130,9 @@ class TopicMapper:
         doc_tokens = []
         term_doc_count: Dict[str, int] = {}
         for text in texts:
-            cleaned = self._clean_text_for_topics(text).replace("İ", "i").replace("I", "ı").lower()
+            cleaned = self._clean_text_for_topics(text).replace("İ", "i").lower()
             raw_words = re.findall(r"\b[^\W\d_]{4,}\b", cleaned, re.UNICODE)
-            # Normalize Turkish dotted/dotless ambiguity for ASCII tokens while keeping genuine Turkish letters
-            toks = [w.replace("ı", "i") if w.isascii() else w for w in raw_words]
-            toks = [w for w in toks if w not in stopwords and not w.startswith("doc_") and len(w) >= 4]
+            toks = [w for w in raw_words if w not in stopwords and not w.startswith("doc_") and len(w) >= 4]
             doc_tokens.append(toks)
             for t in set(toks):
                 term_doc_count[t] = term_doc_count.get(t, 0) + 1

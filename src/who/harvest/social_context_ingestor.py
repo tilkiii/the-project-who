@@ -604,15 +604,20 @@ class SocialContextIngestor:
             if json_match:
                 try:
                     parsed = json.loads(json_match.group(0))
-                    obs_themes = [str(t).strip() for t in parsed.get("observed_themes", []) if str(t).strip()][:8]
-                    style = str(parsed.get("presentation_style") or "").strip()
+                    obs_themes = [
+                        redact_pii(clean_text(str(t)))
+                        for t in parsed.get("observed_themes", [])
+                        if str(t).strip()
+                    ]
+                    obs_themes = [t for t in obs_themes if t][:8]
+                    style = redact_pii(clean_text(str(parsed.get("presentation_style") or "")))
                     captions = [
                         redact_pii(clean_text(str(c)))
                         for c in parsed.get("extracted_bio_or_captions", [])
                         if str(c).strip()
                     ]
                     captions = [c for c in captions if c]
-                    summary = clean_text(str(parsed.get("observable_summary") or ""))
+                    summary = redact_pii(clean_text(str(parsed.get("observable_summary") or "")))
                     if not any((obs_themes, style, captions, summary)):
                         raise ValueError("Vision LLM returned empty observation JSON.")
 

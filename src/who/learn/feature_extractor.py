@@ -335,7 +335,7 @@ class FeatureExtractor:
         prior_beta: float = 1.5,
     ) -> Dict[str, Any]:
         """
-        Compute exact Beta-Binomial posterior mean and 95% Credible Interval from direct hits only.
+        Compute Beta-Binomial posterior mean with normal-approximation 95% interval (clamped to [0, 1]) from direct hits only.
         Adding unrelated neutral words never inflates evidence counts or narrows the interval.
         """
         pos_count = max(0.0, float(positive_hits))
@@ -367,6 +367,7 @@ class FeatureExtractor:
             "uncertainty_margin": round(margin_95, 3),
             "posterior_precision": posterior_precision,
             "evidence_density_tier": density_tier,
+            "interval_method": "beta_normal_approximation",
         }
 
     def extract_features(

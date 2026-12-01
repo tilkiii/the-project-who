@@ -209,16 +209,16 @@ class Settings(BaseModel):
                 meta = json.loads(td.meta_file.read_text(encoding="utf-8"))
                 stored_name = str(meta.get("canonical_name") or "").strip()
                 if stored_name and _normalize_identity_key(stored_name) != _normalize_identity_key(target_name):
-                    # Exact slug lookups on read paths (e.g. CognitiveTwin("alice_smith")) remain valid
+                    # Exact slug lookups on read paths (e.g. CognitiveTwin("alice_smith")) resolve to stored identity
                     is_slug_lookup = (not create) and (target_name.strip() == slug)
-                    if not is_slug_lookup:
+                    if is_slug_lookup:
+                        td.target_name = stored_name
+                    else:
                         msg = (
                             f"Profile slug collision for '{slug}': existing profile belongs to "
-                            f"'{stored_name}', refusing to silently merge '{target_name}'."
+                            f"'{stored_name}', refusing to silently merge or expose '{target_name}'."
                         )
-                        if create:
-                            raise ProfileSlugCollisionError(msg)
-                        logger.warning(msg)
+                        raise ProfileSlugCollisionError(msg)
             except ProfileSlugCollisionError:
                 raise
             except Exception as exc:
