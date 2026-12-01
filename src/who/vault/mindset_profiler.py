@@ -13,6 +13,7 @@ import re
 from typing import Any, Dict, List, Optional
 
 from who import __version__
+from who.config import ProfileSlugCollisionError
 from who.harvest.social_context_ingestor import load_cultural_signals
 from who.utils.logger import get_logger
 
@@ -158,8 +159,20 @@ class MindsetProfiler:
             cal_ratio=cal_ratio,
         )
 
-        # Persist all files
+        # Persist all files (protect tracked Target X demo profile from accidental writes)
         if self.vault_dir:
+            import os
+            vault_path = Path(self.vault_dir)
+            is_demo_write_locked = (
+                vault_path.parent.name == "target_x"
+                and (vault_path.parent / "raw_data" / "systems_doctrine.md").exists()
+                and os.getenv("WHO_ALLOW_DEMO_WRITE", "").strip().lower() not in ("1", "true", "yes")
+            )
+            if is_demo_write_locked:
+                raise ProfileSlugCollisionError(
+                    "Refusing to overwrite tracked read-only 'Target X' demo vault artifacts. "
+                    "Use a distinct target name or set WHO_ALLOW_DEMO_WRITE=1."
+                )
             self.vault_dir.mkdir(parents=True, exist_ok=True)
             # Only reuse previous postExamples when caller explicitly opts in and no fresh quotes were supplied
             existing_char_file = self.vault_dir / "character.json"

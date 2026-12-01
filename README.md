@@ -125,6 +125,8 @@ GEMINI_API_KEY=your_gemini_key_here
 
 ### Option A: Direct Python SDK
 
+> **Demo Profile Note:** The bundled read-only `Target X` demo profile (`profiles/target_x/`) is included in source/sdist installs (`git clone ...` + `pip install -e .`). Wheel installs (`pip install the-project-who`) start with an empty workspace — ingest your own target data first via `who harvest --target "..."`.
+
 ```python
 from who import CognitiveTwin, AcademicResearcher, list_targets
 

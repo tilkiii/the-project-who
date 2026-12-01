@@ -146,17 +146,19 @@ class PsychInsights:
             "Circadian Drift: No timestamped circadian feature data available yet (run 'who learn' with timestamped logs)."
         )
 
-        # b. Cognitive Dissonance
+        # b. Cognitive Dissonance (never claim 0% coherence when knowledge graph was never built)
         top_dissonance_clusters = dissonance.get("dissonance_clusters", [])
         if top_dissonance_clusters:
             first_c = top_dissonance_clusters[0]
             concepts_str = " and ".join(first_c.get("concepts", [])[:2])
             dissonance_pct = int(first_c.get("mean_dissonance_score", 0.75) * 100)
             dissonance_stmt = f"Cognitive Dissonance Cluster: Conflicting belief pattern detected between [{concepts_str}] at {dissonance_pct}% likelihood."
+        elif not graph_metrics_file.exists() or not dissonance:
+            dissonance_stmt = "Cognitive Dissonance Cluster: Not yet computed (run 'who build-vault' to build knowledge graph)."
         else:
             dissonance_stmt = dissonance.get(
                 "probabilistic_statement",
-                "Cognitive Dissonance Cluster: No pronounced contradiction detected; conceptual coherence is high (0% dissonance).",
+                "Cognitive Dissonance Cluster: No pronounced contradiction detected across extracted graph relationships.",
             )
 
         # c. Epistemic Manipulation Index
@@ -285,6 +287,20 @@ class PsychInsights:
             if disclaimer:
                 report_content += f"- *Methodological Note:* {disclaimer}\n"
 
+        # Evidence-weighted report confidence (0.0 on empty profiles, never fixed 0.88)
+        has_any_evidence = bool(quotes or features or literature or graph_metrics)
+        if not has_any_evidence:
+            report_confidence = 0.0
+            evidence_status = "INSUFFICIENT_DATA"
+        else:
+            quote_part = min(0.35, len(quotes) * 0.12)
+            word_cnt = float(features.get("corpus_stats", {}).get("total_words", 0)) if features else 0.0
+            feat_part = min(0.25, (word_cnt / 150.0) * 0.25) if features else 0.0
+            lit_part = min(0.20, len(literature) * 0.07)
+            graph_part = 0.15 if graph_metrics else 0.0
+            report_confidence = round(min(0.92, quote_part + feat_part + lit_part + graph_part), 2)
+            evidence_status = "EVIDENCE_GROUNDED"
+
         return {
             "target_name": self.target_name,
             "report_markdown": report_content,
@@ -304,5 +320,6 @@ class PsychInsights:
                 "epistemic_manipulation": manipulation,
                 "public_vs_private_divergence": pub_priv,
             },
-            "confidence_score": 0.88,
+            "evidence_status": evidence_status,
+            "confidence_score": report_confidence,
         }

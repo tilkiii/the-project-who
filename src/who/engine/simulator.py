@@ -431,14 +431,14 @@ class Simulator:
         self,
         evaluator: ProfileEvaluator,
         features_data: Dict[str, Any],
-        stylometric_fidelity: float,
+        stylometric_fidelity: Optional[float],
         has_mindset: bool,
     ) -> Tuple[float, Dict[str, Any]]:
         """
         Compute empirically calibrated confidence score from:
-        1. Out-of-sample Temporal Holdout Brier Score (1 - BS), or explicit prior_fallback_confidence when holdout=0
+        1. Out-of-sample Temporal Holdout Brier Score (1 - BS), or discounted prior when holdout=0
         2. Bayesian 95% Credible Interval precision (1 - uncertainty_margin)
-        3. Stylometric Fidelity Score (1 - sqrt(JSD))
+        3. Stylometric Fidelity Score (0.0 when corpus insufficient for stylometric comparison)
         """
         backtest = evaluator.run_temporal_backtest(holdout_ratio=0.25)
         raw_emp = backtest.get("empirical_confidence_score")
@@ -450,8 +450,9 @@ class Simulator:
         loss_ci = features_data.get("loss_aversion_index", {})
         unc_margin = float(loss_ci.get("uncertainty_margin", 0.35 if not features_data else 0.18))
         bayesian_precision = max(0.20, min(0.95, 1.0 - (unc_margin * 0.8)))
+        stylo_val = 0.0 if stylometric_fidelity is None else float(stylometric_fidelity)
 
-        base_weight = (0.50 * brier_conf) + (0.30 * bayesian_precision) + (0.20 * stylometric_fidelity)
+        base_weight = (0.50 * brier_conf) + (0.30 * bayesian_precision) + (0.20 * stylo_val)
         if not has_mindset:
             base_weight *= 0.85
 
@@ -1254,6 +1255,8 @@ class Simulator:
                 "prediction_set": conformal_set,
                 "cumulative_probability_mass": round(cum_mass, 4),
                 "set_cardinality": len(conformal_set),
+                "calibration_method": "model_cumulative_probability_mass_uncalibrated",
+                "empirical_coverage_guaranteed": False,
             },
             "active_evidence_recommendation": recommended_obs,
         }
@@ -1372,7 +1375,7 @@ class Simulator:
         confidence, backtest = self._compute_calibrated_confidence(
             evaluator=evaluator,
             features_data=features_data,
-            stylometric_fidelity=referee_audit.get("stylometric_fidelity_score", 0.80),
+            stylometric_fidelity=referee_audit.get("stylometric_fidelity_score"),
             has_mindset=bool(mindset_text),
         )
 
@@ -1776,7 +1779,7 @@ class Simulator:
         confidence, backtest = self._compute_calibrated_confidence(
             evaluator=evaluator,
             features_data=features_data,
-            stylometric_fidelity=referee_audit.get("stylometric_fidelity_score", 0.80),
+            stylometric_fidelity=referee_audit.get("stylometric_fidelity_score"),
             has_mindset=bool(mindset_text),
         )
 

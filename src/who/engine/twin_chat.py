@@ -281,9 +281,10 @@ class TwinChat:
         self.last_turn_diagnostics = {
             "active_tone": active_tone,
             "active_caps_context": active_caps_context,
-            "stylometric_jsd": referee_audit.get("stylometric_jsd", 0.05),
-            "stylometric_fidelity_score": referee_audit.get("stylometric_fidelity_score", 0.85),
-            "referee_gate_passed": referee_audit.get("referee_gate_passed", True),
+            "status": referee_audit.get("status", "EVALUATED"),
+            "stylometric_jsd": referee_audit.get("stylometric_jsd"),
+            "stylometric_fidelity_score": referee_audit.get("stylometric_fidelity_score"),
+            "referee_gate_passed": referee_audit.get("referee_gate_passed", False),
             "evidence_ledger": referee_audit.get("evidence_ledger", []),
         }
 

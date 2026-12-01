@@ -12,7 +12,7 @@ import typer
 from rich.panel import Panel
 from rich.table import Table
 
-from who.config import settings
+from who.config import ProfileSlugCollisionError, settings
 from who.learn.academic_researcher import AcademicResearcher
 from who.learn.feature_extractor import FeatureExtractor
 from who.learn.prompt_optimizer import PromptOptimizer
@@ -63,7 +63,11 @@ def learn(
 ) -> None:
     """Analyze target features, model topic trajectories, and synthesize scientific skills."""
     print_banner()
-    dirs = settings.get_target_dirs(target, create=False)
+    try:
+        dirs = settings.get_target_dirs(target, create=False)
+    except ProfileSlugCollisionError as exc:
+        console.print(f"[bold red]Error:[/bold red] {exc}")
+        raise typer.Exit(1)
     doc_files = (
         list(dirs.raw_data_dir.glob("*.md")) + list(dirs.raw_data_dir.glob("*.txt"))
         if dirs.raw_data_dir.exists()
@@ -72,7 +76,11 @@ def learn(
     if not doc_files:
         console.print("[bold red]No raw data found in profile.[/bold red] Run [cyan]who harvest[/cyan] first.")
         raise typer.Exit(1)
-    dirs.ensure_exists()
+    try:
+        dirs.ensure_exists()
+    except ProfileSlugCollisionError as exc:
+        console.print(f"[bold red]Error:[/bold red] {exc}")
+        raise typer.Exit(1)
     console.print(f"[bold green]Executing Autonomous Learning & Optimization for:[/bold green] [bold cyan]{target}[/bold cyan]\n")
 
     docs = []
@@ -281,7 +289,11 @@ def build_vault(
 ) -> None:
     """Construct Knowledge Graph, execute graph analytics, embed vectors, and synthesize mindset."""
     print_banner()
-    dirs = settings.get_target_dirs(target, create=False)
+    try:
+        dirs = settings.get_target_dirs(target, create=False)
+    except ProfileSlugCollisionError as exc:
+        console.print(f"[bold red]Error:[/bold red] {exc}")
+        raise typer.Exit(1)
 
     # Read documents before creating target directories on missing profiles
     doc_files = (
@@ -292,7 +304,11 @@ def build_vault(
     if not doc_files:
         console.print("[bold red]No raw documents found.[/bold red] Run [cyan]who harvest[/cyan] first.")
         raise typer.Exit(1)
-    dirs.ensure_exists()
+    try:
+        dirs.ensure_exists()
+    except ProfileSlugCollisionError as exc:
+        console.print(f"[bold red]Error:[/bold red] {exc}")
+        raise typer.Exit(1)
     console.print(f"[bold green]Constructing Multilayer Vault for:[/bold green] [bold cyan]{target}[/bold cyan]\n")
 
     documents = []

@@ -59,9 +59,11 @@ def evaluate_profile(
         f"{int((metrics.get('retrieval_quality', {}).get('score') or 0) * 100)}%",
         f"Indexed vector chunks: {metrics.get('retrieval_quality', {}).get('chunks_indexed')}",
     )
+    hall_score = metrics.get("hallucination_rate", {}).get("score")
+    hall_display = f"{round(hall_score * 100, 1)}%" if hall_score is not None else "N/A"
     table.add_row(
         "Hallucination Rate",
-        f"{round((metrics.get('hallucination_rate', {}).get('score') or 0) * 100, 1)}%",
+        hall_display,
         f"Status: {metrics.get('hallucination_rate', {}).get('status')}",
     )
     if bt:

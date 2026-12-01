@@ -56,6 +56,68 @@ def _normalize_identity_key(name: str) -> str:
     return norm.replace("İ", "i").lower()
 
 
+def _is_tracked_demo_profile(slug: str, raw_data_dir: Path) -> bool:
+    """Protect the bundled repo 'Target X' demo profile from accidental test/experiment overwrites."""
+    if slug != "target_x":
+        return False
+    if os.getenv("WHO_ALLOW_DEMO_WRITE", "").strip().lower() in ("1", "true", "yes"):
+        return False
+    return (raw_data_dir / "systems_doctrine.md").exists()
+
+
+def _resolve_verified_stored_identity(
+    td: "TargetDirectories",
+    create: bool,
+    allow_slug_collision: bool,
+) -> Optional[str]:
+    """Fail-closed identity check on existing profile directories via profile_meta.json or character.json."""
+    if allow_slug_collision or not td.base_dir.exists():
+        return None
+
+    if td.meta_file.exists():
+        try:
+            meta = json.loads(td.meta_file.read_text(encoding="utf-8"))
+            if not isinstance(meta, dict):
+                raise ValueError("profile_meta.json must be a JSON object")
+            stored_name = str(meta.get("canonical_name") or "").strip()
+            if not stored_name:
+                raise ValueError("profile_meta.json missing non-empty canonical_name")
+            return stored_name
+        except Exception as exc:
+            raise ProfileSlugCollisionError(
+                f"Corrupt or incomplete profile_meta.json for '{td.target_slug}': {exc}. "
+                f"Repair '{td.meta_file}' before accessing this profile."
+            ) from exc
+
+    char_file = td.vault_dir / "character.json"
+    if char_file.exists():
+        try:
+            cdata = json.loads(char_file.read_text(encoding="utf-8"))
+            if not isinstance(cdata, dict):
+                raise ValueError("character.json must be a JSON object")
+            char_name = str(cdata.get("name") or "").strip()
+            if char_name:
+                return char_name
+        except Exception as exc:
+            raise ProfileSlugCollisionError(
+                f"Corrupt character.json / missing profile_meta.json for '{td.target_slug}': {exc}. "
+                f"Repair identity metadata before accessing."
+            ) from exc
+
+    populated = any(
+        p.is_file()
+        for sub in (td.raw_data_dir, td.learned_skills_dir, td.vault_dir)
+        if sub.exists()
+        for p in sub.rglob("*")
+    )
+    if populated:
+        raise ProfileSlugCollisionError(
+            f"Missing profile_meta.json for populated profile '{td.target_slug}'; cannot verify identity for "
+            f"'{td.target_name}'. Restore '{td.meta_file}' with canonical_name before accessing."
+        )
+    return None
+
+
 class TargetDirectories(BaseModel):
     """Encapsulates the standard filesystem layout for a target profile."""
 
@@ -73,23 +135,22 @@ class TargetDirectories(BaseModel):
 
     def ensure_exists(self, allow_slug_collision: bool = False) -> TargetDirectories:
         """Create all profile subdirectories and record canonical target identity metadata."""
-        if self.meta_file.exists() and not allow_slug_collision:
-            try:
-                meta = json.loads(self.meta_file.read_text(encoding="utf-8"))
-                stored_name = str(meta.get("canonical_name") or "").strip()
-                if (
-                    stored_name
-                    and self.target_name.strip() != self.target_slug
-                    and _normalize_identity_key(stored_name) != _normalize_identity_key(self.target_name)
-                ):
-                    raise ProfileSlugCollisionError(
-                        f"Profile slug collision for '{self.target_slug}': existing profile belongs to "
-                        f"'{stored_name}', refusing to silently merge '{self.target_name}'."
-                    )
-            except ProfileSlugCollisionError:
-                raise
-            except Exception as exc:
-                logger.debug(f"Could not validate profile_meta.json: {exc}")
+        if _is_tracked_demo_profile(self.target_slug, self.raw_data_dir):
+            raise ProfileSlugCollisionError(
+                "Refusing to modify tracked read-only 'Target X' demo profile. "
+                "Use a distinct target name (e.g. 'My Target') or set WHO_ALLOW_DEMO_WRITE=1."
+            )
+
+        stored_name = _resolve_verified_stored_identity(self, create=True, allow_slug_collision=allow_slug_collision)
+        if (
+            stored_name
+            and self.target_name.strip() != self.target_slug
+            and _normalize_identity_key(stored_name) != _normalize_identity_key(self.target_name)
+        ):
+            raise ProfileSlugCollisionError(
+                f"Profile slug collision for '{self.target_slug}': existing profile belongs to "
+                f"'{stored_name}', refusing to silently merge '{self.target_name}'."
+            )
 
         for d in [self.base_dir, self.raw_data_dir, self.learned_skills_dir, self.vault_dir, self.chroma_dir]:
             d.mkdir(parents=True, exist_ok=True)
@@ -99,7 +160,7 @@ class TargetDirectories(BaseModel):
                 self.meta_file.write_text(
                     json.dumps(
                         {
-                            "canonical_name": self.target_name,
+                            "canonical_name": stored_name or self.target_name,
                             "slug": self.target_slug,
                             "created_at": datetime.now(timezone.utc).isoformat(),
                         },
@@ -204,25 +265,23 @@ class Settings(BaseModel):
             vault_dir=vault,
             chroma_dir=chroma,
         )
-        if td.meta_file.exists() and not allow_slug_collision:
-            try:
-                meta = json.loads(td.meta_file.read_text(encoding="utf-8"))
-                stored_name = str(meta.get("canonical_name") or "").strip()
-                if stored_name and _normalize_identity_key(stored_name) != _normalize_identity_key(target_name):
-                    # Exact slug lookups on read paths (e.g. CognitiveTwin("alice_smith")) resolve to stored identity
-                    is_slug_lookup = (not create) and (target_name.strip() == slug)
-                    if is_slug_lookup:
-                        td.target_name = stored_name
-                    else:
-                        msg = (
-                            f"Profile slug collision for '{slug}': existing profile belongs to "
-                            f"'{stored_name}', refusing to silently merge or expose '{target_name}'."
-                        )
-                        raise ProfileSlugCollisionError(msg)
-            except ProfileSlugCollisionError:
-                raise
-            except Exception as exc:
-                logger.debug(f"Could not inspect profile_meta.json: {exc}")
+        if create and _is_tracked_demo_profile(slug, raw_data):
+            raise ProfileSlugCollisionError(
+                "Refusing to modify tracked read-only 'Target X' demo profile. "
+                "Use a distinct target name (e.g. 'My Target') or set WHO_ALLOW_DEMO_WRITE=1."
+            )
+
+        stored_name = _resolve_verified_stored_identity(td, create=create, allow_slug_collision=allow_slug_collision)
+        if stored_name and _normalize_identity_key(stored_name) != _normalize_identity_key(target_name):
+            # Exact slug lookups on read paths (e.g. CognitiveTwin("alice_smith")) resolve to stored identity
+            is_slug_lookup = (not create) and (target_name.strip() == slug)
+            if is_slug_lookup:
+                td.target_name = stored_name
+            else:
+                raise ProfileSlugCollisionError(
+                    f"Profile slug collision for '{slug}': existing profile belongs to "
+                    f"'{stored_name}', refusing to silently merge or expose '{target_name}'."
+                )
 
         if create:
             td.ensure_exists(allow_slug_collision=allow_slug_collision)
@@ -330,8 +389,3 @@ def get_embedding(text: str, model: Optional[str] = None, provider_id: Optional[
     except Exception as e:
         logger.debug(f"Embedding via '{provider.display_name}' failed ({e}). Using hash embedding.")
         return hash_embedding(text)
-
-
-def _fallback_llm_generation(prompt: str, system_prompt: Optional[str] = None) -> str:
-    """Backward compatibility helper for offline generation."""
-    return provider_manager.get_provider("offline").generate(prompt, system_prompt)

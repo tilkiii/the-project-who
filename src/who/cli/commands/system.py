@@ -11,7 +11,7 @@ import typer
 from rich.panel import Panel
 from rich.table import Table
 
-from who.config import settings
+from who.config import ProfileSlugCollisionError, settings
 from who.providers.manager import provider_manager
 from who.utils.logger import console, print_banner
 from who.utils.text_cleaner import sanitize_slug
@@ -204,13 +204,19 @@ def purge(
         console.print(f"[bold red]Error:[/bold red] Target profile '[cyan]{target}[/cyan]' not found in {profiles_dir}.")
         raise typer.Exit(1)
 
+    try:
+        verified_dirs = settings.get_target_dirs(raw_target, create=False)
+    except ProfileSlugCollisionError as exc:
+        console.print(f"[bold red]Error:[/bold red] {exc}")
+        raise typer.Exit(1)
+
     if not force:
         confirm = typer.confirm(f"Are you sure you want to PERMANENTLY purge profile '{resolved_target.name}'? This cannot be undone.")
         if not confirm:
             console.print("[dim]Purge cancelled by user.[/dim]")
             raise typer.Exit(0)
 
-    search_tokens = {tok.lower() for tok in (raw_target, resolved_target.name) if tok and len(tok.strip()) >= 2}
+    search_tokens = {tok.lower() for tok in (raw_target, resolved_target.name, verified_dirs.target_name) if tok and len(tok.strip()) >= 2}
     meta_file = resolved_target / "profile_meta.json"
     if meta_file.exists():
         try:

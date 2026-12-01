@@ -16,6 +16,7 @@ import json
 from pathlib import Path
 import re
 from typing import Any, Dict, List, Optional
+import unicodedata
 from urllib.parse import quote_plus
 import httpx
 
@@ -491,16 +492,47 @@ class SocialContextIngestor:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _extract_json_social_posts(data: Any) -> List[str]:
+    def _extract_item_author(obj: Dict[str, Any]) -> str:
+        for key in ("author", "username", "user", "sender", "from", "handle", "screen_name"):
+            val = obj.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+            if isinstance(val, dict):
+                for sub_key in ("name", "username", "handle", "screen_name"):
+                    sub_val = val.get(sub_key)
+                    if isinstance(sub_val, str) and sub_val.strip():
+                        return sub_val.strip()
+        return ""
+
+    @staticmethod
+    def _author_matches_target(author: str, target_name: Optional[str]) -> bool:
+        if not target_name or not target_name.strip():
+            return True
+        norm_a = unicodedata.normalize("NFC", author.lstrip("@")).replace("İ", "i").lower().strip()
+        norm_a = re.sub(r"\s+", " ", norm_a)
+        norm_t = unicodedata.normalize("NFC", target_name.lstrip("@")).replace("İ", "i").lower().strip()
+        norm_t = re.sub(r"\s+", " ", norm_t)
+        if not norm_a:
+            return True
+        allowed = {norm_t, norm_t.replace(" ", "_"), norm_t.replace(" ", "")}
+        if norm_t.isascii():
+            allowed.add(sanitize_slug(target_name))
+        return norm_a in allowed
+
+    @staticmethod
+    def _extract_json_social_posts(data: Any, target_name: Optional[str] = None) -> List[str]:
         posts: List[str] = []
         if isinstance(data, dict):
+            author = SocialContextIngestor._extract_item_author(data)
+            if author and target_name and not SocialContextIngestor._author_matches_target(author, target_name):
+                return posts
             bio = data.get("bio") or data.get("description")
             if isinstance(bio, str) and bio.strip():
                 posts.append(f"Bio: {bio.strip()}")
             for key in ("posts", "tweets", "captions", "items", "entries", "data"):
                 val = data.get(key)
                 if isinstance(val, list):
-                    posts.extend(SocialContextIngestor._extract_json_social_posts(val))
+                    posts.extend(SocialContextIngestor._extract_json_social_posts(val, target_name=target_name))
             for key in ("full_text", "text", "caption", "content", "body"):
                 val = data.get(key)
                 if isinstance(val, str) and val.strip():
@@ -510,7 +542,7 @@ class SocialContextIngestor:
                 if isinstance(item, str) and item.strip():
                     posts.append(item.strip())
                 elif isinstance(item, dict):
-                    posts.extend(SocialContextIngestor._extract_json_social_posts(item))
+                    posts.extend(SocialContextIngestor._extract_json_social_posts(item, target_name=target_name))
         return posts
 
     def ingest_social_text_file(
@@ -529,7 +561,7 @@ class SocialContextIngestor:
         if path.suffix.lower() == ".json":
             try:
                 parsed = json.loads(path.read_text(encoding="utf-8-sig", errors="replace"))
-                extracted = self._extract_json_social_posts(parsed)
+                extracted = self._extract_json_social_posts(parsed, target_name=self.target_name)
                 raw_content = "\n\n".join(extracted)
             except Exception as exc:
                 logger.warning(f"Failed parsing JSON social export {path.name}: {exc}")
@@ -744,6 +776,10 @@ class SocialContextIngestor:
                         results.append(self.ingest_social_text_file(fpath, source_key=rel_key))
                 elif ext in text_exts:
                     raw = fpath.read_text(encoding="utf-8-sig", errors="replace")
+                    has_playlist_header = any(
+                        re.match(r"^(?:#\s*)?playlist\s*:", ln.strip(), re.IGNORECASE)
+                        for ln in raw.splitlines()
+                    )
                     lines = [ln.strip() for ln in raw.splitlines() if ln.strip() and not ln.strip().startswith("#")]
                     track_hits = sum(1 for ln in lines if self._parse_artist_track_line(ln) is not None)
                     name_hint = any(k in rel_key.lower() for k in ("spotify", "playlist", "music"))
@@ -753,7 +789,12 @@ class SocialContextIngestor:
                         and not re.search(r"[.!?]", lines[0])
                         and len(lines[0].split()) <= 12
                     )
-                    if name_hint or is_single_track_line or (len(lines) >= 2 and (track_hits / len(lines)) >= 0.5):
+                    if (
+                        name_hint
+                        or (has_playlist_header and track_hits >= 1)
+                        or is_single_track_line
+                        or (len(lines) >= 2 and (track_hits / len(lines)) >= 0.5)
+                    ):
                         results.append(self.ingest_spotify_file(fpath, source_key=rel_key))
                     else:
                         results.append(self.ingest_social_text_file(fpath, source_key=rel_key))

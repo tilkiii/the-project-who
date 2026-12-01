@@ -268,7 +268,7 @@ def search_raw_corpus_paragraphs(
     query: str,
     top_k: int = 4,
 ) -> List[Dict[str, Any]]:
-    """Fallback lexical paragraph search across raw_data/*.md|*.txt when no vector index is present."""
+    """Fallback lexical paragraph search across raw_data/*.md|*.txt excluding interlocutor turns and metadata."""
     if not raw_data_dir or not raw_data_dir.exists() or not query.strip():
         return []
 
@@ -285,9 +285,22 @@ def search_raw_corpus_paragraphs(
             content = fpath.read_text(encoding="utf-8", errors="replace")
         except Exception:
             continue
-        for raw_block in re.split(r"\n+", content):
+        body_no_fm = re.sub(r"^---\s*\n.*?\n---\s*", "", content, flags=re.DOTALL)
+        in_interlocutor_block = False
+        for raw_block in re.split(r"\n+", body_no_fm):
             block = raw_block.strip()
             if not block or block.startswith("#") or block.startswith("---"):
+                if block.lower().startswith("# diarized dialogue:"):
+                    in_interlocutor_block = False
+                continue
+            upper_blk = block.upper()
+            if "[INTERLOCUTOR_CONTEXT]" in upper_blk:
+                in_interlocutor_block = True
+                continue
+            if "[TARGET_PRIMARY]" in upper_blk:
+                in_interlocutor_block = False
+                block = re.sub(r"^(?:\[[^\]]+\]\s*)*\[TARGET_PRIMARY\]:\s*", "", block, flags=re.IGNORECASE).strip()
+            elif in_interlocutor_block:
                 continue
             block = re.sub(r"^(?:>|[-*]|\d+\.)\s*", "", block).strip()
             if len(block) < 25 or is_boilerplate_or_junk(block):

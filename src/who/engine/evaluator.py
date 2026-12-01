@@ -262,17 +262,22 @@ class ProfileEvaluator:
         docs = self._load_raw_documents()
         all_segments: List[Dict[str, str]] = []
         for source_id, content in docs:
+            clean_body = FeatureExtractor._extract_target_body(content)
+            if not clean_body:
+                continue
             paragraphs = [
                 p.strip()
-                for p in re.split(r"\n\s*\n|(?<=[.!?])\s+", content)
+                for p in re.split(r"\n\s*\n|(?<=[.!?])\s+", clean_body)
                 if len(p.strip().split()) >= 5 and not p.strip().startswith("#")
             ]
             for para in paragraphs:
                 all_segments.append({"source_id": source_id, "text": para})
 
         if len(all_segments) < 4:
-            # Fallback if minimal corpus: split sentences across whatever text exists
-            combined = " ".join(text for _, text in docs)
+            # Fallback if minimal corpus: split sentences across cleaned target-only text
+            combined = " ".join(
+                FeatureExtractor._extract_target_body(text) for _, text in docs
+            )
             sents = [s.strip() for s in re.split(r"[.!?]+", combined) if len(s.strip().split()) >= 3]
             all_segments = [{"source_id": "corpus_segment", "text": s} for s in sents]
 
@@ -1527,16 +1532,12 @@ class ProfileEvaluator:
         3. Builds an Evidence Ledger linking candidate concepts back to primary corpus quotes & document IDs.
         """
         docs = self._load_raw_documents()
-        combined_corpus = "\n\n".join(text for _, text in docs)
-
-        if combined_corpus.strip() and candidate_text.strip():
-            p_vec = self._compute_stylometric_vector(combined_corpus)
-            q_vec = self._compute_stylometric_vector(candidate_text)
-            jsd = compute_jensen_shannon_divergence(p_vec, q_vec)
-        else:
-            jsd = 0.05
-
-        fidelity_score = round(max(0.0, min(1.0, 1.0 - math.sqrt(jsd))), 3)
+        cleaned_docs = [
+            (src_id, FeatureExtractor._extract_target_body(text))
+            for src_id, text in docs
+        ]
+        cleaned_docs = [(src_id, body) for src_id, body in cleaned_docs if body.strip()]
+        combined_corpus = "\n\n".join(body for _, body in cleaned_docs)
 
         # Check operational boundary violations
         cand_lower = candidate_text.lower()
@@ -1553,16 +1554,31 @@ class ProfileEvaluator:
             if fp in cand_lower:
                 violations.append(f"Forbidden meta/deterministic phrasing detected: '{fp}'")
 
-        # Construct Evidence Ledger (match candidate content words against corpus sentences)
+        if not combined_corpus.strip() or not candidate_text.strip():
+            return {
+                "status": "INSUFFICIENT_DATA",
+                "stylometric_jsd": None,
+                "stylometric_fidelity_score": None,
+                "boundary_violations": violations,
+                "referee_gate_passed": False,
+                "evidence_ledger": [],
+            }
+
+        p_vec = self._compute_stylometric_vector(combined_corpus)
+        q_vec = self._compute_stylometric_vector(candidate_text)
+        jsd = compute_jensen_shannon_divergence(p_vec, q_vec)
+        fidelity_score = round(max(0.0, min(1.0, 1.0 - math.sqrt(jsd))), 3)
+
+        # Construct Evidence Ledger (match candidate content words against target-only corpus sentences)
         cand_keywords = {
             w.lower().strip(".,!?;:\"'()[]")
             for w in candidate_text.split()
             if len(w.strip(".,!?;:\"'()[]")) >= 4
         }
         evidence_ledger: List[Dict[str, Any]] = []
-        if cand_keywords and docs:
+        if cand_keywords and cleaned_docs:
             scored_quotes: List[Tuple[float, str, str]] = []
-            for source_id, content in docs:
+            for source_id, content in cleaned_docs:
                 for line in re.split(r"\n|(?<=[.!?])\s+", content):
                     line_clean = line.strip()
                     if len(line_clean) < 25 or line_clean.startswith("#"):
@@ -1595,12 +1611,61 @@ class ProfileEvaluator:
         referee_passed = (jsd <= 0.25) and (len(violations) == 0)
 
         return {
+            "status": "EVALUATED",
             "stylometric_jsd": jsd,
             "stylometric_fidelity_score": fidelity_score,
             "boundary_violations": violations,
             "referee_gate_passed": referee_passed,
             "evidence_ledger": evidence_ledger,
         }
+
+    @staticmethod
+    def _quote_matches_target_document(quote: str, doc_body: str) -> bool:
+        """
+        Verify a quote against a single target-only document using contiguous phrase or ordered span
+        matching with strict negation/reversal parity (prevents stripped-'never' false positives).
+        """
+        neg_markers = {
+            "never", "not", "no", "none", "cannot", "cant", "can't", "dont", "don't",
+            "won't", "wouldn't", "shouldn't", "refuse", "reject", "rejects",
+            "asla", "değil", "degil", "yok", "hayır", "hayir", "reddet", "reddeder",
+        }
+        q_tokens = [w for w in (tok.strip(".,!?;:\"'()[]“”‘’") for tok in quote.lower().split()) if w]
+        d_tokens = [w for w in (tok.strip(".,!?;:\"'()[]“”‘’") for tok in doc_body.lower().split()) if w]
+        if not q_tokens or not d_tokens:
+            return False
+
+        # 1. Exact contiguous token phrase present inside this single document
+        if " ".join(q_tokens) in " ".join(d_tokens):
+            return True
+
+        # 2. Ordered span matching for minor punctuation/wording variations (negation-parity enforced)
+        if len(q_tokens) < 4:
+            return False
+        q_neg = set(q_tokens) & neg_markers
+        max_span_width = len(q_tokens) + 3
+        for start in range(len(d_tokens)):
+            if d_tokens[start] != q_tokens[0] and d_tokens[start] not in q_tokens[:2]:
+                continue
+            q_idx = 0
+            matched = 0
+            span_end = start
+            limit = min(len(d_tokens), start + max_span_width)
+            for pos in range(start, limit):
+                tok = d_tokens[pos]
+                span_end = pos
+                for probe in range(q_idx, min(len(q_tokens), q_idx + 2)):
+                    if tok == q_tokens[probe]:
+                        matched += 1
+                        q_idx = probe + 1
+                        break
+                if q_idx >= len(q_tokens):
+                    break
+            if (matched / len(q_tokens)) >= 0.80:
+                span_neg = set(d_tokens[start : span_end + 1]) & neg_markers
+                if q_neg == span_neg:
+                    return True
+        return False
 
     def evaluate_profile(self) -> Dict[str, Any]:
         """Execute evaluation suite across all benchmark dimensions including Temporal Holdout Backtesting."""
@@ -1624,18 +1689,20 @@ class ProfileEvaluator:
             except Exception:
                 pass
 
-        # 3. Citation Validity Check (per-document grounding against target-only speech)
-        quotes_to_verify = character_data.get("postExamples", [])
+        # 3. Citation Validity Check (deduplicated quotes verified per single document with reversal guard)
+        raw_quotes = character_data.get("postExamples", [])
+        quotes_to_verify: List[str] = []
+        seen_q_norms: set[str] = set()
+        for q in raw_quotes:
+            q_str = str(q or "").strip()
+            q_norm = " ".join(q_str.lower().split())
+            if q_norm and q_norm not in seen_q_norms:
+                seen_q_norms.add(q_norm)
+                quotes_to_verify.append(q_str)
+
         verified_count = 0
         for q in quotes_to_verify:
-            q_words = [w.lower().strip(".,!?;:\"'()[]") for w in q.split() if len(w.strip(".,!?;:\"'()[]")) >= 3]
-            if not q_words:
-                continue
-            matched_in_single_doc = any(
-                (sum(1 for w in q_words if w in doc_body) / len(q_words)) >= 0.65
-                for doc_body in doc_target_bodies
-            )
-            if matched_in_single_doc:
+            if any(self._quote_matches_target_document(q, doc_body) for doc_body in doc_target_bodies):
                 verified_count += 1
 
         citation_validity_score = (verified_count / len(quotes_to_verify)) if quotes_to_verify else 0.0
@@ -1661,12 +1728,12 @@ class ProfileEvaluator:
 
         retrieval_quality_score = min(1.0, chunks_indexed / 10.0) if chunks_indexed > 0 else 0.0
 
-        # 6. Hallucination Rate Assessment (only evaluated when citations exist)
+        # 6. Hallucination Rate Assessment (honest unverified quote ratio without 0.15 artificial cap)
         if quotes_to_verify:
             unverified_ratio = 1.0 - citation_validity_score
-            hallucination_rate: Optional[float] = round(unverified_ratio * 0.15, 3)
+            hallucination_rate: Optional[float] = round(unverified_ratio, 3)
             hallucination_component = 1.0 - hallucination_rate
-            hallucination_status = "PASS" if hallucination_rate <= 0.05 else "AUDIT_RECOMMENDED"
+            hallucination_status = "PASS" if hallucination_rate <= 0.10 else "AUDIT_RECOMMENDED"
         else:
             hallucination_rate = None
             hallucination_component = 0.0

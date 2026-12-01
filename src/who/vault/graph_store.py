@@ -64,12 +64,19 @@ class GraphStore:
             self.connected_to_neo4j = False
 
     def _setup_schema(self) -> None:
-        """Setup uniqueness constraints and indexes in Neo4j."""
+        """Setup profile-scoped uniqueness constraints and indexes in Neo4j."""
         if not self.connected_to_neo4j or not self.driver:
             return
         try:
             with self.driver.session(database=settings.neo4j_database) as session:
-                session.run("CREATE CONSTRAINT IF NOT EXISTS FOR (e:Entity) REQUIRE e.name IS UNIQUE")
+                try:
+                    session.run(
+                        "CREATE CONSTRAINT IF NOT EXISTS FOR (e:Entity) REQUIRE (e.target_owner, e.name) IS UNIQUE"
+                    )
+                except Exception:
+                    session.run(
+                        "CREATE INDEX IF NOT EXISTS FOR (e:Entity) ON (e.target_owner, e.name)"
+                    )
         except Exception as e:
             logger.debug(f"Schema setup warning: {e}")
 
@@ -125,18 +132,22 @@ class GraphStore:
 
                 self.nx_graph.add_edge(src, tgt, **edge_props)
 
-        # 2. Store in Neo4j if online
+        # 2. Store in Neo4j if online (strictly scoped by target_owner to prevent cross-profile overwrites)
         if self.connected_to_neo4j and self.driver:
             try:
                 with self.driver.session(database=settings.neo4j_database) as session:
-                    # Merge entities
+                    if replace:
+                        session.run(
+                            "MATCH (e:Entity {target_owner: $owner}) DETACH DELETE e",
+                            owner=self.target_name,
+                        )
+                    # Merge entities scoped by target_owner
                     for ent in entities:
                         session.run(
                             """
-                            MERGE (e:Entity {name: $name})
+                            MERGE (e:Entity {name: $name, target_owner: $owner})
                             ON CREATE SET e.type = $type, e.description = $description,
-                                          e.version = 1, e.target_owner = $target,
-                                          e.created_at = datetime()
+                                          e.version = 1, e.created_at = datetime()
                             ON MATCH SET e.type = $type, e.description = $description,
                                          e.version = coalesce(e.version, 0) + 1,
                                          e.updated_at = datetime()
@@ -144,16 +155,16 @@ class GraphStore:
                             name=ent.get("name"),
                             type=ent.get("type", "Concept"),
                             description=ent.get("description", ""),
-                            target=self.target_name,
+                            owner=self.target_name,
                         )
 
-                    # Merge relationships
+                    # Merge relationships scoped by target_owner
                     for rel in relationships:
                         rel_type = self._sanitize_cypher_rel_type(rel.get("relation", "RELATES_TO"))
                         query = f"""
-                        MATCH (s:Entity {{name: $source}})
-                        MATCH (t:Entity {{name: $target}})
-                        MERGE (s)-[r:{rel_type}]->(t)
+                        MATCH (s:Entity {{name: $source, target_owner: $owner}})
+                        MATCH (t:Entity {{name: $target, target_owner: $owner}})
+                        MERGE (s)-[r:{rel_type} {{target_owner: $owner}}]->(t)
                         SET r.weight = $weight, r.quote = $quote,
                             r.source_doc = $source_doc,
                             r.dissonance_score = $dissonance_score,
@@ -164,6 +175,7 @@ class GraphStore:
                         """
                         session.run(
                             query,
+                            owner=self.target_name,
                             source=rel.get("source"),
                             target=rel.get("target"),
                             weight=float(rel.get("weight", 0.8)),

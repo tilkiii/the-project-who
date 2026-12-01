@@ -278,15 +278,15 @@ class ExplainabilityEngine:
                     import networkx as nx
                     try:
                         p = nx.shortest_path(undir, source=self.target_name, target=target_node)
-                        paths.append(p)
+                        if len(p) >= 2:
+                            paths.append(p)
                     except Exception:
-                        paths.append([self.target_name, target_node])
+                        # Never fabricate a direct path across disconnected components
+                        continue
                 else:
                     neighbors = list(undir.neighbors(target_node))
                     if neighbors:
                         paths.append([target_node, neighbors[0]])
-                    else:
-                        paths.append([target_node])
 
         return paths
 
