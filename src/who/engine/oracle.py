@@ -5,15 +5,21 @@ Answers complex queries backed by Neo4j graph relationships, vector quotes, and 
 
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any, Dict, List
 
-from who.config import call_llm
+from who.config import call_llm, settings
 from who.utils.logger import get_logger
 from who.utils.text_cleaner import search_raw_corpus_paragraphs
 from who.vault.graph_store import GraphStore
 from who.vault.vector_embedder import VectorEmbedder
 
 logger = get_logger("who.engine.oracle")
+
+_ORACLE_QUERY_STOPWORDS = {
+    "what", "does", "think", "about", "target", "how", "why", "who", "when",
+    "where", "which", "would", "could", "should", "their", "your",
+    "nedir", "hakkında", "hakkinda", "nasıl", "nasil", "neden", "kim", "hangi",
+}
 
 
 class Oracle:
@@ -26,50 +32,112 @@ class Oracle:
         self.graph_store = GraphStore(target_name, vault_dir=self.dirs.vault_dir)
 
     def ask(self, query: str) -> Dict[str, Any]:
-        """Answer query about the target with strict evidence citations and confidence scoring."""
+        """Answer query about the target with strict pre-generation evidence gating and passage citations."""
         logger.info(f"Oracle processing query for {self.target_name}: '{query}'")
 
         MIN_RELEVANCE_SCORE = 0.35
 
-        # 1. Retrieve vector chunks above relevance floor (with raw_data lexical fallback when needed)
-        raw_vector_results = self.vector_store.search_similar(query, top_k=4)
-        vector_results = [
+        # 1. Retrieve target-only vector chunks and lexical corpus fallback (lexical prioritized offline)
+        raw_vector_results = self.vector_store.search_similar(query, top_k=6)
+        vector_candidates = [
             v for v in raw_vector_results
-            if v.get("text") and float(v.get("similarity_score", 0.0)) >= MIN_RELEVANCE_SCORE
+            if v.get("text")
+            and (v.get("metadata") or {}).get("speaker", "TARGET_PRIMARY") == "TARGET_PRIMARY"
+            and float(v.get("similarity_score", 0.0)) >= MIN_RELEVANCE_SCORE
         ]
-        if not vector_results and self.dirs.raw_data_dir.exists():
+
+        lexical_candidates: List[Dict[str, Any]] = []
+        if (settings.active_provider_name == "offline" or not vector_candidates) and self.dirs.raw_data_dir.exists():
             raw_fallback = search_raw_corpus_paragraphs(self.dirs.raw_data_dir, query, top_k=4)
-            vector_results = [
+            lexical_candidates = [
                 v for v in raw_fallback
                 if v.get("text") and float(v.get("similarity_score", 0.0)) >= MIN_RELEVANCE_SCORE
             ]
-        quotes = [v["text"] for v in vector_results]
-        sources = list(dict.fromkeys(v.get("metadata", {}).get("source_id", "corpus") for v in vector_results))
 
-        # 2. Retrieve graph relationships matching meaningful query terms
-        query_terms = [t for t in query.lower().split() if len(t) >= 3]
-        graph_rels = []
+        ordered_pool = (
+            lexical_candidates + vector_candidates
+            if settings.active_provider_name == "offline"
+            else vector_candidates + lexical_candidates
+        )
+        vector_results: List[Dict[str, Any]] = []
+        seen_texts: set[str] = set()
+        for item in ordered_pool:
+            norm_t = " ".join(str(item.get("text") or "").split())
+            if norm_t and norm_t not in seen_texts:
+                seen_texts.add(norm_t)
+                vector_results.append(item)
+            if len(vector_results) >= 4:
+                break
+
+        quotes = [v["text"] for v in vector_results]
+        sources = list(dict.fromkeys((v.get("metadata") or {}).get("source_id", "corpus") for v in vector_results))
+        passage_citations: List[Dict[str, Any]] = []
+        for idx, v in enumerate(vector_results[:3], start=1):
+            meta = v.get("metadata") or {}
+            src_id = meta.get("source_id", "corpus")
+            passage_citations.append({
+                "ref": f"P{idx}",
+                "passage_id": meta.get("passage_id") or f"{src_id}#chunk",
+                "source_id": src_id,
+                "speaker": meta.get("speaker", "TARGET_PRIMARY"),
+                "line_start": meta.get("line_start"),
+                "line_end": meta.get("line_end"),
+                "attribution_basis": meta.get("attribution_basis", "corpus_chunk"),
+                "quote": v["text"],
+            })
+
+        # 2. Retrieve graph relationships matching meaningful non-stopword query terms
+        query_terms = [
+            t for t in query.lower().split()
+            if len(t) >= 3 and t not in _ORACLE_QUERY_STOPWORDS
+        ]
+        graph_rels: List[str] = []
+        has_contradiction = False
         for rel in self.graph_store.get_all_relationships():
-            src_low = rel.get("source", "").lower()
-            tgt_low = rel.get("target", "").lower()
+            src_low = str(rel.get("source", "")).lower()
+            tgt_low = str(rel.get("target", "")).lower()
             if any(term in tgt_low or term in src_low for term in query_terms):
                 graph_rels.append(f"{rel.get('source')} -[{rel.get('relation')}]-> {rel.get('target')}")
+                if str(rel.get("relation", "")).upper() == "CONTRADICTS":
+                    has_contradiction = True
+
+        # Pre-generation Evidence Gate: never invoke LLM or return ungrounded assertions when no evidence matches
+        if not quotes and not graph_rels:
+            return {
+                "target_name": self.target_name,
+                "query": query,
+                "answer": (
+                    f"Insufficient verified primary corpus or knowledge-graph evidence for '{self.target_name}' "
+                    "to answer this query."
+                ),
+                "confidence_score": 0.0,
+                "evidence_status": "NO_RELEVANT_EVIDENCE",
+                "provider_invoked": False,
+                "relevance_threshold": MIN_RELEVANCE_SCORE,
+                "primary_quotes": [],
+                "passage_citations": [],
+                "sources": [],
+                "graph_paths": [],
+            }
 
         # 3. Read mindset summary if exists
         mindset_path = self.dirs.vault_dir / "mindset_summary.md"
         mindset_ctx = mindset_path.read_text(encoding="utf-8") if mindset_path.exists() else ""
 
-        # 4. Formulate Prompt
-        context_block = "\n".join(f"- Quotation: \"{q}\"" for q in quotes[:3]) or "- No direct quote available."
+        # 4. Formulate Prompt strictly bound to retrieved passage references
+        context_block = "\n".join(
+            f"- [{pc['ref']} | {pc['passage_id']}]: \"{pc['quote']}\""
+            for pc in passage_citations
+        ) or "- No direct quote available."
         graph_block = "\n".join(f"- Graph Edge: {r}" for r in graph_rels[:4]) or "- No direct graph link found."
 
         system_prompt = (
             f"You are the Oracle OSINT Evidence Engine for target: {self.target_name}.\n"
             "STRICT SCIENTIFIC EPISTEMOLOGY:\n"
-            "- Ground all statements in observed evidence.\n"
+            "- Ground all statements in the cited passages ([P1], [P2]) or graph edges below.\n"
             "- Never make absolute or deterministic claims about hidden intentions.\n"
             "- Frame your answer using: 'Based on observed evidence from [Sources]...', 'The data suggests a plausible alignment with...'\n"
-            "- Compute and explicitly output an estimated Confidence Score: X% based on quote depth.\n"
+            "- Cite passage references ([P1], [P2]) for factual claims and do NOT invent numeric percentage confidence scores in prose.\n"
             "- Respond in the same language as the user's QUESTION.\n"
         )
 
@@ -78,26 +146,21 @@ class Oracle:
             f"CORPUS QUOTES:\n{context_block}\n\n"
             f"KNOWLEDGE GRAPH PATHS:\n{graph_block}\n\n"
             f"MINDSET EXCERPT:\n{mindset_ctx[:600]}\n\n"
-            "Synthesize an evidence-backed probabilistic answer with citations."
+            "Synthesize an evidence-backed probabilistic answer referencing the passage IDs above."
         )
 
         raw_answer = call_llm(user_prompt, system_prompt=system_prompt, temperature=0.2)
 
-        # Calculate quantified confidence score weighted by retrieval relevance & graph match
-        if not quotes and not graph_rels:
-            confidence_score = 0.0
-            evidence_status = "NO_RELEVANT_EVIDENCE"
-        else:
-            avg_sim = (
-                sum(float(v.get("similarity_score", 0.0)) for v in vector_results) / len(vector_results)
-                if vector_results
-                else 0.45
-            )
-            confidence_score = min(
-                0.92,
-                (avg_sim * 0.60) + min(0.22, len(quotes) * 0.07) + min(0.15, len(graph_rels) * 0.05),
-            )
-            evidence_status = "EVIDENCE_MATCHED"
+        avg_sim = (
+            sum(float(v.get("similarity_score", 0.0)) for v in vector_results) / len(vector_results)
+            if vector_results
+            else 0.45
+        )
+        confidence_score = min(
+            0.92,
+            (avg_sim * 0.60) + min(0.22, len(quotes) * 0.07) + min(0.15, len(graph_rels) * 0.05),
+        )
+        evidence_status = "CONTESTED_EVIDENCE" if has_contradiction else "EVIDENCE_MATCHED"
 
         return {
             "target_name": self.target_name,
@@ -105,8 +168,10 @@ class Oracle:
             "answer": raw_answer,
             "confidence_score": round(confidence_score, 2),
             "evidence_status": evidence_status,
+            "provider_invoked": True,
             "relevance_threshold": MIN_RELEVANCE_SCORE,
             "primary_quotes": quotes[:3],
+            "passage_citations": passage_citations,
             "sources": sources,
             "graph_paths": graph_rels,
         }

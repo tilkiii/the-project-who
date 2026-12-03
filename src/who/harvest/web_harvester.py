@@ -15,6 +15,11 @@ import httpx
 from bs4 import BeautifulSoup
 
 from who.utils.logger import get_logger
+from who.utils.provenance import (
+    format_provenance_markdown,
+    normalize_authorship_mode,
+    segment_passages_with_provenance,
+)
 from who.utils.text_cleaner import clean_text
 
 logger = get_logger("who.harvest.web")
@@ -23,10 +28,53 @@ logger = get_logger("who.harvest.web")
 class WebHarvester:
     """Harvests web articles, blogs, and RSS feeds into normalized markdown."""
 
-    def __init__(self, output_dir: Optional[Path] = None):
+    def __init__(
+        self,
+        output_dir: Optional[Path] = None,
+        target_name: Optional[str] = None,
+        authorship: str = "auto",
+    ):
         self.output_dir = output_dir
+        self.target_name = target_name
+        self.authorship = normalize_authorship_mode(authorship)
 
-    async def scrape_url(self, url: str) -> Dict[str, Any]:
+    def _build_provenance_fields(self, body: str, source_id: str, authorship_override: Optional[str] = None) -> Dict[str, Any]:
+        eff_authorship = normalize_authorship_mode(
+            authorship_override if authorship_override is not None else self.authorship
+        )
+        if not body:
+            return {
+                "authorship_mode": eff_authorship,
+                "speaker": "THIRD_PARTY_CONTEXT" if eff_authorship == "third_party" else "TARGET_PRIMARY",
+                "passages": [],
+                "target_passages": [],
+                "excluded_passages": [],
+            }
+        passages = segment_passages_with_provenance(
+            body,
+            target_name=self.target_name,
+            authorship=eff_authorship,
+            source_id=source_id,
+        )
+        target_passages = [p for p in passages if p.get("speaker") == "TARGET_PRIMARY"]
+        excluded_passages = [
+            p for p in passages if p.get("speaker") not in ("TARGET_PRIMARY", "STRUCTURAL_HEADING")
+        ]
+        if eff_authorship == "third_party" or (not target_passages and excluded_passages):
+            doc_speaker = "THIRD_PARTY_CONTEXT"
+        elif excluded_passages and target_passages:
+            doc_speaker = "MIXED_DIARIZED"
+        else:
+            doc_speaker = "TARGET_PRIMARY"
+        return {
+            "authorship_mode": eff_authorship,
+            "speaker": doc_speaker,
+            "passages": passages,
+            "target_passages": target_passages,
+            "excluded_passages": excluded_passages,
+        }
+
+    async def scrape_url(self, url: str, authorship: Optional[str] = None) -> Dict[str, Any]:
         """Scrape a single URL using crawl4ai with httpx/bs4 fallback."""
         logger.info(f"Scraping web resource: {url}")
         content_markdown = ""
@@ -68,13 +116,18 @@ class WebHarvester:
                 content_markdown = ""
 
         clean_md = "" if scrape_failed else clean_text(content_markdown)
+        prov = self._build_provenance_fields(clean_md, url, authorship_override=authorship)
         doc_record = {
             "source_url": url,
             "title": title or url,
             "scraped_at": datetime.now(timezone.utc).isoformat(),
             "content": clean_md,
             "source_type": "web_article",
-            "speaker": "TARGET_PRIMARY",
+            "authorship_mode": prov["authorship_mode"],
+            "speaker": prov["speaker"],
+            "passages": prov["passages"],
+            "target_passages": prov["target_passages"],
+            "excluded_passages": prov["excluded_passages"],
             "status": "OK" if clean_md and not scrape_failed else "FAILED",
         }
 
@@ -83,7 +136,7 @@ class WebHarvester:
 
         return doc_record
 
-    def parse_rss_feed(self, feed_url: str, max_entries: int = 10) -> List[Dict[str, Any]]:
+    def parse_rss_feed(self, feed_url: str, max_entries: int = 10, authorship: Optional[str] = None) -> List[Dict[str, Any]]:
         """Parse an RSS or Atom feed using feedparser."""
         logger.info(f"Parsing RSS feed: {feed_url}")
         records = []
@@ -97,13 +150,19 @@ class WebHarvester:
                 # Clean html tags from summary
                 soup = BeautifulSoup(summary, "html.parser")
                 clean_body = soup.get_text(separator="\n").strip()
+                entry_content = f"# {title}\n\n{clean_body}"
+                prov = self._build_provenance_fields(entry_content, link or feed_url, authorship_override=authorship)
                 record = {
                     "source_url": link or feed_url,
                     "title": title,
                     "published": entry.get("published", datetime.now(timezone.utc).isoformat()),
-                    "content": f"# {title}\n\n{clean_body}",
+                    "content": entry_content,
                     "source_type": "rss_entry",
-                    "speaker": "TARGET_PRIMARY",
+                    "authorship_mode": prov["authorship_mode"],
+                    "speaker": prov["speaker"],
+                    "passages": prov["passages"],
+                    "target_passages": prov["target_passages"],
+                    "excluded_passages": prov["excluded_passages"],
                 }
                 records.append(record)
                 if self.output_dir:
@@ -139,13 +198,26 @@ class WebHarvester:
         return results
 
     def _save_record(self, record: Dict[str, Any], identifier: str) -> None:
-        """Persist harvested record to disk as markdown."""
+        """Persist harvested record to disk as markdown with authorship and speaker provenance."""
         if not self.output_dir:
             return
         self.output_dir.mkdir(parents=True, exist_ok=True)
         h = hashlib.md5(identifier.encode()).hexdigest()[:10]
         safe_name = f"web_{h}.md"
         out_path = self.output_dir / safe_name
+        auth_mode = record.get("authorship_mode", "auto")
+        spk = record.get("speaker", "TARGET_PRIMARY")
+        passages = record.get("passages") or []
+        if spk in ("MIXED_DIARIZED", "THIRD_PARTY_CONTEXT") and passages:
+            body_out = format_provenance_markdown(passages)
+        else:
+            body_out = record.get("content", "")
         with open(out_path, "w", encoding="utf-8") as f:
-            f.write(f"---\nsource_url: {record.get('source_url')}\ntitle: {record.get('title')}\nsource_type: {record.get('source_type')}\n---\n\n")
-            f.write(record.get("content", ""))
+            f.write(
+                f"---\nsource_url: {record.get('source_url')}\n"
+                f"title: {record.get('title')}\n"
+                f"source_type: {record.get('source_type')}\n"
+                f"authorship_mode: {auth_mode}\n"
+                f"speaker: {spk}\n---\n\n"
+            )
+            f.write(body_out)

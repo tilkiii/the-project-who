@@ -1,0 +1,533 @@
+"""
+Passage-level speaker attribution, language detection, indirect-speech filtering,
+and line-span provenance utilities for who??.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Dict, List, Optional, Tuple
+import unicodedata
+
+VALID_AUTHORSHIP_MODES = {"auto", "self", "interview", "third_party"}
+
+_INTERVIEWER_ROLES = {
+    "q", "question", "interviewer", "journalist", "moderator", "host",
+    "reporter", "press", "anchor", "editor", "critic",
+    "soru", "muhabir", "gazeteci", "sunucu", "moderatör", "moderator",
+    "röportajcı", "roportajci", "editör", "editor",
+}
+
+_ANSWER_ROLES = {
+    "a", "ans", "answer", "cevap", "yanıt", "yanit",
+}
+
+_NON_SPEAKER_STRUCTURAL_LABELS = {
+    "note", "summary", "principle", "principles", "rule", "rules", "context",
+    "section", "chapter", "abstract", "title", "conclusion", "example",
+    "examples", "thesis", "claim", "evidence", "status", "result", "results",
+    "warning", "tip", "important", "overview", "background", "method",
+    "methodology", "observation", "hypotheses", "hypothesis", "step", "phase",
+    "part", "axis", "tier", "source", "sources", "date", "published",
+    "author", "file_name", "source_type", "source_url", "visibility",
+    "authorship_mode", "speaker", "http", "https", "ftp", "mailto", "doi",
+    "özet", "ozet", "sonuç", "sonuc", "not", "ilke", "ilkeler", "kural",
+    "kurallar", "bölüm", "bolum", "başlık", "baslik", "örnek", "ornek",
+    "kanıt", "kanit", "iddia", "madde", "adım", "adim", "yöntem", "yontem",
+    "gözlem", "gozlem", "kaynak", "tarih",
+}
+
+_TR_DIACRITIC_CHARS = set("çğıöşüÇĞİÖŞÜ")
+_TR_FUNCTION_WORDS = {
+    "ve", "veya", "ile", "bir", "bu", "şu", "o", "için", "icin", "ama",
+    "fakat", "ancak", "lakin", "değil", "degil", "asla", "hiç", "hic",
+    "yok", "gibi", "kadar", "daha", "çünkü", "cunku", "göre", "gore",
+    "üzerine", "uzerine", "ben", "biz", "onlar", "olan", "olarak", "kabul",
+}
+_EN_FUNCTION_WORDS = {
+    "the", "and", "or", "with", "this", "that", "these", "those", "for",
+    "but", "however", "not", "never", "without", "because", "since",
+    "according", "we", "they", "our", "their", "are", "was", "were", "have",
+}
+
+_SPEAKER_PREFIX_RE = re.compile(
+    r"^\*{0,2}([A-ZÇĞİÖŞÜa-zçğıöşü][A-ZÇĞİÖŞÜa-zçğıöşü0-9 ._-]{0,35})\*{0,2}:\*{0,2}\s+(.+)$"
+)
+
+_REPORTED_SPEECH_PATTERNS = (
+    # Turkish quoted + reported-speech verbs ("'...' dediğini aktardı" / "belirttiğini yazdı")
+    re.compile(
+        r"['\"“”‘’].+?['\"“”‘’]\s*(?:dediğini|dedigini|söylediğini|soyledigini|"
+        r"belirttiğini|belirttigini|ifade ettiğini|ifade ettigini|"
+        r"iddia ettiğini|iddia ettigini|savunduğunu|savundugunu)\s+"
+        r"(?:aktardı|aktardi|söyledi|soyledi|belirtti|bildirdi|yazdı|yazdi|ileri sürdü|ileri surdu)\b",
+        re.IGNORECASE,
+    ),
+    # Turkish 3rd-person possessive attribution around quoted clause
+    re.compile(
+        r"\b(?:onun|kendisinin|hedefin|konuşmacının|konusmacinin)\b.*?"
+        r"['\"“”‘’].+?['\"“”‘’].*?\b(?:aktardı|aktardi|söyledi|soyledi|"
+        r"belirtti|bildirdi|iddia etti|ifade etti|yazdı|yazdi)\b",
+        re.IGNORECASE,
+    ),
+    # Turkish reporter/observer attribution framing
+    re.compile(
+        r"\b(?:muhabirin|gazetecinin|tanıkların|taniklarin|eleştirmenlerin|"
+        r"elestirmenlerin|gözlemcilerin|gozlemcilerin|kaynakların|kaynaklarin)"
+        r"\s+aktardığına\s+göre\b",
+        re.IGNORECASE,
+    ),
+    # English indirect reported speech
+    re.compile(
+        r"\b(?:reporters?|journalists?|critics?|observers?|witnesses?|sources?|analysts?|he|she|they)\s+"
+        r"(?:reported|claimed|alleged|wrote|relayed|noted|stated)\s+that\s+"
+        r"(?:he|she|they)\s+(?:said|stated|claimed|argued|accepted|rejected|insisted)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\bquoted\s+(?:him|her|them)\s+as\s+saying\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\baccording\s+to\s+(?:reporters?|journalists?|critics?|observers?|witnesses?|sources?|analysts?)\b",
+        re.IGNORECASE,
+    ),
+)
+
+
+def normalize_authorship_mode(authorship: Optional[str]) -> str:
+    """Normalize and validate an ingestion authorship mode."""
+    mode = str(authorship or "auto").strip().lower()
+    if not mode:
+        return "auto"
+    if mode not in VALID_AUTHORSHIP_MODES:
+        raise ValueError(
+            f"Unsupported authorship mode '{authorship}'. "
+            f"Choose one of: {', '.join(sorted(VALID_AUTHORSHIP_MODES))}."
+        )
+    return mode
+
+
+def parse_yaml_frontmatter_and_body(text: str) -> Tuple[Dict[str, str], str, int]:
+    """
+    Parse optional leading YAML frontmatter, returning
+    (metadata_dict_lowercase_keys, remaining_body, body_start_line_1_based).
+    """
+    raw = text or ""
+    lines = raw.splitlines()
+    if lines and lines[0].strip() == "---":
+        for idx in range(1, len(lines)):
+            if lines[idx].strip() == "---":
+                meta: Dict[str, str] = {}
+                for fm_line in lines[1:idx]:
+                    if ":" not in fm_line:
+                        continue
+                    k, v = fm_line.split(":", 1)
+                    meta[k.strip().lower()] = v.strip()
+                body = "\n".join(lines[idx + 1 :])
+                return meta, body, idx + 2
+    return {}, raw, 1
+
+
+def detect_passage_language(text: str) -> str:
+    """Detect whether a passage is Turkish ('tr'), English ('en'), or code-switched ('mixed')."""
+    if not text or not text.strip():
+        return "unknown"
+    norm = unicodedata.normalize("NFC", text)
+    has_tr_chars = any(ch in _TR_DIACRITIC_CHARS for ch in norm)
+    tokens = set(re.findall(r"[a-zA-ZçğıöşüÇĞİÖŞÜ]+", norm.replace("İ", "i").lower()))
+    tr_hits = len(tokens & _TR_FUNCTION_WORDS)
+    en_hits = len(tokens & _EN_FUNCTION_WORDS)
+    if (has_tr_chars or tr_hits >= 1) and en_hits >= 2 and (has_tr_chars or tr_hits >= 2):
+        return "mixed"
+    if has_tr_chars or tr_hits > en_hits:
+        return "tr"
+    if en_hits > 0:
+        return "en"
+    return "en" if re.search(r"[a-zA-Z]", norm) else "unknown"
+
+
+def is_reported_indirect_speech(text: str) -> bool:
+    """
+    Identify quoted/indirect/third-party reported speech lines that should not
+    be silently attributed as first-person TARGET_PRIMARY authoring.
+    """
+    stripped = (text or "").strip()
+    if not stripped:
+        return False
+    if stripped.startswith(">") and "[TARGET_PRIMARY]" not in stripped.upper():
+        return True
+    for pat in _REPORTED_SPEECH_PATTERNS:
+        if pat.search(stripped):
+            return True
+    return False
+
+
+def _normalize_speaker_label(label: str) -> str:
+    norm = unicodedata.normalize("NFC", str(label or ""))
+    return re.sub(r"\s+", " ", norm.replace("İ", "i").lower()).strip()
+
+
+def _is_target_alias_match(prefix: str, target_name: Optional[str]) -> bool:
+    if not target_name:
+        return False
+    from who.harvest.dialogue_harvester import DialogueHarvester
+
+    return DialogueHarvester(target_alias=target_name).is_target_speaker(prefix)
+
+
+def segment_passages_with_provenance(
+    text: str,
+    *,
+    target_name: Optional[str] = None,
+    authorship: str = "auto",
+    source_id: str = "corpus",
+) -> List[Dict[str, Any]]:
+    """
+    Segment a document into ordered passages carrying explicit speaker attribution,
+    attribution basis, 1-based line ranges, language, and passage IDs.
+    """
+    req_mode = normalize_authorship_mode(authorship)
+    frontmatter, body_text, body_start_line = parse_yaml_frontmatter_and_body(text)
+
+    if req_mode == "auto":
+        fm_auth = frontmatter.get("authorship_mode", "").strip().lower()
+        fm_speaker = frontmatter.get("speaker", "").strip().upper()
+        if fm_auth in VALID_AUTHORSHIP_MODES:
+            effective_mode = fm_auth
+        elif fm_speaker == "THIRD_PARTY_CONTEXT":
+            effective_mode = "third_party"
+        else:
+            effective_mode = "auto"
+    else:
+        effective_mode = req_mode
+
+    body_lines = body_text.splitlines()
+    # Pre-scan for whether the document looks like a multi-speaker transcript/interview
+    explicit_speaker_prefixes = 0
+    for raw_line in body_lines:
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith(("#", "---", "[")):
+            continue
+        m = _SPEAKER_PREFIX_RE.match(stripped)
+        if m:
+            lbl = _normalize_speaker_label(m.group(1))
+            if lbl not in _NON_SPEAKER_STRUCTURAL_LABELS:
+                explicit_speaker_prefixes += 1
+
+    passages: List[Dict[str, Any]] = []
+    in_non_target_block = False
+    active_non_target_tag = "INTERLOCUTOR_CONTEXT"
+    active_non_target_basis = "interlocutor_block"
+    para_idx = 0
+
+    for offset, raw_line in enumerate(body_lines):
+        line_no = body_start_line + offset
+        line = raw_line.strip()
+        if not line or line == "---":
+            in_non_target_block = False
+            continue
+
+        if line.startswith("#"):
+            in_non_target_block = False
+            heading_txt = line.lstrip("#").strip()
+            if heading_txt:
+                para_idx += 1
+                passages.append({
+                    "passage_id": f"{source_id}#L{line_no}-L{line_no}",
+                    "source_id": source_id,
+                    "line_start": line_no,
+                    "line_end": line_no,
+                    "paragraph_index": para_idx,
+                    "speaker": "STRUCTURAL_HEADING",
+                    "attribution_basis": "markdown_heading",
+                    "language": detect_passage_language(heading_txt),
+                    "text": heading_txt,
+                })
+            continue
+
+        upper_line = line.upper()
+
+        if effective_mode == "third_party" and "[TARGET_PRIMARY]" not in upper_line:
+            clean_txt = re.sub(
+                r"^(?:\[[^\]]+\]\s*)*\[(?:THIRD_PARTY_NARRATIVE|THIRD_PARTY_CONTEXT|INTERLOCUTOR_CONTEXT|REPORTED_CONTEXT)\]:\s*",
+                "",
+                line,
+                flags=re.IGNORECASE,
+            ).strip()
+            if clean_txt:
+                para_idx += 1
+                passages.append({
+                    "passage_id": f"{source_id}#L{line_no}-L{line_no}",
+                    "source_id": source_id,
+                    "line_start": line_no,
+                    "line_end": line_no,
+                    "paragraph_index": para_idx,
+                    "speaker": "THIRD_PARTY_NARRATIVE",
+                    "attribution_basis": "third_party_document",
+                    "language": detect_passage_language(clean_txt),
+                    "text": clean_txt,
+                })
+            continue
+
+        if "[INTERLOCUTOR_CONTEXT]" in upper_line:
+            in_non_target_block = True
+            active_non_target_tag = "INTERLOCUTOR_CONTEXT"
+            active_non_target_basis = "explicit_interlocutor_tag"
+            stripped_turn = re.sub(
+                r"^(?:\[[^\]]+\]\s*)*\[INTERLOCUTOR_CONTEXT\]:\s*",
+                "",
+                line,
+                flags=re.IGNORECASE,
+            ).strip()
+            if stripped_turn:
+                para_idx += 1
+                passages.append({
+                    "passage_id": f"{source_id}#L{line_no}-L{line_no}",
+                    "source_id": source_id,
+                    "line_start": line_no,
+                    "line_end": line_no,
+                    "paragraph_index": para_idx,
+                    "speaker": "INTERLOCUTOR_CONTEXT",
+                    "attribution_basis": active_non_target_basis,
+                    "language": detect_passage_language(stripped_turn),
+                    "text": stripped_turn,
+                })
+            continue
+
+        if "[REPORTED_CONTEXT]" in upper_line:
+            in_non_target_block = True
+            active_non_target_tag = "REPORTED_SPEECH"
+            active_non_target_basis = "explicit_reported_tag"
+            stripped_turn = re.sub(
+                r"^(?:\[[^\]]+\]\s*)*\[REPORTED_CONTEXT\]:\s*",
+                "",
+                line,
+                flags=re.IGNORECASE,
+            ).strip()
+            if stripped_turn:
+                para_idx += 1
+                passages.append({
+                    "passage_id": f"{source_id}#L{line_no}-L{line_no}",
+                    "source_id": source_id,
+                    "line_start": line_no,
+                    "line_end": line_no,
+                    "paragraph_index": para_idx,
+                    "speaker": "REPORTED_SPEECH",
+                    "attribution_basis": active_non_target_basis,
+                    "language": detect_passage_language(stripped_turn),
+                    "text": stripped_turn,
+                })
+            continue
+
+        if "[THIRD_PARTY_NARRATIVE]" in upper_line or "[THIRD_PARTY_CONTEXT]" in upper_line:
+            in_non_target_block = True
+            active_non_target_tag = "THIRD_PARTY_NARRATIVE"
+            active_non_target_basis = "explicit_third_party_tag"
+            stripped_turn = re.sub(
+                r"^(?:\[[^\]]+\]\s*)*\[(?:THIRD_PARTY_NARRATIVE|THIRD_PARTY_CONTEXT)\]:\s*",
+                "",
+                line,
+                flags=re.IGNORECASE,
+            ).strip()
+            if stripped_turn:
+                para_idx += 1
+                passages.append({
+                    "passage_id": f"{source_id}#L{line_no}-L{line_no}",
+                    "source_id": source_id,
+                    "line_start": line_no,
+                    "line_end": line_no,
+                    "paragraph_index": para_idx,
+                    "speaker": "THIRD_PARTY_NARRATIVE",
+                    "attribution_basis": active_non_target_basis,
+                    "language": detect_passage_language(stripped_turn),
+                    "text": stripped_turn,
+                })
+            continue
+
+        if "[TARGET_PRIMARY]" in upper_line:
+            in_non_target_block = False
+            clean_txt = re.sub(r"^(?:\[[^\]]+\]\s*)*\[TARGET_PRIMARY\]:\s*", "", line, flags=re.IGNORECASE)
+            clean_txt = re.sub(r"\[REDACTED_[A-Z_]+\]", " ", clean_txt).strip()
+            if clean_txt:
+                para_idx += 1
+                passages.append({
+                    "passage_id": f"{source_id}#L{line_no}-L{line_no}",
+                    "source_id": source_id,
+                    "line_start": line_no,
+                    "line_end": line_no,
+                    "paragraph_index": para_idx,
+                    "speaker": "TARGET_PRIMARY",
+                    "attribution_basis": "explicit_target_tag",
+                    "language": detect_passage_language(clean_txt),
+                    "text": clean_txt,
+                })
+            continue
+
+        # Speaker-prefixed turns reset any prior non-target block state
+        m_spk = _SPEAKER_PREFIX_RE.match(line)
+        if m_spk:
+            raw_prefix = m_spk.group(1).strip()
+            remainder = re.sub(r"\[REDACTED_[A-Z_]+\]", " ", m_spk.group(2)).strip()
+            norm_prefix = _normalize_speaker_label(raw_prefix)
+            if norm_prefix not in _NON_SPEAKER_STRUCTURAL_LABELS and remainder:
+                if norm_prefix in _INTERVIEWER_ROLES:
+                    in_non_target_block = True
+                    active_non_target_tag = "INTERLOCUTOR_CONTEXT"
+                    active_non_target_basis = "interviewer_question"
+                    para_idx += 1
+                    passages.append({
+                        "passage_id": f"{source_id}#L{line_no}-L{line_no}",
+                        "source_id": source_id,
+                        "line_start": line_no,
+                        "line_end": line_no,
+                        "paragraph_index": para_idx,
+                        "speaker": "INTERLOCUTOR_CONTEXT",
+                        "attribution_basis": "interviewer_question",
+                        "language": detect_passage_language(remainder),
+                        "text": remainder,
+                    })
+                    continue
+
+                if norm_prefix in _ANSWER_ROLES:
+                    in_non_target_block = False
+                    para_idx += 1
+                    passages.append({
+                        "passage_id": f"{source_id}#L{line_no}-L{line_no}",
+                        "source_id": source_id,
+                        "line_start": line_no,
+                        "line_end": line_no,
+                        "paragraph_index": para_idx,
+                        "speaker": "TARGET_PRIMARY",
+                        "attribution_basis": "interview_answer_turn",
+                        "language": detect_passage_language(remainder),
+                        "text": remainder,
+                    })
+                    continue
+
+                if target_name and _is_target_alias_match(raw_prefix, target_name):
+                    in_non_target_block = False
+                    para_idx += 1
+                    passages.append({
+                        "passage_id": f"{source_id}#L{line_no}-L{line_no}",
+                        "source_id": source_id,
+                        "line_start": line_no,
+                        "line_end": line_no,
+                        "paragraph_index": para_idx,
+                        "speaker": "TARGET_PRIMARY",
+                        "attribution_basis": "explicit_target_turn",
+                        "language": detect_passage_language(remainder),
+                        "text": remainder,
+                    })
+                    continue
+
+                if target_name and (effective_mode == "interview" or explicit_speaker_prefixes >= 2):
+                    in_non_target_block = True
+                    active_non_target_tag = "INTERLOCUTOR_CONTEXT"
+                    active_non_target_basis = "other_named_speaker"
+                    para_idx += 1
+                    passages.append({
+                        "passage_id": f"{source_id}#L{line_no}-L{line_no}",
+                        "source_id": source_id,
+                        "line_start": line_no,
+                        "line_end": line_no,
+                        "paragraph_index": para_idx,
+                        "speaker": "INTERLOCUTOR_CONTEXT",
+                        "attribution_basis": "other_named_speaker",
+                        "language": detect_passage_language(remainder),
+                        "text": remainder,
+                    })
+                    continue
+
+        if in_non_target_block:
+            clean_cont = re.sub(r"\[REDACTED_[A-Z_]+\]", " ", line).strip()
+            if clean_cont:
+                para_idx += 1
+                passages.append({
+                    "passage_id": f"{source_id}#L{line_no}-L{line_no}",
+                    "source_id": source_id,
+                    "line_start": line_no,
+                    "line_end": line_no,
+                    "paragraph_index": para_idx,
+                    "speaker": active_non_target_tag,
+                    "attribution_basis": active_non_target_basis,
+                    "language": detect_passage_language(clean_cont),
+                    "text": clean_cont,
+                })
+            continue
+
+        clean_txt = re.sub(r"\[REDACTED_[A-Z_]+\]", " ", line).strip()
+        if not clean_txt:
+            continue
+
+        if is_reported_indirect_speech(clean_txt):
+            clean_quote_stripped = re.sub(r"^>\s*", "", clean_txt).strip() or clean_txt
+            para_idx += 1
+            passages.append({
+                "passage_id": f"{source_id}#L{line_no}-L{line_no}",
+                "source_id": source_id,
+                "line_start": line_no,
+                "line_end": line_no,
+                "paragraph_index": para_idx,
+                "speaker": "REPORTED_SPEECH",
+                "attribution_basis": "reported_indirect_speech",
+                "language": detect_passage_language(clean_quote_stripped),
+                "text": clean_quote_stripped,
+            })
+            continue
+
+        para_idx += 1
+        passages.append({
+            "passage_id": f"{source_id}#L{line_no}-L{line_no}",
+            "source_id": source_id,
+            "line_start": line_no,
+            "line_end": line_no,
+            "paragraph_index": para_idx,
+            "speaker": "TARGET_PRIMARY",
+            "attribution_basis": "explicit_self_authored" if effective_mode == "self" else "unmarked_primary_prose",
+            "language": detect_passage_language(clean_txt),
+            "text": clean_txt,
+        })
+
+    return passages
+
+
+def format_provenance_markdown(passages: List[Dict[str, Any]]) -> str:
+    """Serialize passages with explicit speaker/provenance tags for downstream isolation."""
+    lines: List[str] = []
+    for p in passages:
+        spk = p.get("speaker", "TARGET_PRIMARY")
+        txt = str(p.get("text") or "").strip()
+        if not txt:
+            continue
+        if spk == "STRUCTURAL_HEADING":
+            lines.append(f"# {txt}")
+        elif spk == "TARGET_PRIMARY":
+            lines.append(f"[TARGET_PRIMARY]: {txt}")
+        elif spk == "REPORTED_SPEECH":
+            lines.append(f"[REPORTED_CONTEXT]: {txt}")
+        elif spk == "THIRD_PARTY_NARRATIVE":
+            lines.append(f"[THIRD_PARTY_NARRATIVE]: {txt}")
+        else:
+            lines.append(f"[INTERLOCUTOR_CONTEXT]: {txt}")
+    return "\n\n".join(lines)
+
+
+def extract_target_primary_passages(
+    text: str,
+    *,
+    target_name: Optional[str] = None,
+    authorship: str = "auto",
+    source_id: str = "corpus",
+) -> List[Dict[str, Any]]:
+    """Return only verified TARGET_PRIMARY passages (excluding headings, interlocutors, reported speech, and third-party narrative)."""
+    return [
+        p
+        for p in segment_passages_with_provenance(
+            text,
+            target_name=target_name,
+            authorship=authorship,
+            source_id=source_id,
+        )
+        if p.get("speaker") == "TARGET_PRIMARY"
+    ]

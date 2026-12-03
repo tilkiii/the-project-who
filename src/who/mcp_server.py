@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional, Union
 
 from who import __version__
 from who.agent.sdk import AcademicResearcher, CognitiveTwin, list_targets
+from who.config import ProfileSlugCollisionError
 from who.utils.logger import get_logger
 
 logger = get_logger("who.mcp")
@@ -361,6 +362,36 @@ class MCPServer:
                         ],
                     },
                 }
+            except ProfileSlugCollisionError as e:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {
+                        "code": -32001,
+                        "message": str(e),
+                        "data": {"reason_code": "PROFILE_IDENTITY_ERROR", "message": str(e)},
+                    },
+                }
+            except (KeyError, ValueError, TypeError) as e:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {
+                        "code": -32602,
+                        "message": str(e),
+                        "data": {"reason_code": "INVALID_PARAMS", "message": str(e)},
+                    },
+                }
+            except FileNotFoundError as e:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {
+                        "code": -32004,
+                        "message": str(e),
+                        "data": {"reason_code": "NOT_FOUND", "message": str(e)},
+                    },
+                }
             except Exception as e:
                 return {
                     "jsonrpc": "2.0",
@@ -368,6 +399,7 @@ class MCPServer:
                     "error": {
                         "code": -32603,
                         "message": str(e),
+                        "data": {"reason_code": "INTERNAL_ERROR", "message": str(e)},
                     },
                 }
 

@@ -19,6 +19,7 @@ from who.learn.prompt_optimizer import PromptOptimizer
 from who.learn.skill_synthesizer import SkillSynthesizer
 from who.learn.topic_mapper import TopicMapper
 from who.utils.logger import console, print_banner
+from who.utils.provenance import extract_target_primary_passages
 from who.utils.text_cleaner import is_boilerplate_or_junk
 from who.vault.graph_analytics import GraphAnalytics
 from who.vault.graph_builder import GraphBuilder
@@ -317,30 +318,22 @@ def build_vault(
         try:
             content = df.read_text(encoding="utf-8")
             meta = _parse_doc_metadata(df, content)
-            clean_body = FeatureExtractor._extract_target_body(content)
-            documents.append({
-                "content": clean_body,
-                "file_name": df.name,
-                "source_id": df.name,
-                "visibility": meta["visibility"],
-                "source_type": meta["source_type"],
-            })
-            body_no_fm = re.sub(r"^---\s*\n.*?\n---\s*", "", content, flags=re.DOTALL)
-            in_interlocutor_block = False
-            for raw_line in body_no_fm.split("\n"):
-                line = raw_line.strip()
-                if not line or line.startswith("#") or line == "---":
-                    in_interlocutor_block = False
-                    continue
-                upper_line = line.upper()
-                if "[INTERLOCUTOR_CONTEXT]" in upper_line:
-                    in_interlocutor_block = True
-                    continue
-                if "[TARGET_PRIMARY]" in upper_line:
-                    in_interlocutor_block = False
-                    line = re.sub(r"^(?:\[[^\]]+\]\s*)*\[TARGET_PRIMARY\]:\s*", "", line, flags=re.IGNORECASE).strip()
-                elif in_interlocutor_block:
-                    continue
+            target_passages = extract_target_primary_passages(
+                content, target_name=target, source_id=df.name
+            )
+            clean_body = "\n".join(p["text"] for p in target_passages if p.get("text"))
+            if clean_body.strip():
+                documents.append({
+                    "content": clean_body,
+                    "file_name": df.name,
+                    "source_id": df.name,
+                    "visibility": meta["visibility"],
+                    "source_type": meta["source_type"],
+                    "speaker": "TARGET_PRIMARY",
+                    "passages": target_passages,
+                })
+            for p in target_passages:
+                line = str(p.get("text") or "").strip()
                 if len(line) > 30 and not is_boilerplate_or_junk(line):
                     sample_quotes.append(line)
         except Exception:

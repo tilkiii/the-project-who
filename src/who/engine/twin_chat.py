@@ -15,7 +15,7 @@ from who.engine.evaluator import ProfileEvaluator
 from who.harvest.social_context_ingestor import load_cultural_signals
 from who.learn.feature_extractor import CAPS_CONTEXT_MARKERS
 from who.utils.logger import get_logger
-from who.utils.text_cleaner import is_boilerplate_or_junk
+from who.utils.text_cleaner import is_boilerplate_or_junk, search_raw_corpus_paragraphs
 from who.vault.vector_embedder import VectorEmbedder
 
 logger = get_logger("who.engine.twin_chat")
@@ -221,15 +221,41 @@ class TwinChat:
             or "iyi günler" in user_msg_clean.lower()
         )
 
+        valid_quotes: List[str] = []
         if not is_greeting_or_chatter:
-            context_chunks = self.vector_store.search_similar(user_message, top_k=4)
-            valid_quotes = []
+            context_chunks = self.vector_store.search_similar(user_message, top_k=6)
             for c in context_chunks:
+                if (c.get("metadata") or {}).get("speaker", "TARGET_PRIMARY") != "TARGET_PRIMARY":
+                    continue
                 text = (c.get("text") or "").strip()
                 if text and len(text) > 35 and not is_boilerplate_or_junk(text):
                     valid_quotes.append(text)
+            if not valid_quotes and self.dirs.raw_data_dir.exists():
+                for c in search_raw_corpus_paragraphs(self.dirs.raw_data_dir, user_message, top_k=2):
+                    text = (c.get("text") or "").strip()
+                    if text and len(text) > 25 and not is_boilerplate_or_junk(text):
+                        valid_quotes.append(text)
             if valid_quotes:
                 quotes_ctx = "\n".join(f'- Quotation: "{q[:250]}"' for q in valid_quotes[:2])
+
+            # Pre-generation Evidence Gate for factual non-greeting turns when corpus has zero target text
+            corpus_probe = self.evaluator.verify_stylometric_and_epistemic_fidelity("corpus availability check")
+            if corpus_probe.get("status") == "INSUFFICIENT_DATA" and not valid_quotes:
+                abstention = (
+                    f"[{self.target_name}]: Insufficient verified primary corpus evidence to answer this factual prompt."
+                )
+                self.last_turn_diagnostics = {
+                    "active_tone": active_tone,
+                    "active_caps_context": active_caps_context,
+                    "status": "INSUFFICIENT_DATA",
+                    "stylometric_jsd": None,
+                    "stylometric_fidelity_score": None,
+                    "referee_gate_passed": False,
+                    "evidence_ledger": [],
+                    "history_committed": False,
+                    "provider_invoked": False,
+                }
+                return abstention
 
         # 3. Assemble Dynamic Persona-Grounded System Prompt
         system_prompt = self.build_system_prompt(
@@ -278,19 +304,36 @@ class TwinChat:
             response_text = "\n".join(cleaned_lines).strip() or response_text
             referee_audit = self.evaluator.verify_stylometric_and_epistemic_fidelity(response_text)
 
+        if not is_greeting_or_chatter and not referee_audit.get("referee_gate_passed", False) and valid_quotes:
+            grounded_candidate = f'Based on my documented statements: "{valid_quotes[0][:220]}"'
+            retry_audit = self.evaluator.verify_stylometric_and_epistemic_fidelity(grounded_candidate)
+            if retry_audit.get("referee_gate_passed", False):
+                response_text = grounded_candidate
+                referee_audit = retry_audit
+
+        gate_passed = bool(referee_audit.get("referee_gate_passed", False))
+        commit_history = bool(is_greeting_or_chatter or gate_passed)
+
+        if not commit_history:
+            response_text = (
+                f"[{self.target_name}]: Unable to verify response against primary corpus evidence."
+            )
+
         self.last_turn_diagnostics = {
             "active_tone": active_tone,
             "active_caps_context": active_caps_context,
             "status": referee_audit.get("status", "EVALUATED"),
             "stylometric_jsd": referee_audit.get("stylometric_jsd"),
             "stylometric_fidelity_score": referee_audit.get("stylometric_fidelity_score"),
-            "referee_gate_passed": referee_audit.get("referee_gate_passed", False),
+            "referee_gate_passed": gate_passed,
             "evidence_ledger": referee_audit.get("evidence_ledger", []),
+            "history_committed": commit_history,
+            "provider_invoked": True,
         }
 
-        # Save to interaction memory
-        self.history.append({"role": "user", "content": user_message})
-        self.history.append({"role": "twin", "content": response_text})
+        if commit_history:
+            self.history.append({"role": "user", "content": user_message})
+            self.history.append({"role": "twin", "content": response_text})
 
         return response_text
 

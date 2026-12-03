@@ -40,6 +40,7 @@ class GraphBuilder:
 
     def __init__(self, target_name: str):
         self.target_name = target_name
+        self.last_tension_candidates: List[Dict[str, Any]] = []
 
     def extract_graph_elements(self, text: str, source_id: str = "corpus") -> Dict[str, Any]:
         """
@@ -125,6 +126,7 @@ class GraphBuilder:
             "entities": list(all_entities.values()),
             "relationships": all_relationships,
             "dissonance_edges_count": len(dissonance_edges),
+            "conceptual_tension_candidates": list(self.last_tension_candidates),
         }
 
     def _detect_cognitive_dissonance(
@@ -142,27 +144,41 @@ class GraphBuilder:
         raw_dissonances = raw_dissonances or []
         documents = documents or []
         dissonance_edges: List[Dict[str, Any]] = []
+        self.last_tension_candidates = []
         seen_pairs = set()
 
-        # 1. Convert any LLM-detected cognitive dissonances into CONTRADICTS edges
+        # 1. Convert LLM-detected dissonances into CONTRADICTS only when backed by two quotes;
+        # otherwise keep them segregated as CONCEPTUAL_TENSION_CANDIDATE.
         for cd in raw_dissonances:
-            ca = cd.get("concept_a", "").strip()
-            cb = cd.get("concept_b", "").strip()
+            ca = str(cd.get("concept_a", "") or "").strip()
+            cb = str(cd.get("concept_b", "") or "").strip()
+            qa = str(cd.get("quote_a", "") or "").strip()
+            qb = str(cd.get("quote_b", "") or "").strip()
             if ca and cb and (ca, cb) not in seen_pairs and (cb, ca) not in seen_pairs:
                 seen_pairs.add((ca, cb))
                 d_score = float(cd.get("dissonance_score", 0.85))
-                dissonance_edges.append({
-                    "source": ca,
-                    "target": cb,
-                    "relation": "CONTRADICTS",
-                    "weight": round(d_score, 2),
-                    "dissonance_score": round(d_score, 2),
-                    "contradiction_summary": cd.get("contradiction_summary", "Contradictory stance observed in corpus"),
-                    "quote_a": cd.get("quote_a", ""),
-                    "quote_b": cd.get("quote_b", ""),
-                    "quote": f"Contradiction: {cd.get('contradiction_summary', '')}",
-                    "source_doc": "cross-corpus",
-                })
+                if qa and qb:
+                    dissonance_edges.append({
+                        "source": ca,
+                        "target": cb,
+                        "relation": "CONTRADICTS",
+                        "weight": round(d_score, 2),
+                        "dissonance_score": round(d_score, 2),
+                        "contradiction_summary": cd.get("contradiction_summary", "Contradictory stance observed in corpus"),
+                        "quote_a": qa,
+                        "quote_b": qb,
+                        "quote": f"Affirms/States: \"{qa[:70]}\" vs \"{qb[:70]}\"",
+                        "source_doc": "cross-corpus",
+                        "verification_status": "QUOTE_BACKED_CONTRADICTION",
+                    })
+                else:
+                    self.last_tension_candidates.append({
+                        "source": ca,
+                        "target": cb,
+                        "relation": "CONCEPTUAL_TENSION_CANDIDATE",
+                        "tension_score": round(d_score, 2),
+                        "summary": cd.get("contradiction_summary", "Unverified conceptual tension candidate"),
+                    })
 
         # 2. Graph Stance Inversion Detection across relationships
         # Group target relations per concept: target_name -> concept
@@ -178,7 +194,6 @@ class GraphBuilder:
             oppositional = [r for r in rels if r.get("relation") in OPPOSITIONAL_RELATIONS]
 
             if affirmative and oppositional:
-                # Contradiction detected on the same concept across different times/sources!
                 aff = affirmative[0]
                 opp = oppositional[0]
                 pair_key = (f"{concept}_affirm", f"{concept}_neg")
@@ -196,9 +211,12 @@ class GraphBuilder:
                         "quote_b": opp.get("quote", ""),
                         "quote": f"Affirms: \"{aff.get('quote','')[:70]}\" vs Critiques: \"{opp.get('quote','')[:70]}\"",
                         "source_doc": f"{aff.get('source_doc', '')} <-> {opp.get('source_doc', '')}",
+                        "verification_status": "STANCE_INVERSION_VERIFIED",
                     })
 
-        # 3. Known Concept Semantic Tension Pairs in Political / Epistemic Discourse
+        # 3. Known Concept Semantic Tension Pairs:
+        # Only emit CONTRADICTS when the target holds affirmative stance relationships on BOTH poles;
+        # neutral entity co-occurrence is stored solely as CONCEPTUAL_TENSION_CANDIDATE.
         semantic_tension_pairs = [
             ("Kurumsal Gizlilik", "Kurumsal Seffaflik", 0.78, "Institutional secrecy vs. radical transparency tension"),
             ("Institutional Secrecy", "Transparency", 0.78, "Institutional privacy vs democratic transparency"),
@@ -214,26 +232,50 @@ class GraphBuilder:
             entity_names_lower = {k.lower(): k for k in entities.keys()}
         else:
             entity_names_lower = {}
+
+        aff_by_concept_lower: Dict[str, List[Dict[str, Any]]] = {
+            concept.lower(): [r for r in rels if r.get("relation") in AFFIRMATIVE_RELATIONS]
+            for concept, rels in concept_stances.items()
+        }
+
         for c1, c2, score, summary in semantic_tension_pairs:
             match1 = entity_names_lower.get(c1.lower())
             match2 = entity_names_lower.get(c2.lower())
             if match1 and match2:
                 if (match1, match2) not in seen_pairs and (match2, match1) not in seen_pairs:
                     seen_pairs.add((match1, match2))
-                    dissonance_edges.append({
-                        "source": match1,
-                        "target": match2,
-                        "relation": "CONTRADICTS",
-                        "weight": score,
-                        "dissonance_score": score,
-                        "contradiction_summary": summary,
-                        "quote_a": f"Primary reference to {match1}",
-                        "quote_b": f"Primary reference to {match2}",
-                        "quote": summary,
-                        "source_doc": "conceptual-tension",
-                    })
+                    aff1 = aff_by_concept_lower.get(match1.lower(), [])
+                    aff2 = aff_by_concept_lower.get(match2.lower(), [])
+                    if aff1 and aff2:
+                        q_a = aff1[0].get("quote", "")
+                        q_b = aff2[0].get("quote", "")
+                        dissonance_edges.append({
+                            "source": match1,
+                            "target": match2,
+                            "relation": "CONTRADICTS",
+                            "weight": score,
+                            "dissonance_score": score,
+                            "contradiction_summary": summary,
+                            "quote_a": q_a,
+                            "quote_b": q_b,
+                            "quote": f"Affirms {match1}: \"{q_a[:55]}\" vs {match2}: \"{q_b[:55]}\"",
+                            "source_doc": f"{aff1[0].get('source_doc', 'corpus')} <-> {aff2[0].get('source_doc', 'corpus')}",
+                            "verification_status": "DUAL_STANCE_QUOTE_VERIFIED",
+                        })
+                    else:
+                        self.last_tension_candidates.append({
+                            "source": match1,
+                            "target": match2,
+                            "relation": "CONCEPTUAL_TENSION_CANDIDATE",
+                            "tension_score": score,
+                            "summary": summary,
+                            "reason": "Entities co-occur without verified dual affirmative stances",
+                        })
 
-        logger.info(f"Detected {len(dissonance_edges)} Cognitive Dissonance [CONTRADICTS] graph edges.")
+        logger.info(
+            f"Detected {len(dissonance_edges)} verified [CONTRADICTS] edges and "
+            f"{len(self.last_tension_candidates)} conceptual tension candidates."
+        )
         return dissonance_edges
 
     @staticmethod

@@ -70,8 +70,14 @@ class VectorEmbedder:
             speaker = doc.get("speaker", "TARGET_PRIMARY")
             source_id = doc.get("source_url") or doc.get("file_name") or doc.get("source_id") or f"doc_{idx}"
             content = doc.get("content", "")
-
             visibility = str(doc.get("visibility") or "public")
+            passages = doc.get("passages") or []
+            base_line = int(passages[0].get("line_start", 1)) if passages else int(doc.get("line_start", 1))
+            default_basis = (
+                str(passages[0].get("attribution_basis", "corpus_chunk"))
+                if passages
+                else str(doc.get("attribution_basis") or "corpus_chunk")
+            )
 
             # Chunk document
             chunks = chunk_text(
@@ -93,12 +99,25 @@ class VectorEmbedder:
                 sampled_indices = [int(i * step) for i in range(150)]
                 chunks = [chunks[i] for i in sampled_indices]
 
+            search_cursor = 0
             for c_idx, c in enumerate(chunks):
                 chunk_id = f"{source_id}_chunk_{c_idx}"
-                embedding = get_embedding(c["text"])
+                c_txt = c["text"]
+                pos = content.find(c_txt[:48], max(0, search_cursor - 160)) if c_txt else -1
+                if pos == -1 and c_txt:
+                    pos = content.find(c_txt[:48])
+                if pos != -1:
+                    line_start = base_line + content[:pos].count("\n")
+                    line_end = line_start + c_txt.count("\n")
+                    search_cursor = pos + 1
+                else:
+                    line_start = base_line
+                    line_end = base_line + c_txt.count("\n")
+                passage_id = str(doc.get("passage_id") or f"{source_id}#L{line_start}-L{line_end}")
+                embedding = get_embedding(c_txt)
                 chunk_record = {
                     "id": chunk_id,
-                    "text": c["text"],
+                    "text": c_txt,
                     "embedding": embedding,
                     "metadata": {
                         "source_id": str(source_id),
@@ -106,6 +125,10 @@ class VectorEmbedder:
                         "speaker": str(speaker),
                         "visibility": visibility,
                         "target_name": self.target_name,
+                        "passage_id": passage_id,
+                        "line_start": int(line_start),
+                        "line_end": int(line_end),
+                        "attribution_basis": default_basis,
                     },
                 }
                 all_chunks.append(chunk_record)

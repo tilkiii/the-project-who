@@ -981,6 +981,7 @@ class FeatureExtractor:
         }
 
         buckets: Dict[str, List[str]] = {k: [] for k in CAPS_CONTEXT_MARKERS}
+        unclassified_sentences = 0
         for s in sentences:
             s_words = set(re.findall(r"\b[a-zA-ZçğıöşüÇĞİÖŞÜ']+\b", s.lower()))
             matched_any = False
@@ -989,7 +990,7 @@ class FeatureExtractor:
                     buckets[ctx_name].append(s)
                     matched_any = True
             if not matched_any:
-                buckets["FORMAL_ACADEMIC"].append(s)
+                unclassified_sentences += 1
 
         context_profiles: Dict[str, Dict[str, Any]] = {}
         rigidity_scores: List[float] = []
@@ -998,6 +999,7 @@ class FeatureExtractor:
         for ctx_name, ctx_sents in buckets.items():
             ctx_words = re.findall(r"\b[a-zA-ZçğıöşüÇĞİÖŞÜ']+\b", " ".join(ctx_sents).lower())
             rig_hits, flex_hits, _ = self._count_negation_aware(ctx_words, rigidity_terms, flexibility_terms)
+            denom = rig_hits + flex_hits
             base_prior = {
                 "FORMAL_ACADEMIC": 0.48,
                 "HIGH_STAKES_CRISIS": 0.72,
@@ -1005,13 +1007,30 @@ class FeatureExtractor:
                 "INTERPERSONAL_DIALOGUE": 0.28,
             }[ctx_name]
 
-            if (rig_hits + flex_hits) > 0:
-                observed_rigidity = rig_hits / float(rig_hits + flex_hits)
-                weight = min(0.85, (rig_hits + flex_hits) / 6.0)
-                ctx_rigidity = round((weight * observed_rigidity) + ((1.0 - weight) * base_prior), 2)
-            else:
-                ctx_rigidity = base_prior
+            if len(ctx_sents) == 0 or denom == 0:
+                ev_status = "UNOBSERVED_CONTEXT" if len(ctx_sents) == 0 else "PRIOR_ONLY_NO_STANCE_HITS"
+                context_profiles[ctx_name] = {
+                    "evidence_status": ev_status,
+                    "sample_sentences": len(ctx_sents),
+                    "segment_count": len(ctx_sents),
+                    "rigidity_hits": rig_hits,
+                    "flexibility_hits": flex_hits,
+                    "lexical_denominator": denom,
+                    "observed_rigidity": None,
+                    "prior_value": base_prior,
+                    "observed_weight": 0.0,
+                    "prior_weight": 1.0,
+                    "rigidity_score": None,
+                    "flexibility_score": None,
+                    "contextual_loss_aversion": None,
+                    "dominant_posture": None,
+                    "if_then_signature": None,
+                }
+                continue
 
+            observed_rigidity = rig_hits / float(denom)
+            weight = min(0.85, denom / 6.0)
+            ctx_rigidity = round((weight * observed_rigidity) + ((1.0 - weight) * base_prior), 2)
             rigidity_scores.append(ctx_rigidity)
 
             if ctx_rigidity >= 0.65:
@@ -1026,8 +1045,16 @@ class FeatureExtractor:
 
             rule = f"IF [{ctx_name}] -> THEN {then_behavior}"
             context_profiles[ctx_name] = {
+                "evidence_status": "OBSERVED",
                 "sample_sentences": len(ctx_sents),
                 "segment_count": len(ctx_sents),
+                "rigidity_hits": rig_hits,
+                "flexibility_hits": flex_hits,
+                "lexical_denominator": denom,
+                "observed_rigidity": round(observed_rigidity, 3),
+                "prior_value": base_prior,
+                "observed_weight": round(weight, 3),
+                "prior_weight": round(1.0 - weight, 3),
                 "rigidity_score": ctx_rigidity,
                 "flexibility_score": round(1.0 - ctx_rigidity, 2),
                 "contextual_loss_aversion": round(1.0 + ctx_rigidity * 1.4, 2),
@@ -1038,15 +1065,22 @@ class FeatureExtractor:
                 "if_context": ctx_name,
                 "then_behavior": then_behavior,
                 "rigidity_score": ctx_rigidity,
+                "observed_rigidity": round(observed_rigidity, 3),
+                "prior_value": base_prior,
                 "rule_string": rule,
             })
 
-        mean_rig = sum(rigidity_scores) / len(rigidity_scores)
-        ctx_variance = round(math.sqrt(sum((r - mean_rig) ** 2 for r in rigidity_scores) / len(rigidity_scores)), 3)
+        if len(rigidity_scores) >= 2:
+            mean_rig = sum(rigidity_scores) / len(rigidity_scores)
+            ctx_variance = round(math.sqrt(sum((r - mean_rig) ** 2 for r in rigidity_scores) / len(rigidity_scores)), 3)
+        else:
+            ctx_variance = 0.0
 
         return {
             "theory": "Mischel & Shoda (1995) Cognitive-Affective Personality System (CAPS)",
             "contextual_plasticity_index": ctx_variance,
+            "observed_contexts_count": len(rigidity_scores),
+            "unclassified_sentences_count": unclassified_sentences,
             "contexts": context_profiles,
             "if_then_signatures": signatures,
         }
@@ -1191,34 +1225,11 @@ class FeatureExtractor:
 
     @staticmethod
     def _extract_target_body(text: str) -> str:
-        """Strip YAML frontmatter, diarization headers, PII markers, and single/multi-line interlocutor blocks."""
-        body = re.sub(r"^---\s*\n.*?\n---\s*", "", text or "", flags=re.DOTALL)
-        kept: List[str] = []
-        in_interlocutor_block = False
-        for raw_line in body.splitlines():
-            line = raw_line.strip()
-            if not line:
-                continue
-            upper = line.upper()
-            if "[INTERLOCUTOR_CONTEXT]" in upper:
-                in_interlocutor_block = True
-                continue
-            if "[TARGET_PRIMARY]" in upper:
-                in_interlocutor_block = False
-                line = re.sub(r"^(?:\[[^\]]+\]\s*)*\[TARGET_PRIMARY\]:\s*", "", line, flags=re.IGNORECASE)
-                line = re.sub(r"\[REDACTED_[A-Z_]+\]", " ", line).strip()
-                if line:
-                    kept.append(line)
-                continue
-            if line.lower().startswith("# diarized dialogue:"):
-                in_interlocutor_block = False
-                continue
-            if in_interlocutor_block:
-                continue
-            line = re.sub(r"\[REDACTED_[A-Z_]+\]", " ", line).strip()
-            if line:
-                kept.append(line)
-        return "\n".join(kept)
+        """Extract only TARGET_PRIMARY text, excluding frontmatter, interlocutors, third-party narrative, and reported speech."""
+        from who.utils.provenance import extract_target_primary_passages
+
+        passages = extract_target_primary_passages(text or "")
+        return "\n".join(p["text"] for p in passages if p.get("text"))
 
     def _compute_channel_profile(self, channel_text: str) -> Dict[str, Any]:
         """Compute normalized style, sentiment, and calibration profile for a single visibility channel."""

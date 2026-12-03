@@ -10,6 +10,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 import datetime
 from datetime import timezone
+import hashlib
 import json
 import math
 import os
@@ -497,50 +498,78 @@ class AutonomousAcademicResearcher:
     # -------------------------------------------------------------------------
 
     @staticmethod
-    def _extract_explicit_stats_from_text(text: str) -> Tuple[Optional[float], Optional[str], Optional[int]]:
-        """Extract ONLY explicitly reported r, p-value, and sample size N from paper text."""
+    def _extract_explicit_stats_with_status(text: str) -> Dict[str, Any]:
+        """
+        Extract explicitly reported r, p-value, and sample size N with ambiguity/multi-study guard.
+        If multiple distinct r/N values or distinct study labels with cross-sentence (r, N) appear,
+        mark pairing_status='NEEDS_REVIEW' and omit ambiguous numeric pooling.
+        """
         if not text:
-            return None, None, None
+            return {"r": None, "p": None, "n": None, "pairing_status": "INCOMPLETE"}
 
-        r_val: Optional[float] = None
-        r_match = re.search(
-            r"(?<![A-Za-z0-9_])[rR]\s*=\s*([+-]?(?:0?\.\d+|1(?:\.0+)?|0))(?![A-Za-z0-9_])",
-            text,
-        )
-        if r_match:
-            try:
-                cand_r = float(r_match.group(1))
-                if -1.0 <= cand_r <= 1.0:
-                    r_val = cand_r
-            except ValueError:
-                r_val = None
-
-        p_val: Optional[str] = None
-        p_match = re.search(
-            r"(?<![A-Za-z0-9_])[pP]\s*([<=])\s*([0-9]+(?:\.[0-9]+)?)",
-            text,
-        )
-        if p_match:
-            p_val = f"p {p_match.group(1)} {p_match.group(2)}"
-
-        n_val: Optional[int] = None
+        r_pat = re.compile(r"(?<![A-Za-z0-9_])[rR]\s*=\s*([+-]?(?:0?\.\d+|1(?:\.0+)?|0))(?![A-Za-z0-9_])")
+        p_pat = re.compile(r"(?<![A-Za-z0-9_])[pP]\s*([<=])\s*([0-9]+(?:\.[0-9]+)?)")
         n_patterns = [
-            r"(?<![A-Za-z0-9_])[nN]\s*=\s*([0-9][0-9,]*)",
-            r"([0-9][0-9,]*)\s+(?:participants|subjects|individuals|users|tweets|posts)\b",
-            r"sample\s*(?:of|size\s*(?:of|:)?)\s*([0-9][0-9,]*)",
+            re.compile(r"(?<![A-Za-z0-9_])[nN]\s*=\s*([0-9][0-9,]*)"),
+            re.compile(r"([0-9][0-9,]*)\s+(?:participants|subjects|individuals|users|tweets|posts)\b", re.IGNORECASE),
+            re.compile(r"sample\s*(?:of|size\s*(?:of|:)?)\s*([0-9][0-9,]*)", re.IGNORECASE),
         ]
-        for pat in n_patterns:
-            m_n = re.search(pat, text, re.IGNORECASE)
-            if m_n:
+
+        sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", text) if s.strip()] or [text]
+        r_hits: List[Tuple[int, float]] = []
+        n_hits: List[Tuple[int, int]] = []
+
+        for s_idx, sent in enumerate(sentences):
+            for m_r in r_pat.finditer(sent):
                 try:
-                    cand_n = int(m_n.group(1).replace(",", ""))
-                    if cand_n >= 1:
-                        n_val = cand_n
-                        break
+                    cand_r = float(m_r.group(1))
+                    if -1.0 <= cand_r <= 1.0:
+                        r_hits.append((s_idx, cand_r))
                 except ValueError:
                     continue
 
-        return r_val, p_val, n_val
+            sent_n_found: Optional[int] = None
+            for pat in n_patterns:
+                for m_n in pat.finditer(sent):
+                    try:
+                        cand_n = int(m_n.group(1).replace(",", ""))
+                        if cand_n >= 1:
+                            n_hits.append((s_idx, cand_n))
+                            if sent_n_found is None:
+                                sent_n_found = cand_n
+                    except ValueError:
+                        continue
+                if sent_n_found is not None:
+                    break
+
+        p_val: Optional[str] = None
+        p_match = p_pat.search(text)
+        if p_match:
+            p_val = f"p {p_match.group(1)} {p_match.group(2)}"
+
+        distinct_r = {round(val, 6) for _, val in r_hits}
+        distinct_n = {val for _, val in n_hits}
+        study_labels = {
+            m.group(1).lower()
+            for m in re.finditer(r"\b(?:study|experiment|deney|çalışma)\s*([1-9]|[a-c])\b", text, re.IGNORECASE)
+        }
+
+        if len(distinct_r) > 1 or len(distinct_n) > 1:
+            return {"r": None, "p": p_val, "n": None, "pairing_status": "NEEDS_REVIEW"}
+
+        r_val = r_hits[0][1] if r_hits else None
+        n_val = n_hits[0][1] if n_hits else None
+        if len(study_labels) >= 2 and r_hits and n_hits and r_hits[0][0] != n_hits[0][0]:
+            return {"r": None, "p": p_val, "n": None, "pairing_status": "NEEDS_REVIEW"}
+
+        status = "PAIRED" if (r_val is not None and n_val is not None) else "INCOMPLETE"
+        return {"r": r_val, "p": p_val, "n": n_val, "pairing_status": status}
+
+    @classmethod
+    def _extract_explicit_stats_from_text(cls, text: str) -> Tuple[Optional[float], Optional[str], Optional[int]]:
+        """Extract ONLY explicitly reported r, p-value, and sample size N from paper text."""
+        stats = cls._extract_explicit_stats_with_status(text)
+        return stats["r"], stats["p"], stats["n"]
 
     def extract_metrics_from_papers(
         self,
@@ -670,7 +699,10 @@ class AutonomousAcademicResearcher:
         doi_url: str,
     ) -> List[Dict[str, Any]]:
         """Prompt configured LLM for statistical extraction, verifying extracted numbers against source text."""
-        text_r, text_p, text_n = self._extract_explicit_stats_from_text(f"{paper_title} {paper_abstract}")
+        stats_info = self._extract_explicit_stats_with_status(f"{paper_title} {paper_abstract}")
+        if stats_info["pairing_status"] == "NEEDS_REVIEW":
+            return []
+        text_r, text_p, text_n = stats_info["r"], stats_info["p"], stats_info["n"]
 
         system_prompt = (
             "You are the Lead Psychoinformatics Meta-Analyst for who?? framework.\n"
@@ -786,7 +818,9 @@ class AutonomousAcademicResearcher:
         doi_url: str,
     ) -> List[Dict[str, Any]]:
         """Fallback extraction using strict explicit regex parsing (never invents r or N)."""
-        r_val, p_val, n_val = self._extract_explicit_stats_from_text(f"{paper_title} {paper_abstract}")
+        stats_info = self._extract_explicit_stats_with_status(f"{paper_title} {paper_abstract}")
+        r_val, p_val, n_val = stats_info["r"], stats_info["p"], stats_info["n"]
+        pairing_status = stats_info["pairing_status"]
 
         trait_labels = {
             "high_pronoun_density_I": "Neuroticism & Self-Attentional Bias",
@@ -810,10 +844,21 @@ class AutonomousAcademicResearcher:
         default_trait = trait_labels.get(behavioral_marker, "Analytical Systematization")
         resolved_doi_url = doi_url or (f"https://doi.org/{doi.replace('DOI:', '')}" if doi.startswith("DOI:") else "")
 
-        if r_val is not None:
+        if pairing_status == "NEEDS_REVIEW":
+            evidence_type = "NEEDS_REVIEW"
+            eligible = False
+            final_r = None
+            sample_size_n = None
+            confidence = 0.35
+            reasoning = (
+                f"Agent Scientific Reasoning Note [Needs Review]: '{paper_title[:80]}' contains multiple "
+                f"or cross-sentence correlation/sample-size reports that cannot be deterministically paired; "
+                f"excluded from automated Bayesian pooling."
+            )
+        elif r_val is not None:
             has_valid_n = n_val is not None and n_val >= 10
-            sample_size_n: Optional[int] = n_val if has_valid_n else None
-            final_r: Optional[float] = round(r_val, 2)
+            sample_size_n = n_val if has_valid_n else None
+            final_r = round(r_val, 2)
             evidence_type = "QUANTITATIVE_EXTRACTED"
             eligible = has_valid_n
             confidence = round(min(0.96, 0.65 + (min(n_val, 4000) / 4000.0) * 0.25), 2) if has_valid_n else 0.55
@@ -842,6 +887,7 @@ class AutonomousAcademicResearcher:
             "correlation_coefficient_r": final_r,
             "p_value": p_val,
             "sample_size_n": sample_size_n,
+            "pairing_status": pairing_status,
             "evidence_type": evidence_type,
             "eligible_for_bayesian_update": eligible,
             "methodology": "Empirical computational corpus analysis and psychometric assessment",
@@ -857,11 +903,106 @@ class AutonomousAcademicResearcher:
     # 4. Bayesian Weight Calibration & Dynamic scientific_weights.json Maintenance
     # -------------------------------------------------------------------------
 
+    @classmethod
+    def _canonical_study_uid(cls, finding: Dict[str, Any]) -> str:
+        """Build a deterministic study+sample identifier so repeated runs remain idempotent."""
+        paper_id = (
+            cls._normalize_paper_id(finding.get("evidence_source"))
+            or cls._normalize_paper_id(finding.get("doi_url"))
+            or " ".join(str(finding.get("paper_title") or "").strip().lower().split())
+        )
+        if not paper_id:
+            sig = json.dumps(
+                {
+                    "marker": finding.get("behavioral_marker", ""),
+                    "psych": finding.get("correlated_psychometric", ""),
+                    "r": round(float(finding.get("correlation_coefficient_r", 0.0)), 4),
+                    "n": int(finding.get("sample_size_n", 0)),
+                    "note": " ".join(str(finding.get("agent_reasoning_note") or "").lower().split())[:80],
+                },
+                sort_keys=True,
+            )
+            paper_id = f"sha256:{hashlib.sha256(sig.encode('utf-8')).hexdigest()[:16]}"
+        sample_id = str(finding.get("sample_id") or "s1").strip().lower()
+        return f"{paper_id}::{sample_id}"
+
+    @classmethod
+    def _recompute_entry_from_ledger(
+        cls,
+        marker: str,
+        psychometric: str,
+        ledger: List[Dict[str, Any]],
+        *,
+        is_reference_prior: bool = False,
+        evidence_type: str = "QUANTITATIVE_EXTRACTED",
+    ) -> Dict[str, Any]:
+        """Recompute total_n, Fisher-z pooled r, and sequential confidence deterministically from study_ledger."""
+        z_num = 0.0
+        w_den = 0
+        total_n = 0
+        conf = float(ledger[0]["confidence_score"])
+        sources: List[str] = []
+        doi_urls: List[str] = []
+
+        for idx, item in enumerate(ledger):
+            r_i = float(item["r"])
+            n_i = int(item["n"])
+            w_i = max(10, n_i - 3)
+            z_num += w_i * fisher_z(r_i)
+            w_den += w_i
+            total_n += n_i
+            if idx > 0:
+                conf = min(0.98, conf + (1.0 - conf) * 0.22)
+            for s in item.get("known_sources") or [item.get("evidence_source") or ""]:
+                if s and s not in sources:
+                    sources.append(s)
+            url_i = item.get("doi_url") or ""
+            if url_i and url_i not in doi_urls:
+                doi_urls.append(url_i)
+
+        r_calibrated = round(inv_fisher_z(z_num / w_den), 2) if w_den > 0 else round(float(ledger[0]["r"]), 2)
+        calibrated_conf = round(conf, 2)
+        latest = ledger[-1]
+        if len(ledger) == 1:
+            note = str(latest.get("source_passage") or "").strip() or (
+                f"Agent Scientific Reasoning Note: Single study ({latest.get('evidence_source', 'unknown')}, "
+                f"N={total_n}, r={r_calibrated})."
+            )
+        else:
+            note = (
+                f"Agent Scientific Reasoning Note: Pooled {len(ledger)} unique studies via Bayesian Fisher-z "
+                f"meta-analytic updating (latest {latest.get('evidence_source', '')}, N={latest.get('n')}, r={latest.get('r')}), "
+                f"yielding calibrated r={r_calibrated} (Total N={total_n})."
+            )
+
+        clean_ledger = [
+            {k: v for k, v in item.items() if k != "known_sources"}
+            for item in ledger
+        ]
+        now_iso = datetime.datetime.now(timezone.utc).isoformat()
+        return {
+            "behavioral_marker": marker,
+            "correlated_psychometric": psychometric,
+            "correlation_coefficient_r": r_calibrated,
+            "sample_size_total": total_n,
+            "confidence_score": calibrated_conf,
+            "evidence_source": latest.get("evidence_source", ""),
+            "evidence_sources": sources,
+            "doi_url": latest.get("doi_url", ""),
+            "evidence_urls": doi_urls,
+            "evidence_type": evidence_type,
+            "is_reference_prior": is_reference_prior,
+            "bayesian_updates_count": len(clean_ledger),
+            "study_ledger": clean_ledger,
+            "agent_reasoning_note": note,
+            "last_updated_at": now_iso,
+        }
+
     def update_scientific_weights(self, new_findings: List[Dict[str, Any]]) -> Dict[str, Any]:
         """
-        Bayesian Updating of scientific_weights.json using Fisher's z-transformation.
-        Merges new empirical findings with existing prior weights without overwriting.
-        Persists both in profiles/scientific_weights.json and target-level learned_skills.
+        Idempotent Bayesian Updating of scientific_weights.json using Fisher's z-transformation.
+        Each finding is keyed by canonical study+sample ID in study_ledger so re-running
+        identical literature never inflates sample_size_total or confidence_score.
         """
         # Load existing weights
         catalog = self._load_current_weights()
@@ -870,11 +1011,12 @@ class AutonomousAcademicResearcher:
         updated_count = 0
         new_count = 0
         skipped_qualitative_count = 0
+        duplicate_skipped_count = 0
 
         for finding in new_findings:
             ev_type = finding.get("evidence_type")
             if (
-                ev_type in ("QUALITATIVE_ABSTRACT_MATCH", "REFERENCE_BASELINE_PRIOR")
+                ev_type in ("QUALITATIVE_ABSTRACT_MATCH", "REFERENCE_BASELINE_PRIOR", "NEEDS_REVIEW")
                 or finding.get("is_reference_prior") is True
                 or finding.get("eligible_for_bayesian_update") is False
                 or finding.get("correlation_coefficient_r") is None
@@ -898,8 +1040,8 @@ class AutonomousAcademicResearcher:
             psychometric = finding.get("correlated_psychometric", "general_trait")
             key = f"{marker}::{psychometric}"
 
-            new_doi = finding.get("evidence_source", "")
-            new_doi_url = finding.get("doi_url", "")
+            new_doi = str(finding.get("evidence_source", "") or "")
+            new_doi_url = str(finding.get("doi_url", "") or "")
 
             raw_conf = finding.get("confidence_score")
             try:
@@ -907,102 +1049,125 @@ class AutonomousAcademicResearcher:
             except (ValueError, TypeError):
                 new_conf = 0.80
 
-            new_note = finding.get("agent_reasoning_note", "")
+            new_note = str(finding.get("agent_reasoning_note", "") or "")
+            study_uid = self._canonical_study_uid(finding)
+            norm_doi = self._normalize_paper_id(new_doi) or self._normalize_paper_id(new_doi_url)
+            study_entry = {
+                "study_uid": study_uid,
+                "r": round(new_r, 4),
+                "n": new_n,
+                "confidence_score": round(new_conf, 4),
+                "evidence_source": new_doi,
+                "doi_url": new_doi_url,
+                "measured_pair": key,
+                "source_passage": str(finding.get("source_passage") or new_note)[:240],
+            }
 
             if key in weights_dict:
-                # Existing prior found: Perform Bayesian Fisher z-transformation meta-analytic pooling!
                 prior = weights_dict[key]
-                raw_pr = prior.get("correlation_coefficient_r")
-                try:
-                    prior_r = float(raw_pr) if raw_pr is not None else new_r
-                except (ValueError, TypeError):
-                    prior_r = new_r
+                ledger = list(prior.get("study_ledger") or [])
+                known_paper_ids: set[str] = set()
+                if not ledger:
+                    raw_pr = prior.get("correlation_coefficient_r")
+                    raw_pn = prior.get("sample_size_total")
+                    try:
+                        prior_r = float(raw_pr) if raw_pr is not None else None
+                        prior_n = int(raw_pn) if raw_pn is not None else None
+                    except (ValueError, TypeError):
+                        prior_r, prior_n = None, None
 
-                raw_pn = prior.get("sample_size_total")
-                try:
-                    prior_n = int(raw_pn) if raw_pn is not None else 1000
-                except (ValueError, TypeError):
-                    prior_n = 1000
+                    if prior_r is not None and -1.0 <= prior_r <= 1.0 and prior_n is not None and prior_n >= 10:
+                        raw_pconf = prior.get("confidence_score")
+                        try:
+                            prior_conf = float(raw_pconf) if raw_pconf is not None else 0.80
+                        except (ValueError, TypeError):
+                            prior_conf = 0.80
+                        p_src = str(prior.get("evidence_source", "") or "")
+                        p_url = str(prior.get("doi_url", "") or "")
+                        p_srcs = [str(s) for s in (prior.get("evidence_sources") or []) if s]
+                        if p_src and p_src not in p_srcs:
+                            p_srcs.insert(0, p_src)
+                        p_uid = self._canonical_study_uid({
+                            "behavioral_marker": marker,
+                            "correlated_psychometric": psychometric,
+                            "correlation_coefficient_r": prior_r,
+                            "sample_size_n": prior_n,
+                            "evidence_source": p_src,
+                            "doi_url": p_url,
+                            "agent_reasoning_note": prior.get("agent_reasoning_note", ""),
+                        })
+                        ledger.append({
+                            "study_uid": p_uid,
+                            "r": round(prior_r, 4),
+                            "n": prior_n,
+                            "confidence_score": round(prior_conf, 4),
+                            "evidence_source": p_src,
+                            "doi_url": p_url,
+                            "known_sources": p_srcs,
+                            "measured_pair": key,
+                            "source_passage": str(prior.get("agent_reasoning_note", ""))[:240],
+                        })
 
-                raw_pconf = prior.get("confidence_score")
-                try:
-                    prior_conf = float(raw_pconf) if raw_pconf is not None else 0.80
-                except (ValueError, TypeError):
-                    prior_conf = 0.80
+                seen_uids = {str(item.get("study_uid", "")).lower() for item in ledger}
+                for item in ledger:
+                    for src_candidate in [item.get("evidence_source"), item.get("doi_url"), *(item.get("known_sources") or [])]:
+                        nid = self._normalize_paper_id(src_candidate)
+                        if nid:
+                            known_paper_ids.add(nid)
+                for src_candidate in prior.get("evidence_sources") or []:
+                    nid = self._normalize_paper_id(src_candidate)
+                    if nid:
+                        known_paper_ids.add(nid)
 
-                prior_updates = int(prior.get("bayesian_updates_count", 1))
-
-                # Fisher's z pooling
-                z_prior = fisher_z(prior_r)
-                z_new = fisher_z(new_r)
-
-                w_prior = max(10, prior_n - 3)
-                w_new = max(10, new_n - 3)
-
-                z_pooled = (w_prior * z_prior + w_new * z_new) / (w_prior + w_new)
-                r_calibrated = round(inv_fisher_z(z_pooled), 2)
-                total_n = prior_n + new_n
-
-                # Bayesian confidence increment
-                calibrated_conf = round(min(0.98, prior_conf + (1.0 - prior_conf) * 0.22), 2)
-
-                # Merge DOIs
-                sources = prior.get("evidence_sources", [])
-                if new_doi and new_doi not in sources:
-                    sources.append(new_doi)
-
-                doi_urls = prior.get("evidence_urls", [])
-                if new_doi_url and new_doi_url not in doi_urls:
-                    doi_urls.append(new_doi_url)
-
-                bayesian_note = (
-                    f"Agent Scientific Reasoning Note: Prior r={prior_r} (N={prior_n}) pooled with "
-                    f"new finding ({new_doi}, N={new_n}, r={new_r}) via Bayesian Fisher-z meta-analytic "
-                    f"updating, yielding calibrated r={r_calibrated} (Total N={total_n})."
+                is_duplicate = (
+                    study_uid.lower() in seen_uids
+                    or (bool(norm_doi) and norm_doi in known_paper_ids and str(finding.get("sample_id") or "") == "")
                 )
+                if is_duplicate:
+                    duplicate_skipped_count += 1
+                    continue
 
-                weights_dict[key] = {
-                    "behavioral_marker": marker,
-                    "correlated_psychometric": psychometric,
-                    "correlation_coefficient_r": r_calibrated,
-                    "sample_size_total": total_n,
-                    "confidence_score": calibrated_conf,
-                    "evidence_source": new_doi,
-                    "evidence_sources": sources,
-                    "doi_url": new_doi_url,
-                    "evidence_urls": doi_urls,
-                    "evidence_type": "QUANTITATIVE_EXTRACTED",
-                    "is_reference_prior": False,
-                    "bayesian_updates_count": prior_updates + 1,
-                    "agent_reasoning_note": bayesian_note,
-                    "last_updated_at": datetime.datetime.now(timezone.utc).isoformat(),
-                }
-                updated_count += 1
+                if ledger:
+                    ledger.append(study_entry)
+                    recomputed = self._recompute_entry_from_ledger(
+                        marker,
+                        psychometric,
+                        ledger,
+                        is_reference_prior=False,
+                        evidence_type="QUANTITATIVE_EXTRACTED",
+                    )
+                    recomputed["extracted_at"] = prior.get("extracted_at") or datetime.datetime.now(timezone.utc).isoformat()
+                    weights_dict[key] = recomputed
+                    updated_count += 1
+                else:
+                    # Existing incomplete prior lacked valid N; initialize clean ledger from verified study only
+                    recomputed = self._recompute_entry_from_ledger(
+                        marker,
+                        psychometric,
+                        [study_entry],
+                        is_reference_prior=False,
+                        evidence_type="QUANTITATIVE_EXTRACTED",
+                    )
+                    recomputed["extracted_at"] = datetime.datetime.now(timezone.utc).isoformat()
+                    weights_dict[key] = recomputed
+                    new_count += 1
             else:
-                # New marker finding
-                weights_dict[key] = {
-                    "behavioral_marker": marker,
-                    "correlated_psychometric": psychometric,
-                    "correlation_coefficient_r": round(new_r, 2),
-                    "sample_size_total": new_n,
-                    "confidence_score": round(new_conf, 2),
-                    "evidence_source": new_doi,
-                    "evidence_sources": [new_doi] if new_doi else [],
-                    "doi_url": new_doi_url,
-                    "evidence_urls": [new_doi_url] if new_doi_url else [],
-                    "evidence_type": "QUANTITATIVE_EXTRACTED",
-                    "is_reference_prior": False,
-                    "bayesian_updates_count": 1,
-                    "agent_reasoning_note": new_note,
-                    "extracted_at": datetime.datetime.now(timezone.utc).isoformat(),
-                    "last_updated_at": datetime.datetime.now(timezone.utc).isoformat(),
-                }
+                recomputed = self._recompute_entry_from_ledger(
+                    marker,
+                    psychometric,
+                    [study_entry],
+                    is_reference_prior=False,
+                    evidence_type="QUANTITATIVE_EXTRACTED",
+                )
+                recomputed["extracted_at"] = datetime.datetime.now(timezone.utc).isoformat()
+                weights_dict[key] = recomputed
                 new_count += 1
 
         catalog["calibrated_weights"] = weights_dict
         catalog["meta"] = {
             "total_calibrated_markers": len(weights_dict),
             "skipped_qualitative_findings": skipped_qualitative_count,
+            "duplicate_findings_skipped": duplicate_skipped_count,
             "last_synthesis_time": datetime.datetime.now(timezone.utc).isoformat(),
             "epistemic_standard": "Fisher z-transformation Bayesian Meta-Analytic Calibration",
         }

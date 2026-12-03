@@ -9,17 +9,53 @@ import hashlib
 import math
 import re
 from typing import List, Optional
+import unicodedata
 
 from who.providers.base import BaseLLMProvider
 
+_HASH_STOPWORDS = {
+    "a", "an", "the", "and", "or", "to", "of", "in", "on", "at", "is", "it",
+    "by", "as", "for", "are", "was",
+    "ve", "veya", "de", "da", "ki", "bu", "şu", "su", "bir", "mi", "mı", "mu", "mü",
+}
+
+
+def _add_hashed_feature(vec: List[float], feature: str, weight: float, dims: int) -> None:
+    digest = hashlib.blake2b(feature.encode("utf-8"), digest_size=8).digest()
+    h_int = int.from_bytes(digest, "little")
+    bucket = h_int % dims
+    sign = 1.0 if ((h_int >> 16) & 1) == 0 else -1.0
+    vec[bucket] += sign * weight
+
 
 def hash_embedding(text: str, dims: int = 128) -> List[float]:
-    """Deterministic pseudo-embedding using SHA-256 for testing and offline runs."""
-    vec = []
-    for i in range(dims):
-        h = hashlib.sha256(f"{text}_{i}".encode("utf-8")).hexdigest()
-        val = (int(h[:8], 16) / 0xFFFFFFFF) * 2.0 - 1.0
-        vec.append(val)
+    """
+    Deterministic lexical feature-hashing embedding over normalized tokens,
+    adjacent word bigrams, and character 4-grams (supports TR/EN inflectional overlap offline).
+    """
+    vec = [0.0] * dims
+    norm_txt = unicodedata.normalize("NFC", str(text or "")).replace("İ", "i").lower().strip()
+    if not norm_txt:
+        return vec
+
+    raw_tokens = re.findall(r"[a-zçğıöşü0-9]+", norm_txt)
+    tokens = [t for t in raw_tokens if len(t) >= 2 and t not in _HASH_STOPWORDS]
+
+    for tok in tokens:
+        weight = 2.0 if len(tok) >= 4 else 0.6
+        _add_hashed_feature(vec, f"w:{tok}", weight, dims)
+        if len(tok) >= 5:
+            for j in range(len(tok) - 3):
+                _add_hashed_feature(vec, f"c4:{tok[j : j + 4]}", 0.5, dims)
+
+    for i in range(len(tokens) - 1):
+        _add_hashed_feature(vec, f"b:{tokens[i]}_{tokens[i + 1]}", 1.2, dims)
+
+    if not any(vec):
+        for i in range(min(dims, 16)):
+            digest = hashlib.blake2b(f"{norm_txt}_{i}".encode("utf-8"), digest_size=8).digest()
+            vec[i % dims] += (int.from_bytes(digest, "little") % 1000) / 1000.0 - 0.5
+
     norm = math.sqrt(sum(v * v for v in vec)) or 1.0
     return [v / norm for v in vec]
 
@@ -30,7 +66,7 @@ class OfflineProvider(BaseLLMProvider):
     provider_id: str = "offline"
     display_name: str = "Offline / Local Corpus Synthesizer"
     default_model: str = "offline/local-synthesizer"
-    default_embedding_model: str = "offline/sha256-hash"
+    default_embedding_model: str = "offline/lexical-feature-hash"
     env_keys: List[str] = []
 
     def is_available(self) -> bool:

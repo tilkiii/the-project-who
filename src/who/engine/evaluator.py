@@ -6,6 +6,8 @@ out-of-sample Temporal Holdout Brier Score calibration, and Jensen-Shannon Stylo
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+import hashlib
 import json
 import math
 import re
@@ -13,6 +15,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from who.engine.quote_verifier import verify_quote_across_corpus, verify_quote_in_document
 from who.learn.feature_extractor import (
     CERTAINTY_MARKERS,
     FIRST_PERSON_PLURAL,
@@ -250,34 +253,86 @@ class ProfileEvaluator:
                 pass
         return docs
 
+    @staticmethod
+    def _extract_doc_timestamp(content: str) -> Optional[float]:
+        """Extract an explicit ISO-8601 timestamp from YAML frontmatter or diarized log brackets."""
+        raw = content or ""
+        fm_match = re.match(r"^---\s*\n(.*?)\n---", raw, re.DOTALL)
+        if fm_match:
+            for ln in fm_match.group(1).splitlines():
+                if ":" not in ln:
+                    continue
+                k, v = ln.split(":", 1)
+                if k.strip().lower() in ("published", "date", "created_at", "timestamp"):
+                    cand = v.strip().strip("\"'")
+                    if cand.endswith("Z"):
+                        cand = cand[:-1] + "+00:00"
+                    for fmt_val in (cand, cand[:19], cand[:10]):
+                        try:
+                            dt = datetime.fromisoformat(fmt_val)
+                            if dt.tzinfo is None:
+                                dt = dt.replace(tzinfo=timezone.utc)
+                            return dt.timestamp()
+                        except ValueError:
+                            continue
+        bracket_match = re.search(r"\[(\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2})?)?)\]", raw)
+        if bracket_match:
+            cand = bracket_match.group(1).replace(" ", "T")
+            try:
+                dt = datetime.fromisoformat(cand).replace(tzinfo=timezone.utc)
+                return dt.timestamp()
+            except ValueError:
+                return None
+        return None
+
     def run_temporal_backtest(self, holdout_ratio: float = 0.25) -> Dict[str, Any]:
         """
-        Execute Out-of-Sample Temporal Holdout Backtesting (T-Split Validation).
-        1. Splits chronological corpus into Training Slice (first 1 - holdout_ratio) and Holdout Slice (last holdout_ratio).
-        2. Fits FeatureExtractor on the Training Slice ONLY to estimate behavioral stance & epistemic calibration priors.
-        3. Predicts behavior on unseen Holdout segments and computes the Brier Score:
-           BS = (1/N) * sum((p_predicted - o_observed)^2)
-        4. Derives Empirical Confidence Score = 1.0 - BS.
+        Execute Out-of-Sample Holdout Backtesting for Lexical Stance Consistency.
+        When >= 2 documents carry explicit timestamps, splits chronologically.
+        Otherwise uses deterministic content-hash ordering (invariant to filenames)
+        and marks temporal_verified=False.
         """
         docs = self._load_raw_documents()
-        all_segments: List[Dict[str, str]] = []
+        doc_records: List[Dict[str, Any]] = []
+        dated_count = 0
         for source_id, content in docs:
             clean_body = FeatureExtractor._extract_target_body(content)
             if not clean_body:
                 continue
+            ts_epoch = self._extract_doc_timestamp(content)
+            if ts_epoch is not None:
+                dated_count += 1
+            body_hash = hashlib.sha256(clean_body.encode("utf-8")).hexdigest()
+            doc_records.append({
+                "source_id": source_id,
+                "raw_content": content,
+                "clean_body": clean_body,
+                "ts_epoch": ts_epoch,
+                "body_hash": body_hash,
+            })
+
+        temporal_verified = dated_count >= 2
+        if temporal_verified:
+            doc_records.sort(key=lambda d: (0 if d["ts_epoch"] is not None else 1, d["ts_epoch"] or 0.0, d["body_hash"]))
+            split_method = "chronological_timestamp_holdout"
+        else:
+            doc_records.sort(key=lambda d: d["body_hash"])
+            split_method = "unindexed_document_lexical_holdout"
+
+        all_segments: List[Dict[str, str]] = []
+        for rec in doc_records:
+            clean_body = rec["clean_body"]
             paragraphs = [
                 p.strip()
                 for p in re.split(r"\n\s*\n|(?<=[.!?])\s+", clean_body)
                 if len(p.strip().split()) >= 5 and not p.strip().startswith("#")
             ]
             for para in paragraphs:
-                all_segments.append({"source_id": source_id, "text": para})
+                all_segments.append({"source_id": rec["source_id"], "text": para})
 
         if len(all_segments) < 4:
-            # Fallback if minimal corpus: split sentences across cleaned target-only text
-            combined = " ".join(
-                FeatureExtractor._extract_target_body(text) for _, text in docs
-            )
+            # Fallback if minimal corpus: split sentences across ordered cleaned target-only text
+            combined = " ".join(rec["clean_body"] for rec in doc_records)
             sents = [s.strip() for s in re.split(r"[.!?]+", combined) if len(s.strip().split()) >= 3]
             all_segments = [{"source_id": "corpus_segment", "text": s} for s in sents]
 
@@ -285,6 +340,9 @@ class ProfileEvaluator:
             return {
                 "status": "INSUFFICIENT_CORPUS_FOR_HOLDOUT",
                 "is_prior_fallback": True,
+                "temporal_verified": temporal_verified,
+                "split_method": split_method,
+                "evaluation_scope": "lexical_stance_consistency",
                 "training_segments": len(all_segments),
                 "holdout_segments": 0,
                 "brier_score": None,
@@ -482,6 +540,9 @@ class ProfileEvaluator:
         return {
             "status": "COMPLETED",
             "is_prior_fallback": False,
+            "temporal_verified": temporal_verified,
+            "split_method": split_method,
+            "evaluation_scope": "lexical_stance_consistency",
             "holdout_ratio": holdout_ratio,
             "training_segments": len(train_segments),
             "holdout_segments": len(holdout_segments),
@@ -1523,12 +1584,57 @@ class ProfileEvaluator:
         vec_sum = sum(raw_vec)
         return [v / vec_sum for v in raw_vec]
 
+    @staticmethod
+    def _sentence_stance_profile(sentence: str) -> Tuple[set[str], bool, int]:
+        """Return (content_terms, has_negation, stance_polarity) for contradiction auditing."""
+        neg_tokens = {
+            "never", "not", "no", "none", "neither", "nor", "without", "cannot",
+            "cant", "can't", "dont", "don't", "wont", "won't", "wouldn't", "shouldn't",
+            "asla", "değil", "degil", "yok", "yoktur", "hayır", "hayir", "olmaz", "olmayan",
+        }
+        tr_neg_suffixes = (
+            "mez", "maz", "miyor", "mıyor", "muyor", "müyor",
+            "medi", "madı", "mem", "mam", "etmem", "etmez", "vermem", "vermez",
+        )
+        pos_verbs = {
+            "support", "supports", "supported", "accept", "accepts", "accepted",
+            "approve", "approves", "approved", "allow", "allows", "trust", "trusts",
+            "endorse", "endorses", "endorsed",
+            "destek", "destekliyor", "destekliyoruz", "kabul", "onayla", "onaylar", "onaylıyorum",
+        }
+        neg_verbs = {
+            "reject", "rejects", "rejected", "oppose", "opposes", "opposed",
+            "refuse", "refuses", "refused", "forbid", "forbids", "distrust", "veto", "vetoes",
+            "reddet", "reddeder", "reddediyorum", "reddediyoruz", "karşı",
+        }
+        glue = {
+            "this", "that", "these", "those", "with", "from", "into", "about",
+            "have", "will", "would", "could", "should", "they", "their", "them",
+            "there", "here", "very", "also", "only", "when", "what", "which",
+            "bunu", "şunu", "için", "icin", "gibi", "daha", "olan", "olarak",
+        }
+        toks = re.findall(r"[^\W_]+(?:'[^\W_]+)?", (sentence or "").replace("’", "'").replace("İ", "i").lower())
+        tok_set = set(toks)
+        has_neg = bool(tok_set & neg_tokens) or any(len(t) >= 5 and t.endswith(tr_neg_suffixes) for t in toks)
+        has_pos_v = bool(tok_set & pos_verbs)
+        has_neg_v = bool(tok_set & neg_verbs)
+        if has_neg_v and not has_pos_v:
+            stance_pol = -1
+        elif has_pos_v and not has_neg_v:
+            stance_pol = 1
+        else:
+            stance_pol = 0
+        if has_neg and stance_pol != 0:
+            stance_pol = -stance_pol
+        excluded = neg_tokens | pos_verbs | neg_verbs | glue
+        content = {t for t in toks if len(t) >= 4 and t not in excluded}
+        return content, has_neg, stance_pol
+
     def verify_stylometric_and_epistemic_fidelity(self, candidate_text: str) -> Dict[str, Any]:
         """
         Two-Stage Stylometric Fingerprint & Epistemic Referee Gate:
-        1. Computes Jensen-Shannon Divergence (JSD) between corpus stylometric distribution P
-           and candidate output distribution Q.
-        2. Verifies compliance with operational boundary rules (no third-person analyst leakage or forbidden determinism).
+        1. Measures stylometric alignment separately (JSD between corpus and candidate).
+        2. Separately evaluates epistemic claim support vs. corpus stance contradictions.
         3. Builds an Evidence Ledger linking candidate concepts back to primary corpus quotes & document IDs.
         """
         docs = self._load_raw_documents()
@@ -1559,6 +1665,16 @@ class ProfileEvaluator:
                 "status": "INSUFFICIENT_DATA",
                 "stylometric_jsd": None,
                 "stylometric_fidelity_score": None,
+                "stylometric_alignment": {
+                    "stylometric_jsd": None,
+                    "stylometric_fidelity_score": None,
+                    "style_gate_passed": False,
+                },
+                "epistemic_claim_support": {
+                    "alignment_status": "INSUFFICIENT_DATA",
+                    "contradicting_quotes": [],
+                    "evidence_count": 0,
+                },
                 "boundary_violations": violations,
                 "referee_gate_passed": False,
                 "evidence_ledger": [],
@@ -1568,6 +1684,35 @@ class ProfileEvaluator:
         q_vec = self._compute_stylometric_vector(candidate_text)
         jsd = compute_jensen_shannon_divergence(p_vec, q_vec)
         fidelity_score = round(max(0.0, min(1.0, 1.0 - math.sqrt(jsd))), 3)
+        style_gate_passed = jsd <= 0.25
+
+        # Sentence-level stance contradiction check (independent of stylometric similarity)
+        contradicting_quotes: List[Dict[str, Any]] = []
+        cand_sentences = [s.strip() for s in re.split(r"[.!?\n]+", candidate_text) if len(s.strip()) >= 8]
+        all_cand_content: set[str] = set()
+        for cs in cand_sentences:
+            c_content, c_neg, c_pol = self._sentence_stance_profile(cs)
+            all_cand_content |= c_content
+            if len(c_content) < 2:
+                continue
+            for source_id, body in cleaned_docs:
+                for line in re.split(r"\n|(?<=[.!?])\s+", body):
+                    line_clean = line.strip()
+                    if len(line_clean) < 15 or line_clean.startswith("#"):
+                        continue
+                    d_content, d_neg, d_pol = self._sentence_stance_profile(line_clean)
+                    shared = c_content & d_content
+                    if len(shared) < 2:
+                        continue
+                    polarity_conflict = (c_neg != d_neg) or (c_pol != 0 and d_pol != 0 and c_pol != d_pol)
+                    if polarity_conflict:
+                        contradicting_quotes.append({
+                            "source_id": source_id,
+                            "candidate_sentence": cs[:220],
+                            "corpus_quote": line_clean[:220],
+                            "shared_terms": sorted(shared),
+                        })
+                        break
 
         # Construct Evidence Ledger (match candidate content words against target-only corpus sentences)
         cand_keywords = {
@@ -1576,12 +1721,15 @@ class ProfileEvaluator:
             if len(w.strip(".,!?;:\"'()[]")) >= 4
         }
         evidence_ledger: List[Dict[str, Any]] = []
+        contradicted_snippets = {cq["corpus_quote"] for cq in contradicting_quotes}
         if cand_keywords and cleaned_docs:
             scored_quotes: List[Tuple[float, str, str]] = []
             for source_id, content in cleaned_docs:
                 for line in re.split(r"\n|(?<=[.!?])\s+", content):
                     line_clean = line.strip()
                     if len(line_clean) < 25 or line_clean.startswith("#"):
+                        continue
+                    if line_clean[:220] in contradicted_snippets:
                         continue
                     line_words = {
                         w.lower().strip(".,!?;:\"'()[]")
@@ -1608,12 +1756,32 @@ class ProfileEvaluator:
                 if len(evidence_ledger) >= 3:
                     break
 
-        referee_passed = (jsd <= 0.25) and (len(violations) == 0)
+        if contradicting_quotes:
+            alignment_status = "CONTRADICTED_BY_CORPUS"
+        elif evidence_ledger:
+            alignment_status = "SUPPORTED"
+        else:
+            alignment_status = "UNSUPPORTED"
+
+        epistemic_supported = alignment_status == "SUPPORTED" or (
+            alignment_status == "UNSUPPORTED" and len(all_cand_content) < 2
+        )
+        referee_passed = style_gate_passed and (len(violations) == 0) and epistemic_supported
 
         return {
             "status": "EVALUATED",
             "stylometric_jsd": jsd,
             "stylometric_fidelity_score": fidelity_score,
+            "stylometric_alignment": {
+                "stylometric_jsd": jsd,
+                "stylometric_fidelity_score": fidelity_score,
+                "style_gate_passed": style_gate_passed,
+            },
+            "epistemic_claim_support": {
+                "alignment_status": alignment_status,
+                "contradicting_quotes": contradicting_quotes,
+                "evidence_count": len(evidence_ledger),
+            },
             "boundary_violations": violations,
             "referee_gate_passed": referee_passed,
             "evidence_ledger": evidence_ledger,
@@ -1622,62 +1790,17 @@ class ProfileEvaluator:
     @staticmethod
     def _quote_matches_target_document(quote: str, doc_body: str) -> bool:
         """
-        Verify a quote against a single target-only document using contiguous phrase or ordered span
-        matching with strict negation/reversal parity (prevents stripped-'never' false positives).
+        Verify a quote against a single target-only document using whole-token word boundaries
+        with exact source span reconstruction and strict negation-parity checks.
         """
-        neg_markers = {
-            "never", "not", "no", "none", "cannot", "cant", "can't", "dont", "don't",
-            "won't", "wouldn't", "shouldn't", "refuse", "reject", "rejects",
-            "asla", "değil", "degil", "yok", "hayır", "hayir", "reddet", "reddeder",
-        }
-        q_tokens = [w for w in (tok.strip(".,!?;:\"'()[]“”‘’") for tok in quote.lower().split()) if w]
-        d_tokens = [w for w in (tok.strip(".,!?;:\"'()[]“”‘’") for tok in doc_body.lower().split()) if w]
-        if not q_tokens or not d_tokens:
-            return False
-
-        # 1. Exact contiguous token phrase present inside this single document
-        if " ".join(q_tokens) in " ".join(d_tokens):
-            return True
-
-        # 2. Ordered span matching for minor punctuation/wording variations (negation-parity enforced)
-        if len(q_tokens) < 4:
-            return False
-        q_neg = set(q_tokens) & neg_markers
-        max_span_width = len(q_tokens) + 3
-        for start in range(len(d_tokens)):
-            if d_tokens[start] != q_tokens[0] and d_tokens[start] not in q_tokens[:2]:
-                continue
-            q_idx = 0
-            matched = 0
-            span_end = start
-            limit = min(len(d_tokens), start + max_span_width)
-            for pos in range(start, limit):
-                tok = d_tokens[pos]
-                span_end = pos
-                for probe in range(q_idx, min(len(q_tokens), q_idx + 2)):
-                    if tok == q_tokens[probe]:
-                        matched += 1
-                        q_idx = probe + 1
-                        break
-                if q_idx >= len(q_tokens):
-                    break
-            if (matched / len(q_tokens)) >= 0.80:
-                span_neg = set(d_tokens[start : span_end + 1]) & neg_markers
-                if q_neg == span_neg:
-                    return True
-        return False
+        return bool(verify_quote_in_document(quote, doc_body)["verified"])
 
     def evaluate_profile(self) -> Dict[str, Any]:
-        """Execute evaluation suite across all benchmark dimensions including Temporal Holdout Backtesting."""
+        """Execute evaluation suite across all benchmark dimensions including Holdout Backtesting."""
         logger.info(f"Running comprehensive evaluation suite for profile: {self.target_name}")
 
-        # 1. Check Raw Corpus (target-only bodies evaluated per document so words cannot stitch across files)
+        # 1. Check Raw Corpus
         docs = self._load_raw_documents()
-        doc_target_bodies = [
-            (FeatureExtractor._extract_target_body(text) or "").lower()
-            for _, text in docs
-        ]
-        doc_target_bodies = [body for body in doc_target_bodies if body.strip()]
 
         # 2. Check Character & Vault Artifacts
         char_file = self.dirs.vault_dir / "character.json"
@@ -1689,7 +1812,7 @@ class ProfileEvaluator:
             except Exception:
                 pass
 
-        # 3. Citation Validity Check (deduplicated quotes verified per single document with reversal guard)
+        # 3. Citation Validity Check (word-boundary verbatim vs approximate vs unsupported per file)
         raw_quotes = character_data.get("postExamples", [])
         quotes_to_verify: List[str] = []
         seen_q_norms: set[str] = set()
@@ -1701,9 +1824,28 @@ class ProfileEvaluator:
                 quotes_to_verify.append(q_str)
 
         verified_count = 0
+        verbatim_count = 0
+        approx_count = 0
+        unsupported_count = 0
+        quote_verifications: List[Dict[str, Any]] = []
         for q in quotes_to_verify:
-            if any(self._quote_matches_target_document(q, doc_body) for doc_body in doc_target_bodies):
+            q_res = verify_quote_across_corpus(q, docs)
+            quote_verifications.append({
+                "quote": q[:160],
+                "match_type": q_res["match_type"],
+                "verified": q_res["verified"],
+                "source_id": q_res["source_id"],
+                "line_start": q_res["line_start"],
+                "line_end": q_res["line_end"],
+            })
+            if q_res["match_type"] == "verbatim":
+                verbatim_count += 1
                 verified_count += 1
+            elif q_res["match_type"] == "approximate":
+                approx_count += 1
+                verified_count += 1
+            else:
+                unsupported_count += 1
 
         citation_validity_score = (verified_count / len(quotes_to_verify)) if quotes_to_verify else 0.0
 
@@ -1772,6 +1914,10 @@ class ProfileEvaluator:
                     "score": round(citation_validity_score, 2),
                     "quotes_checked": len(quotes_to_verify),
                     "verified_in_corpus": verified_count,
+                    "verbatim_verified": verbatim_count,
+                    "approximate_verified": approx_count,
+                    "unsupported_count": unsupported_count,
+                    "quote_verifications": quote_verifications,
                 },
                 "profile_consistency": {
                     "score": round(profile_consistency_score, 2),
@@ -1782,6 +1928,12 @@ class ProfileEvaluator:
                 "retrieval_quality": {
                     "score": round(retrieval_quality_score, 2),
                     "chunks_indexed": chunks_indexed,
+                    "metric_meaning": "vector_index_chunk_coverage_not_retrieval_precision",
+                },
+                "index_coverage": {
+                    "score": round(retrieval_quality_score, 2),
+                    "chunks_indexed": chunks_indexed,
+                    "metric_meaning": "vector_index_chunk_coverage_not_retrieval_precision",
                 },
                 "hallucination_rate": {
                     "score": hallucination_rate,
@@ -1790,6 +1942,9 @@ class ProfileEvaluator:
                 "temporal_holdout_backtest": {
                     "brier_score": brier_score,
                     "is_prior_fallback": is_prior_fallback,
+                    "temporal_verified": backtest_report.get("temporal_verified", False),
+                    "split_method": backtest_report.get("split_method", "unindexed_document_lexical_holdout"),
+                    "evaluation_scope": backtest_report.get("evaluation_scope", "lexical_stance_consistency"),
                     "holdout_accuracy_pct": backtest_report.get("holdout_accuracy_pct"),
                     "empirical_confidence_score": backtest_report.get("empirical_confidence_score"),
                     "prior_fallback_confidence": backtest_report.get("prior_fallback_confidence", 0.68),

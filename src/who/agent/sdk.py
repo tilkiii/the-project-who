@@ -212,12 +212,22 @@ class CognitiveTwin:
     def get_profile(self) -> Dict[str, Any]:
         """
         Get target's comprehensive psychometric profile, CAPS matrix, stated vs revealed preferences,
-        empirical boundaries, active rules, cultural signals, channel divergence, and lore.
+        empirical boundaries, active rules, cultural signals, channel divergence, and explicit
+        profile readiness status (NOT_FOUND | RAW_ONLY | PARTIAL_NO_VAULT | CORRUPT_ARTIFACT | READY | EMPTY).
         """
+        warnings: List[str] = []
+        corrupt_artifacts: List[str] = []
+        available_components: List[str] = []
+
         profile: Dict[str, Any] = {
             "name": self.target_name,
             "slug": self.slug,
-            "cognitive_style": "Empirical",
+            "status": "EMPTY",
+            "available_components": available_components,
+            "corrupt_artifacts": corrupt_artifacts,
+            "warnings": warnings,
+            "next_action": None,
+            "cognitive_style": None,
             "behavioral_profile": {},
             "psychometrics": {},
             "caps_contextual_matrix": {},
@@ -230,25 +240,35 @@ class CognitiveTwin:
             "public_vs_private_divergence": {},
         }
 
+        raw_files = (
+            list(self.dirs.raw_data_dir.glob("*.md")) + list(self.dirs.raw_data_dir.glob("*.txt"))
+            if self.dirs.raw_data_dir.exists()
+            else []
+        )
+        if raw_files:
+            available_components.append("raw_data")
+
         # 1. Load generated mapping skills & psychometrics
         skill_file = self.dirs.learned_skills_dir / "generated_mapping_skill.json"
         if skill_file.exists():
             try:
                 with open(skill_file, "r", encoding="utf-8") as f:
                     skill_data = json.load(f)
-                    b_prof = skill_data.get("behavioral_profile", {})
-                    profile["behavioral_profile"] = b_prof
-                    profile["cognitive_style"] = b_prof.get("cognitive_style", "Empirical")
-                    profile["psychometrics"] = b_prof.get("extended_psychometrics", {})
-                    profile["caps_contextual_matrix"] = b_prof.get("caps_contextual_matrix", {})
-                    profile["stated_vs_revealed_preference"] = b_prof.get("stated_vs_revealed_preference", {})
-                    profile["boundaries"] = skill_data.get("empirical_decision_boundaries", {})
-                    profile["operational_rules"] = [
-                        r for r in skill_data.get("generation_rules", [])
-                        if r.startswith("[") or "Ground all" not in r
-                    ]
-            except Exception:
-                pass
+                available_components.append("mapping_skill")
+                b_prof = skill_data.get("behavioral_profile", {})
+                profile["behavioral_profile"] = b_prof
+                profile["cognitive_style"] = b_prof.get("cognitive_style") or None
+                profile["psychometrics"] = b_prof.get("extended_psychometrics", {})
+                profile["caps_contextual_matrix"] = b_prof.get("caps_contextual_matrix", {})
+                profile["stated_vs_revealed_preference"] = b_prof.get("stated_vs_revealed_preference", {})
+                profile["boundaries"] = skill_data.get("empirical_decision_boundaries", {})
+                profile["operational_rules"] = [
+                    r for r in skill_data.get("generation_rules", [])
+                    if r.startswith("[") or "Ground all" not in r
+                ]
+            except (OSError, json.JSONDecodeError, ValueError, TypeError) as exc:
+                corrupt_artifacts.append("generated_mapping_skill.json")
+                warnings.append(f"Corrupt or unreadable generated_mapping_skill.json: {exc}")
 
         # 2. Load character JSON
         char_file = self.dirs.vault_dir / "character.json"
@@ -256,27 +276,65 @@ class CognitiveTwin:
             try:
                 with open(char_file, "r", encoding="utf-8") as f:
                     profile["character_lore"] = json.load(f)
-            except Exception:
-                pass
+                available_components.append("character")
+            except (OSError, json.JSONDecodeError, ValueError, TypeError) as exc:
+                corrupt_artifacts.append("character.json")
+                warnings.append(f"Corrupt or unreadable character.json: {exc}")
 
         # 3. Load mindset summary
         mindset_file = self.dirs.vault_dir / "mindset_summary.md"
         if mindset_file.exists():
             try:
                 profile["mindset_summary"] = mindset_file.read_text(encoding="utf-8")
-            except Exception:
-                pass
+                available_components.append("mindset_summary")
+            except OSError as exc:
+                corrupt_artifacts.append("mindset_summary.md")
+                warnings.append(f"Unreadable mindset_summary.md: {exc}")
 
-        # 4. Load isolated cultural signals & Public vs. Private Persona divergence
+        # 4. Load isolated cultural signals & features.json (including Public vs. Private divergence)
         profile["cultural_signals"] = self.get_cultural_signals()
         features_file = self.dirs.learned_skills_dir / "features.json"
         if features_file.exists():
             try:
                 with open(features_file, "r", encoding="utf-8") as f:
                     feat_data = json.load(f)
+                if not isinstance(feat_data, dict):
+                    raise ValueError("features.json must decode to a JSON object")
+                available_components.append("features")
                 profile["public_vs_private_divergence"] = feat_data.get("public_vs_private_divergence", {})
-            except Exception:
-                pass
+                if not profile["caps_contextual_matrix"]:
+                    profile["caps_contextual_matrix"] = feat_data.get("caps_contextual_matrix", {})
+                if not profile["stated_vs_revealed_preference"]:
+                    profile["stated_vs_revealed_preference"] = feat_data.get("stated_vs_revealed_preference", {})
+            except (OSError, json.JSONDecodeError, ValueError, TypeError) as exc:
+                corrupt_artifacts.append("features.json")
+                warnings.append(f"Corrupt or unreadable features.json: {exc}")
+
+        # 5. Compute explicit lifecycle status & actionable next step
+        if corrupt_artifacts:
+            profile["status"] = "CORRUPT_ARTIFACT"
+            profile["next_action"] = f'who learn --target "{self.target_name}" && who build-vault --target "{self.target_name}"'
+        elif not self.dirs.base_dir.exists():
+            profile["status"] = "NOT_FOUND"
+            warnings.append(f"Profile '{self.target_name}' does not exist in local workspace.")
+            profile["next_action"] = f'who harvest --target "{self.target_name}" --docs-dir <path>'
+        elif "mindset_summary" in available_components and (
+            "character" in available_components or "mapping_skill" in available_components
+        ):
+            profile["status"] = "READY"
+            profile["next_action"] = None
+        elif "mapping_skill" in available_components or "features" in available_components:
+            profile["status"] = "PARTIAL_NO_VAULT"
+            warnings.append("Learning features exist, but cognitive vault artifacts have not been built yet.")
+            profile["next_action"] = f'who build-vault --target "{self.target_name}"'
+        elif "raw_data" in available_components:
+            profile["status"] = "RAW_ONLY"
+            warnings.append("Raw documents exist, but learning and vault synthesis have not been run yet.")
+            profile["next_action"] = f'who learn --target "{self.target_name}"'
+        else:
+            profile["status"] = "EMPTY"
+            warnings.append("Target directory exists but contains no raw corpus or learned artifacts.")
+            profile["next_action"] = f'who harvest --target "{self.target_name}" --docs-dir <path>'
 
         return profile
 

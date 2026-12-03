@@ -268,9 +268,11 @@ def search_raw_corpus_paragraphs(
     query: str,
     top_k: int = 4,
 ) -> List[Dict[str, Any]]:
-    """Fallback lexical paragraph search across raw_data/*.md|*.txt excluding interlocutor turns and metadata."""
+    """Fallback lexical paragraph search across raw_data/*.md|*.txt strictly limited to TARGET_PRIMARY passages."""
     if not raw_data_dir or not raw_data_dir.exists() or not query.strip():
         return []
+
+    from who.utils.provenance import extract_target_primary_passages
 
     q_tokens = set(re.findall(r"\b\w{4,}\b", query.lower()))
     if not q_tokens:
@@ -285,24 +287,9 @@ def search_raw_corpus_paragraphs(
             content = fpath.read_text(encoding="utf-8", errors="replace")
         except Exception:
             continue
-        body_no_fm = re.sub(r"^---\s*\n.*?\n---\s*", "", content, flags=re.DOTALL)
-        in_interlocutor_block = False
-        for raw_block in re.split(r"\n+", body_no_fm):
-            block = raw_block.strip()
-            if not block or block.startswith("#") or block.startswith("---"):
-                if block.lower().startswith("# diarized dialogue:"):
-                    in_interlocutor_block = False
-                continue
-            upper_blk = block.upper()
-            if "[INTERLOCUTOR_CONTEXT]" in upper_blk:
-                in_interlocutor_block = True
-                continue
-            if "[TARGET_PRIMARY]" in upper_blk:
-                in_interlocutor_block = False
-                block = re.sub(r"^(?:\[[^\]]+\]\s*)*\[TARGET_PRIMARY\]:\s*", "", block, flags=re.IGNORECASE).strip()
-            elif in_interlocutor_block:
-                continue
-            block = re.sub(r"^(?:>|[-*]|\d+\.)\s*", "", block).strip()
+        target_passages = extract_target_primary_passages(content, source_id=fpath.name)
+        for p in target_passages:
+            block = re.sub(r"^(?:>|[-*]|\d+\.)\s*", "", str(p.get("text") or "")).strip()
             if len(block) < 25 or is_boilerplate_or_junk(block):
                 continue
             if block in seen_texts:
@@ -316,7 +303,15 @@ def search_raw_corpus_paragraphs(
                     hits,
                     {
                         "text": block,
-                        "metadata": {"source_id": fpath.name},
+                        "metadata": {
+                            "source_id": fpath.name,
+                            "passage_id": p.get("passage_id", f"{fpath.name}#L1-L1"),
+                            "line_start": int(p.get("line_start", 1)),
+                            "line_end": int(p.get("line_end", 1)),
+                            "speaker": "TARGET_PRIMARY",
+                            "attribution_basis": p.get("attribution_basis", "unmarked_primary_prose"),
+                            "language": p.get("language", "unknown"),
+                        },
                         "similarity_score": score,
                     },
                 ))

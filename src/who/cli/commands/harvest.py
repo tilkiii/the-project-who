@@ -22,6 +22,7 @@ from who.harvest.live_monitor import LiveMonitor
 from who.harvest.social_context_ingestor import SocialContextIngestor
 from who.harvest.social_osint import SocialOSINTHunter
 from who.utils.logger import console, print_banner
+from who.utils.provenance import normalize_authorship_mode
 from who.utils.text_cleaner import sanitize_slug
 
 
@@ -47,9 +48,19 @@ def harvest(
         "--author-papers",
         help="Opt-in: search Google Scholar, Semantic Scholar, and arXiv for publications authored by the target (academic targets only)",
     ),
+    authorship: str = typer.Option(
+        "auto",
+        "--authorship",
+        help="Provenance authorship mode for docs/URLs: auto, self, interview, or third_party",
+    ),
 ) -> None:
     """Harvest public footprint, documents, media, and dialogue records."""
     print_banner()
+    try:
+        authorship_mode = normalize_authorship_mode(authorship)
+    except ValueError as exc:
+        console.print(f"[bold red]Error:[/bold red] {exc}")
+        raise typer.Exit(1)
     try:
         dirs = settings.get_target_dirs(target)
     except ProfileSlugCollisionError as exc:
@@ -68,7 +79,7 @@ def harvest(
     if urls:
         url_list = [u.strip() for u in urls.split(",") if u.strip()]
         console.print(f"[*] Processing {len(url_list)} URL resource(s)...")
-        web_harvester = WebHarvester(output_dir=dirs.raw_data_dir)
+        web_harvester = WebHarvester(output_dir=dirs.raw_data_dir, target_name=target, authorship=authorship_mode)
         media_harvester = MediaHarvester(output_dir=dirs.raw_data_dir / "media")
 
         for u in url_list:
@@ -94,7 +105,7 @@ def harvest(
     if docs_dir:
         d_path = Path(docs_dir)
         console.print(f"[*] Ingesting documents from: {d_path}...")
-        doc_ingestor = DocumentIngestor(output_dir=dirs.raw_data_dir)
+        doc_ingestor = DocumentIngestor(output_dir=dirs.raw_data_dir, target_name=target, authorship=authorship_mode)
         ocr_processor = OCRProcessor(output_dir=dirs.raw_data_dir)
 
         doc_res = doc_ingestor.ingest_directory(d_path)

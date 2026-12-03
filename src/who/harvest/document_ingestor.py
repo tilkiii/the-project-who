@@ -10,6 +10,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from who.utils.logger import get_logger
+from who.utils.provenance import (
+    format_provenance_markdown,
+    normalize_authorship_mode,
+    segment_passages_with_provenance,
+)
 from who.utils.text_cleaner import clean_text
 
 logger = get_logger("who.harvest.documents")
@@ -18,10 +23,23 @@ logger = get_logger("who.harvest.documents")
 class DocumentIngestor:
     """Ingests multi-format office and scientific documents using Docling with fallbacks."""
 
-    def __init__(self, output_dir: Optional[Path] = None):
+    def __init__(
+        self,
+        output_dir: Optional[Path] = None,
+        target_name: Optional[str] = None,
+        authorship: str = "auto",
+    ):
         self.output_dir = output_dir
+        self.target_name = target_name
+        self.authorship = normalize_authorship_mode(authorship)
 
-    def ingest_file(self, file_path: Path | str, source_key: Optional[str] = None) -> Dict[str, Any]:
+    def ingest_file(
+        self,
+        file_path: Path | str,
+        source_key: Optional[str] = None,
+        target_name: Optional[str] = None,
+        authorship: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """Convert a single PDF, DOCX, PPTX, or text document into structured Markdown."""
         path = Path(file_path)
         if not path.exists():
@@ -60,6 +78,30 @@ class DocumentIngestor:
                     content_markdown = f.read()
 
         clean_md = clean_text(content_markdown) if content_markdown.strip() else ""
+        eff_target = target_name if target_name is not None else self.target_name
+        eff_authorship = normalize_authorship_mode(authorship if authorship is not None else self.authorship)
+        passages = (
+            segment_passages_with_provenance(
+                clean_md,
+                target_name=eff_target,
+                authorship=eff_authorship,
+                source_id=effective_key,
+            )
+            if clean_md
+            else []
+        )
+        target_passages = [p for p in passages if p.get("speaker") == "TARGET_PRIMARY"]
+        excluded_passages = [
+            p for p in passages if p.get("speaker") not in ("TARGET_PRIMARY", "STRUCTURAL_HEADING")
+        ]
+
+        if clean_md and (eff_authorship == "third_party" or (not target_passages and excluded_passages)):
+            doc_speaker = "THIRD_PARTY_CONTEXT"
+        elif excluded_passages and target_passages:
+            doc_speaker = "MIXED_DIARIZED"
+        else:
+            doc_speaker = "TARGET_PRIMARY"
+
         record = {
             "file_name": path.name,
             "source_key": effective_key,
@@ -67,7 +109,11 @@ class DocumentIngestor:
             "doc_type": doc_type,
             "content": clean_md,
             "source_type": f"document_{doc_type.lstrip('.')}",
-            "speaker": "TARGET_PRIMARY",
+            "authorship_mode": eff_authorship,
+            "speaker": doc_speaker,
+            "passages": passages,
+            "target_passages": target_passages,
+            "excluded_passages": excluded_passages,
             "status": "OK" if clean_md else "EXTRACTION_FAILED",
         }
 
@@ -193,13 +239,25 @@ class DocumentIngestor:
             return ""
 
     def _save_record(self, record: Dict[str, Any], identifier: str) -> None:
-        """Persist ingested document markdown to disk."""
+        """Persist ingested document markdown to disk with explicit authorship/speaker provenance."""
         if not self.output_dir:
             return
         self.output_dir.mkdir(parents=True, exist_ok=True)
         h = hashlib.md5(identifier.encode()).hexdigest()[:10]
         safe_name = f"doc_{h}_{Path(identifier).stem}.md"
         out_path = self.output_dir / safe_name
+        auth_mode = record.get("authorship_mode", "auto")
+        spk = record.get("speaker", "TARGET_PRIMARY")
+        passages = record.get("passages") or []
+        if spk in ("MIXED_DIARIZED", "THIRD_PARTY_CONTEXT") and passages:
+            body_out = format_provenance_markdown(passages)
+        else:
+            body_out = record.get("content", "")
         with open(out_path, "w", encoding="utf-8") as f:
-            f.write(f"---\nfile_name: {record.get('file_name')}\nsource_type: {record.get('source_type')}\n---\n\n")
-            f.write(record.get("content", ""))
+            f.write(
+                f"---\nfile_name: {record.get('file_name')}\n"
+                f"source_type: {record.get('source_type')}\n"
+                f"authorship_mode: {auth_mode}\n"
+                f"speaker: {spk}\n---\n\n"
+            )
+            f.write(body_out)
