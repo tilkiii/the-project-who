@@ -49,6 +49,15 @@ TURKISH_NEG_SUFFIXES: Tuple[str, ...] = (
     "etmez", "kalmaz", "korunmaz",
 )
 
+_TURKISH_DEONTIC_MODALS: Set[str] = {
+    "gerekiyor", "gerekir", "gerek", "gerekli", "lazım", "lazim",
+    "şart", "sart", "şarttır", "sarttir", "zorunlu", "bekleniyor",
+    "isteniyor", "önemli", "onemli", "mümkün", "mumkun",
+}
+_TURKISH_NON_NEG_NOUNS: Set[str] = {
+    "tamam", "imam", "hamam", "ihtimam", "esmam",
+}
+
 _CLAUSE_SPLIT_RE = re.compile(
     r"[.!?;:,\n]+|\b(?:but|however|yet|though|although|whereas|ama|fakat|ancak|lakin)\b",
     re.I,
@@ -164,6 +173,37 @@ class FeatureExtractor:
             return True
         return False
 
+    @classmethod
+    def _is_negation_at(
+        cls,
+        words: List[str],
+        idx: int,
+        *,
+        allow_clause_final_mam_mem: bool = False,
+    ) -> bool:
+        """
+        Context-aware negation check handling Turkish -mam/-mem:
+        - Explicit NEGATION_TOKENS ending in -mam/-mem ('etmem', 'vermem', 'olmam', 'istemem') negate
+          unless immediately followed by a deontic necessity modal ('gerekiyor', 'lazım', 'şart').
+        - General verbal nouns ending in -mam/-mem ('ödemem', 'yapmam', 'onaylamam') can be positive
+          subjects ('Zamanında ödemem kazanç sağlar'); they count as negative ONLY when explicitly clause-final
+          and NOT followed by deontic necessity modals or predicate words.
+        """
+        if idx < 0 or idx >= len(words):
+            return False
+        word = words[idx]
+        if word in NEGATION_TOKENS:
+            if word.endswith(("mam", "mem")) and idx + 1 < len(words):
+                nxt = words[idx + 1]
+                if nxt in _TURKISH_DEONTIC_MODALS or nxt.startswith(("gerek", "lazım", "lazim", "şart", "sart")):
+                    return False
+            return True
+        if allow_clause_final_mam_mem and word.endswith(("mam", "mem")) and len(word) >= 5 and word not in _TURKISH_NON_NEG_NOUNS:
+            if idx == len(words) - 1:
+                return True
+            return False
+        return cls._is_negation_token(word)
+
     @staticmethod
     def _split_clauses(text: str) -> List[List[str]]:
         """Split text on clause punctuation and contrast conjunctions, then tokenize each clause."""
@@ -202,7 +242,7 @@ class FeatureExtractor:
                 and words[j + 2] == "than"
             ):
                 break
-            if cls._is_negation_token(w):
+            if cls._is_negation_at(words, j):
                 return True
             if w in _PRE_NEG_BRIDGES or (len(w) > 4 and w.endswith("ly")):
                 continue
@@ -215,13 +255,72 @@ class FeatureExtractor:
             w = words[j]
             if w in _CLAUSE_BARRIERS:
                 break
-            if cls._is_negation_token(w):
+            if cls._is_negation_at(words, j):
                 return True
             if w in _POST_NEG_BRIDGES or (len(w) > 4 and w.endswith("ly")):
                 continue
             break
 
         return False
+
+    @classmethod
+    def evaluate_marker_negation(
+        cls,
+        text: str,
+        marker_char_span: Tuple[int, int],
+    ) -> Dict[str, Any]:
+        """
+        Evaluate whether the marked token span in `text` is negated ('reversed'),
+        not negated ('not_reversed'), or 'indeterminate' (e.g., standalone ironic exclamatives).
+        Uses the same clause-split and negation logic as psychometric feature counting.
+        """
+        raw = str(text or "")
+        all_words = _TOKEN_RE.findall(raw.lower())
+        if (
+            len(all_words) <= 7
+            and re.match(r"^\s*(?:tabii|elbette|oh\s+sure|yeah\s+right)\b", raw, re.IGNORECASE)
+            and raw.rstrip().endswith("!")
+        ):
+            return {"label": "indeterminate", "reason": "standalone_ironic_exclamative"}
+
+        low = raw.lower()
+        m_start, m_end = max(0, int(marker_char_span[0])), min(len(low), int(marker_char_span[1]))
+        # Locate clause slice covering m_start
+        clause_start = 0
+        clause_end = len(low)
+        for sep in _CLAUSE_SPLIT_RE.finditer(low):
+            if sep.end() <= m_start:
+                clause_start = sep.end()
+            elif sep.start() >= m_start:
+                clause_end = sep.start()
+                break
+
+        clause_slice = low[clause_start:clause_end]
+        tok_matches = list(_TOKEN_RE.finditer(clause_slice))
+        if not tok_matches:
+            return {"label": "not_reversed", "reason": "no_clause_tokens"}
+
+        clause_words = [m.group(0) for m in tok_matches]
+        rel_start = m_start - clause_start
+        rel_end = max(rel_start + 1, m_end - clause_start)
+        hit_indices = [
+            idx
+            for idx, m in enumerate(tok_matches)
+            if m.end() > rel_start and m.start() < rel_end
+        ]
+        if not hit_indices:
+            return {"label": "not_reversed", "reason": "span_not_aligned_to_token"}
+
+        for idx in hit_indices:
+            w = clause_words[idx]
+            has_tr_morph_neg = (
+                w.endswith(TURKISH_NEG_SUFFIXES + ("mam", "mem"))
+                and cls._is_negation_at(clause_words, idx, allow_clause_final_mam_mem=True)
+            )
+            if has_tr_morph_neg or cls._is_negated_context(clause_words, idx):
+                return {"label": "reversed", "reason": "clause_negation_guard"}
+
+        return {"label": "not_reversed", "reason": "clause_negation_guard"}
 
     @classmethod
     def _matches_lexicon(cls, word: str, lexicon: Set[str]) -> bool:
@@ -277,6 +376,33 @@ class FeatureExtractor:
         return False
 
     @classmethod
+    def _matches_turkish_negated_stem(
+        cls,
+        word: str,
+        words: List[str],
+        idx: int,
+        lexicon: Set[str],
+    ) -> bool:
+        """Detect negated Turkish verb inflections (e.g. 'desteklemez', 'onaylamam') whose affirmative stem is in `lexicon`."""
+        if not cls._is_negation_at(words, idx):
+            return False
+        neg_tails = (
+            "meyeceğim", "mayacağım", "meyeceğiz", "mayacağız",
+            "miyorum", "mıyorum", "miyoruz", "mıyoruz",
+            "meyecek", "mayacak", "miyor", "mıyor", "muyor", "müyor",
+            "medi", "madı", "medik", "madık", "mez", "maz", "mem", "mam",
+        )
+        for suf in neg_tails:
+            if word.endswith(suf) and len(word) - len(suf) >= 4:
+                stem = word[: -len(suf)]
+                candidates = {stem}
+                if stem.endswith(("le", "la")) and len(stem) >= 6:
+                    candidates.add(stem[:-2])
+                if any(cand in lexicon or (len(cand) >= 5 and any(r.startswith(cand) or cand.startswith(r) for r in lexicon if len(r) >= 5)) for cand in candidates):
+                    return True
+        return False
+
+    @classmethod
     def _count_negation_aware(
         cls,
         words: List[str],
@@ -284,7 +410,7 @@ class FeatureExtractor:
         opposite_lexicon: Optional[Set[str]] = None,
     ) -> Tuple[int, int, int]:
         """
-        Count hits for `primary_lexicon` and `opposite_lexicon` with syntactic negation reversal.
+        Count hits for `primary_lexicon` and `opposite_lexicon` with syntactic and morphological negation reversal.
         Returns (effective_primary_hits, effective_opposite_hits, negated_reversals_count).
         """
         opp_lex = opposite_lexicon or set()
@@ -294,17 +420,23 @@ class FeatureExtractor:
 
         for idx, w in enumerate(words):
             if cls._matches_lexicon(w, primary_lexicon):
-                if not cls._is_negation_token(w) and cls._is_negated_context(words, idx):
+                if not cls._is_negation_at(words, idx) and cls._is_negated_context(words, idx):
                     opposite_hits += 1
                     reversals += 1
                 else:
                     primary_hits += 1
             elif cls._matches_lexicon(w, opp_lex):
-                if not cls._is_negation_token(w) and cls._is_negated_context(words, idx):
+                if not cls._is_negation_at(words, idx) and cls._is_negated_context(words, idx):
                     primary_hits += 1
                     reversals += 1
                 else:
                     opposite_hits += 1
+            elif cls._matches_turkish_negated_stem(w, words, idx, primary_lexicon):
+                opposite_hits += 1
+                reversals += 1
+            elif cls._matches_turkish_negated_stem(w, words, idx, opp_lex):
+                primary_hits += 1
+                reversals += 1
 
         return primary_hits, opposite_hits, reversals
 

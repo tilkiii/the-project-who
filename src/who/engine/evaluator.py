@@ -1829,7 +1829,7 @@ class ProfileEvaluator:
         unsupported_count = 0
         quote_verifications: List[Dict[str, Any]] = []
         for q in quotes_to_verify:
-            q_res = verify_quote_across_corpus(q, docs)
+            q_res = verify_quote_across_corpus(q, docs, target_name=self.target_name)
             quote_verifications.append({
                 "quote": q[:160],
                 "match_type": q_res["match_type"],

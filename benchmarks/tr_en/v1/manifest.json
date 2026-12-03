@@ -1,0 +1,55 @@
+{
+  "dataset_version": "1.0.0",
+  "benchmark_name": "tr_en_v1",
+  "created_for_release": "1.2.1",
+  "newline_policy": "LF",
+  "encoding": "UTF-8",
+  "span_convention": {
+    "lines": "1-based inclusive",
+    "chars": "0-based Unicode [start, end)"
+  },
+  "guideline_version": "1.0.0",
+  "files": {
+    "documents.jsonl": {
+      "sha256": "f2bf46cccbc9f1761ff901aacc5ac92a0e9e652bd64db4f89c834899c260c34a",
+      "count": 12
+    },
+    "cases.jsonl": {
+      "sha256": "76ab077dcff49b647da9b4dd5d96dfbe384ec730851ffa54392a7f9ebf93fdba",
+      "count": 80
+    },
+    "annotations.jsonl": {
+      "sha256": "3f652cecde70c3fb3d9d219e22c18d842b079954cfdfc92c1a854b4b6a99e758",
+      "count": 160
+    }
+  },
+  "splits": {
+    "dev": {
+      "cases": 53
+    },
+    "heldout": {
+      "cases": 27
+    }
+  },
+  "pr_gate_thresholds": {
+    "max_split_leakage": 0,
+    "max_invalid_gold_spans": 0,
+    "max_unsupported_to_verbatim": 0,
+    "max_explicit_interlocutor_false_attribution": 0,
+    "min_negation_f1": 0.85,
+    "min_quote_macro_f1": 0.9,
+    "min_reported_recall": 0.85
+  },
+  "release_sample_floors": {
+    "speaker_attribution_non_target_per_lang": 200,
+    "speaker_attribution_target_per_lang": 200,
+    "quote_verification_per_class_per_lang": 100,
+    "release_targets": {
+      "max_far_wilson_upper": 0.02,
+      "min_target_recall_wilson_lower": 0.85,
+      "min_reported_recall_wilson_lower": 0.85,
+      "min_quote_macro_f1": 0.9,
+      "min_negation_f1": 0.85
+    }
+  }
+}

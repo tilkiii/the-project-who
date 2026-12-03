@@ -22,11 +22,13 @@ logger = get_logger("who.vault.store")
 class GraphStore:
     """Manages persistent entity and relationship graphs in Neo4j with offline NetworkX fallback."""
 
-    def __init__(self, target_name: str, vault_dir: Optional[Path] = None):
+    def __init__(self, target_name: str, vault_dir: Optional[Path] = None, strict_backend: bool = False):
         self.target_name = target_name
         self.vault_dir = vault_dir
+        self.strict_backend = strict_backend
         self.driver = None
         self.connected_to_neo4j = False
+        self.last_neo4j_sync_ok: Optional[bool] = None
         self.nx_graph = nx.DiGraph()
 
         self._init_neo4j()
@@ -69,16 +71,32 @@ class GraphStore:
             return
         try:
             with self.driver.session(database=settings.neo4j_database) as session:
-                try:
-                    session.run(
-                        "CREATE CONSTRAINT IF NOT EXISTS FOR (e:Entity) REQUIRE (e.target_owner, e.name) IS UNIQUE"
-                    )
-                except Exception:
-                    session.run(
-                        "CREATE INDEX IF NOT EXISTS FOR (e:Entity) ON (e.target_owner, e.name)"
-                    )
+                res = session.run(
+                    "CREATE CONSTRAINT entity_scoped_key_unique IF NOT EXISTS "
+                    "FOR (e:Entity) REQUIRE e.scoped_key IS UNIQUE"
+                )
+                if hasattr(res, "consume"):
+                    res.consume()
+                res_idx = session.run(
+                    "CREATE INDEX entity_owner_name_idx IF NOT EXISTS "
+                    "FOR (e:Entity) ON (e.target_owner, e.name)"
+                )
+                if hasattr(res_idx, "consume"):
+                    res_idx.consume()
         except Exception as e:
-            logger.debug(f"Schema setup warning: {e}")
+            logger.debug(f"Primary schema setup warning: {e}")
+
+        try:
+            with self.driver.session(database=settings.neo4j_database) as session:
+                res_comp = session.run(
+                    "CREATE CONSTRAINT entity_owner_name_unique IF NOT EXISTS "
+                    "FOR (e:Entity) REQUIRE (e.target_owner, e.name) IS UNIQUE"
+                )
+                if hasattr(res_comp, "consume"):
+                    res_comp.consume()
+        except Exception:
+            # Composite node key / uniqueness requires Neo4j Enterprise; Community uses scoped_key uniqueness.
+            pass
 
     @staticmethod
     def _sanitize_cypher_rel_type(raw_relation: Any) -> str:
@@ -94,8 +112,10 @@ class GraphStore:
         entities: List[Dict[str, Any]],
         relationships: List[Dict[str, Any]],
         replace: bool = False,
+        strict_backend: Optional[bool] = None,
     ) -> None:
         """Persist entities and relationships into Neo4j and local store."""
+        enforce_strict = self.strict_backend if strict_backend is None else bool(strict_backend)
         logger.info(f"Storing {len(entities)} entities and {len(relationships)} relationships.")
         if replace:
             self.nx_graph.clear()
@@ -141,54 +161,98 @@ class GraphStore:
                             "MATCH (e:Entity {target_owner: $owner}) DETACH DELETE e",
                             owner=self.target_name,
                         )
-                    # Merge entities scoped by target_owner
+                    # Merge entities scoped by target_owner + scoped_key
                     for ent in entities:
+                        ent_name = str(ent.get("name") or "").strip()
+                        if not ent_name:
+                            continue
                         session.run(
                             """
                             MERGE (e:Entity {name: $name, target_owner: $owner})
-                            ON CREATE SET e.type = $type, e.description = $description,
+                            ON CREATE SET e.scoped_key = $scoped_key,
+                                          e.type = $type, e.description = $description,
                                           e.version = 1, e.created_at = datetime()
-                            ON MATCH SET e.type = $type, e.description = $description,
+                            ON MATCH SET e.scoped_key = $scoped_key,
+                                         e.type = $type, e.description = $description,
                                          e.version = coalesce(e.version, 0) + 1,
                                          e.updated_at = datetime()
                             """,
-                            name=ent.get("name"),
+                            name=ent_name,
+                            scoped_key=f"{self.target_name}::{ent_name}",
                             type=ent.get("type", "Concept"),
                             description=ent.get("description", ""),
                             owner=self.target_name,
                         )
 
-                    # Merge relationships scoped by target_owner
+                    # Merge relationships scoped by target_owner (ensuring endpoints exist)
                     for rel in relationships:
+                        src_name = str(rel.get("source") or "").strip()
+                        tgt_name = str(rel.get("target") or "").strip()
+                        if not src_name or not tgt_name:
+                            continue
                         rel_type = self._sanitize_cypher_rel_type(rel.get("relation", "RELATES_TO"))
-                        query = f"""
-                        MATCH (s:Entity {{name: $source, target_owner: $owner}})
-                        MATCH (t:Entity {{name: $target, target_owner: $owner}})
-                        MERGE (s)-[r:{rel_type} {{target_owner: $owner}}]->(t)
-                        SET r.weight = $weight, r.quote = $quote,
-                            r.source_doc = $source_doc,
-                            r.dissonance_score = $dissonance_score,
-                            r.contradiction_summary = $contradiction_summary,
-                            r.quote_a = $quote_a,
-                            r.quote_b = $quote_b,
-                            r.updated_at = datetime()
-                        """
-                        session.run(
-                            query,
-                            owner=self.target_name,
-                            source=rel.get("source"),
-                            target=rel.get("target"),
-                            weight=float(rel.get("weight", 0.8)),
-                            quote=rel.get("quote", ""),
-                            source_doc=rel.get("source_doc", ""),
-                            dissonance_score=float(rel.get("dissonance_score", 0.0)),
-                            contradiction_summary=rel.get("contradiction_summary", ""),
-                            quote_a=rel.get("quote_a", ""),
-                            quote_b=rel.get("quote_b", ""),
-                        )
+                        is_contradiction = rel_type == "CONTRADICTS" or float(rel.get("dissonance_score") or 0.0) > 0.0
+                        if is_contradiction:
+                            query = f"""
+                            MERGE (s:Entity {{name: $source, target_owner: $owner}})
+                            ON CREATE SET s.scoped_key = $src_scoped_key, s.type = 'Concept', s.version = 1, s.created_at = datetime()
+                            MERGE (t:Entity {{name: $target, target_owner: $owner}})
+                            ON CREATE SET t.scoped_key = $tgt_scoped_key, t.type = 'Concept', t.version = 1, t.created_at = datetime()
+                            MERGE (s)-[r:{rel_type} {{target_owner: $owner}}]->(t)
+                            SET r.weight = $weight, r.quote = $quote,
+                                r.source_doc = $source_doc,
+                                r.dissonance_score = $dissonance_score,
+                                r.contradiction_summary = $contradiction_summary,
+                                r.quote_a = $quote_a,
+                                r.quote_b = $quote_b,
+                                r.updated_at = datetime()
+                            """
+                            session.run(
+                                query,
+                                owner=self.target_name,
+                                source=src_name,
+                                target=tgt_name,
+                                src_scoped_key=f"{self.target_name}::{src_name}",
+                                tgt_scoped_key=f"{self.target_name}::{tgt_name}",
+                                weight=float(rel.get("weight", 0.8)),
+                                quote=rel.get("quote", ""),
+                                source_doc=rel.get("source_doc", ""),
+                                dissonance_score=float(rel.get("dissonance_score", 0.85)),
+                                contradiction_summary=rel.get("contradiction_summary", ""),
+                                quote_a=rel.get("quote_a", ""),
+                                quote_b=rel.get("quote_b", ""),
+                            )
+                        else:
+                            query = f"""
+                            MERGE (s:Entity {{name: $source, target_owner: $owner}})
+                            ON CREATE SET s.scoped_key = $src_scoped_key, s.type = 'Concept', s.version = 1, s.created_at = datetime()
+                            MERGE (t:Entity {{name: $target, target_owner: $owner}})
+                            ON CREATE SET t.scoped_key = $tgt_scoped_key, t.type = 'Concept', t.version = 1, t.created_at = datetime()
+                            MERGE (s)-[r:{rel_type} {{target_owner: $owner}}]->(t)
+                            SET r.weight = $weight, r.quote = $quote,
+                                r.source_doc = $source_doc,
+                                r.updated_at = datetime()
+                            """
+                            session.run(
+                                query,
+                                owner=self.target_name,
+                                source=src_name,
+                                target=tgt_name,
+                                src_scoped_key=f"{self.target_name}::{src_name}",
+                                tgt_scoped_key=f"{self.target_name}::{tgt_name}",
+                                weight=float(rel.get("weight", 0.8)),
+                                quote=rel.get("quote", ""),
+                                source_doc=rel.get("source_doc", ""),
+                            )
+                self.last_neo4j_sync_ok = True
                 logger.info("Synchronized graph to Neo4j successfully.")
             except Exception as e:
+                self.last_neo4j_sync_ok = False
                 logger.error(f"Failed to persist graph to Neo4j: {e}")
+                if enforce_strict:
+                    raise RuntimeError(f"Neo4j persistence failed: {e}") from e
+        else:
+            self.last_neo4j_sync_ok = None
 
         # 3. Save local JSON backup
         self.export_graph_json()

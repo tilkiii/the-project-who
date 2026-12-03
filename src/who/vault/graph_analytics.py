@@ -24,9 +24,15 @@ logger = get_logger("who.vault.analytics")
 class GraphAnalytics:
     """Executes Neo4j GDS, NetworkX graph analytics, and Complex Network Physics (Ising / Signed Spectral) algorithms."""
 
-    def __init__(self, graph_store: GraphStore, vault_dir: Optional[Path] = None):
+    def __init__(
+        self,
+        graph_store: GraphStore,
+        vault_dir: Optional[Path] = None,
+        max_spectral_nodes: int = 600,
+    ):
         self.store = graph_store
         self.vault_dir = vault_dir
+        self.max_spectral_nodes = max(2, int(max_spectral_nodes))
 
     def run_analytics(self) -> Dict[str, Any]:
         """Compute full graph metrics suite (PageRank, Centrality, Communities, Cognitive Dissonance, Ising & Signed Spectral Physics)."""
@@ -465,11 +471,27 @@ class GraphAnalytics:
         largest_cc_nodes = list(max(nx.connected_components(ug), key=len))
         sub_g = ug.subgraph(largest_cc_nodes).copy()
 
-        lambda_2 = 0.0
-        lambda_max = 0.0
-        signed_lambda_min = 0.0
-        norm_signed_lambda_min = 0.0
+        lambda_2: Optional[float] = 0.0
+        lambda_max: Optional[float] = 0.0
+        signed_lambda_min: Optional[float] = 0.0
+        norm_signed_lambda_min: Optional[float] = 0.0
         m = len(sub_g.nodes)
+
+        if m > self.max_spectral_nodes:
+            return {
+                "spectral_status": "skipped_budget",
+                "algebraic_connectivity_lambda2": None,
+                "spectral_radius_lambda_max": None,
+                "signed_laplacian_frustration_lambda_min": None,
+                "normalized_signed_lambda_min": None,
+                "rayleigh_frustration_lower_bound_F": None,
+                "rayleigh_bound_satisfied": None,
+                "is_structurally_balanced": None,
+                "average_clustering_coefficient": avg_clustering,
+                "largest_component_size": m,
+                "max_spectral_nodes_budget": self.max_spectral_nodes,
+                "topology_regime": "BUDGET_SKIPPED",
+            }
 
         if m >= 2:
             node_list = list(sub_g.nodes)
@@ -481,7 +503,7 @@ class GraphAnalytics:
             for u, v, data in dg.edges(data=True):
                 if u in node_idx and v in node_idx and u != v:
                     i, j = node_idx[u], node_idx[v]
-                    is_contra = data.get("relation") == "CONTRADICTS" or float(data.get("dissonance_score", 0.0)) > 0.0
+                    is_contra = data.get("relation") == "CONTRADICTS" or float(data.get("dissonance_score") or 0.0) > 0.0
                     w = abs(float(data.get("dissonance_score") or data.get("weight", 0.8)))
                     a_unsigned[i][j] = w
                     a_unsigned[j][i] = w
@@ -512,21 +534,22 @@ class GraphAnalytics:
             mean_deg = (total_deg / m) if m > 0 else 1.0
             norm_signed_lambda_min = round(signed_lambda_min / max(mean_deg, 1e-6), 4)
 
-        is_balanced = signed_lambda_min < 1e-5
-        rayleigh_lower_bound_f = round((m * signed_lambda_min) / 4.0, 4)
+        is_balanced = float(signed_lambda_min or 0.0) < 1e-5
+        rayleigh_lower_bound_f = round((m * float(signed_lambda_min or 0.0)) / 4.0, 4)
         rayleigh_ok = (frustrated_weight_f + 1e-4) >= rayleigh_lower_bound_f
 
-        if lambda_2 >= 1.0:
+        if float(lambda_2 or 0.0) >= 1.0:
             regime = "COHESIVE_STRONGLY_COUPLED_MANIFOLD"
-        elif lambda_2 >= 0.25:
+        elif float(lambda_2 or 0.0) >= 0.25:
             regime = "MODULAR_MULTI_CLUSTER_TOPOLOGY"
         else:
             regime = "WEAKLY_COUPLED_FRAGMENTED_GRAPH"
 
         return {
+            "spectral_status": "computed",
             "algebraic_connectivity_lambda2": lambda_2,
             "spectral_radius_lambda_max": lambda_max,
-            "signed_laplacian_frustration_lambda_min": round(signed_lambda_min, 4),
+            "signed_laplacian_frustration_lambda_min": round(float(signed_lambda_min or 0.0), 4),
             "normalized_signed_lambda_min": norm_signed_lambda_min,
             "rayleigh_frustration_lower_bound_F": rayleigh_lower_bound_f,
             "rayleigh_bound_satisfied": rayleigh_ok,
@@ -550,7 +573,7 @@ class GraphAnalytics:
         node_dissonance: Dict[str, float] = {}
 
         for u, v, data in g.edges(data=True):
-            if data.get("relation") == "CONTRADICTS" or "dissonance_score" in data:
+            if data.get("relation") == "CONTRADICTS" or float(data.get("dissonance_score") or 0.0) > 0.0:
                 score = float(data.get("dissonance_score") or data.get("weight", 0.8))
                 contradiction_edges.append({
                     "source": u,

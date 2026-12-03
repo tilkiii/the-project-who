@@ -1,0 +1,77 @@
+name: Storage Contracts
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "src/who/vault/graph_store.py"
+      - "src/who/vault/graph_analytics.py"
+      - "src/who/vault/vector_embedder.py"
+      - "src/who/harvest/document_ingestor.py"
+      - "integration_tests/**"
+      - ".github/workflows/storage-contracts.yml"
+  pull_request:
+    paths:
+      - "src/who/vault/graph_store.py"
+      - "src/who/vault/graph_analytics.py"
+      - "src/who/vault/vector_embedder.py"
+      - "src/who/harvest/document_ingestor.py"
+      - "integration_tests/**"
+      - ".github/workflows/storage-contracts.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  neo4j:
+    name: Live Neo4j Storage Contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      graph:
+        image: neo4j:5.26-community
+        env:
+          NEO4J_AUTH: neo4j/contract-test-only
+        ports:
+          - 7687:7687
+        options: >-
+          --health-cmd "cypher-shell -u neo4j -p contract-test-only 'RETURN 1'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      WHO_PROVIDER: offline
+      WHO_REQUIRE_NEO4J: "1"
+      NEO4J_URI: bolt://127.0.0.1:7687
+      NEO4J_USER: neo4j
+      NEO4J_PASSWORD: contract-test-only
+      NEO4J_DATABASE: neo4j
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install core and Neo4j driver
+        run: python -m pip install -e ".[dev]" "neo4j>=5.18,<6"
+      - name: Run Neo4j contract suite
+        run: python -m pytest -q integration_tests/test_neo4j_contract.py
+
+  chroma_and_formats:
+    name: ChromaDB & Document Format Contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      WHO_PROVIDER: offline
+      WHO_REQUIRE_CHROMA: "1"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install core, ChromaDB, and pypdf
+        run: python -m pip install -e ".[dev]" "chromadb>=0.4.24" "pypdf>=4.0.0"
+      - name: Run ChromaDB, PDF/DOCX, and graph budget contracts
+        run: python -m pytest -q integration_tests/test_chroma_contract.py integration_tests/test_documents_and_graph_budgets.py
