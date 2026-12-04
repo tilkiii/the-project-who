@@ -154,7 +154,26 @@ class TemporalDriftDetector:
         if new_texts:
             observed_corpus.extend(new_texts)
         elif new_documents:
-            observed_corpus.extend([d.get("content", "") for d in new_documents if d.get("content")])
+            non_primary_speakers = {
+                "THIRD_PARTY_CONTEXT",
+                "THIRD_PARTY_NARRATIVE",
+                "INTERLOCUTOR_CONTEXT",
+                "ATTRIBUTION_UNKNOWN",
+                "BIBLIOGRAPHIC_CONTEXT",
+                "CANDIDATE_CONTEXT",
+            }
+            for d in new_documents:
+                if d.get("authorship_verified") is False:
+                    continue
+                if str(d.get("speaker") or "").upper() in non_primary_speakers:
+                    continue
+                raw_doc_txt = str(d.get("content") or "")
+                if not raw_doc_txt.strip():
+                    continue
+                src_key = str(d.get("source_id") or d.get("file_name") or "corpus")
+                clean_doc = self.feature_extractor._extract_target_body(raw_doc_txt, source_id=src_key)
+                if clean_doc.strip():
+                    observed_corpus.append(clean_doc)
         else:
             raw_files = list(self.dirs.raw_data_dir.glob("*.md")) + list(self.dirs.raw_data_dir.glob("*.txt"))
             if raw_files:
@@ -162,7 +181,10 @@ class TemporalDriftDetector:
                 recent_slice = raw_files_sorted[-max(1, len(raw_files_sorted) // 3):]
                 for rf in recent_slice:
                     try:
-                        observed_corpus.append(rf.read_text(encoding="utf-8"))
+                        raw_txt = rf.read_text(encoding="utf-8")
+                        clean_rf = self.feature_extractor._extract_target_body(raw_txt, source_id=rf.name)
+                        if clean_rf.strip():
+                            observed_corpus.append(clean_rf)
                     except Exception:
                         pass
 

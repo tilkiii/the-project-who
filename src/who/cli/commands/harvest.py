@@ -5,7 +5,9 @@ Harvest and OSINT Reconnaissance CLI Commands.
 from __future__ import annotations
 
 from datetime import datetime
+import os
 from pathlib import Path
+import sys
 from typing import List, Optional
 import typer
 from rich.panel import Panel
@@ -22,8 +24,11 @@ from who.harvest.live_monitor import LiveMonitor
 from who.harvest.social_context_ingestor import SocialContextIngestor
 from who.harvest.social_osint import SocialOSINTHunter
 from who.utils.logger import console, print_banner
-from who.utils.provenance import normalize_authorship_mode
-from who.utils.text_cleaner import sanitize_slug
+from who.utils.provenance import (
+    extract_target_primary_passages,
+    inventory_legacy_raw_files,
+    normalize_authorship_mode,
+)
 
 
 def harvest(
@@ -70,10 +75,39 @@ def harvest(
     console.print(f"[bold green]Starting Multimodal Harvest for:[/bold green] [bold cyan]{target}[/bold cyan]")
     console.print(f"[dim]Profile storage directory: {dirs.base_dir}[/dim]\n")
 
+    has_explicit_authorship_flag = any(
+        arg == "--authorship" or arg.startswith("--authorship=")
+        for arg in sys.argv[1:]
+    )
+    if (
+        (urls or docs_dir)
+        and authorship_mode == "auto"
+        and not has_explicit_authorship_flag
+        and sys.stdin is not None
+        and sys.stdin.isatty()
+        and os.getenv("WHO_NON_INTERACTIVE", "").strip() != "1"
+    ):
+        console.print(
+            "[yellow]Yüklenen belge/URL'lerin yazarı kim?[/yellow] "
+            "[1] Tamamı hedefin kendi yazısı (`self`)  "
+            "[2] Röportaj/Diyalog (`interview`)  "
+            "[3] Başkasının yazısı / Karışık — sadece bağlam olarak tut (`unknown`) [varsayılan: 3]"
+        )
+        choice = typer.prompt("Seçiminiz [1/2/3]", default="3", show_default=False).strip()
+        if choice == "1":
+            authorship_mode = "self"
+        elif choice == "2":
+            authorship_mode = "interview"
+        else:
+            authorship_mode = "unknown"
+
     harvested_records: List[tuple] = []
     ingested_count = 0
     failed_count = 0
     unavailable_count = 0
+    docs_read_count = 0
+    target_passages_total = 0
+    context_passages_total = 0
 
     # 1. Harvest URLs
     if urls:
@@ -100,13 +134,20 @@ def harvest(
                     else:
                         harvested_records.append((f"Web/Article: {wr.get('title', u)}", "[green]✓ INGESTED[/green]"))
                         ingested_count += 1
+                        docs_read_count += 1
+                        target_passages_total += int(
+                            wr.get("target_passages_count", len(wr.get("target_passages") or []))
+                        )
+                        context_passages_total += int(
+                            wr.get("context_passages_count", len(wr.get("excluded_passages") or []))
+                        )
 
     # 2. Ingest Documents & OCR
     if docs_dir:
         d_path = Path(docs_dir)
         console.print(f"[*] Ingesting documents from: {d_path}...")
         doc_ingestor = DocumentIngestor(output_dir=dirs.raw_data_dir, target_name=target, authorship=authorship_mode)
-        ocr_processor = OCRProcessor(output_dir=dirs.raw_data_dir)
+        ocr_processor = OCRProcessor(output_dir=dirs.raw_data_dir, authorship=authorship_mode)
 
         doc_res = doc_ingestor.ingest_directory(d_path)
         for dr in doc_res:
@@ -117,6 +158,13 @@ def harvest(
             else:
                 harvested_records.append((f"Document ({dr.get('doc_type')}): {label}", "[green]✓ INGESTED[/green]"))
                 ingested_count += 1
+                docs_read_count += 1
+                target_passages_total += int(
+                    dr.get("target_passages_count", len(dr.get("target_passages") or []))
+                )
+                context_passages_total += int(
+                    dr.get("context_passages_count", len(dr.get("excluded_passages") or []))
+                )
 
         ocr_res = ocr_processor.process_directory(d_path)
         for orc in ocr_res:
@@ -146,13 +194,13 @@ def harvest(
             harvested_records.append((f"Dialogue Logs: 0 turns extracted from {c_path.name}", "[red]✗ FAILED[/red]"))
             failed_count += 1
 
-    # 4. Optional Academic Author Footprint (opt-in via --author-papers for academic targets only)
+    # 4. Optional Academic Author Footprint (opt-in via --author-papers for bibliographic context only)
     if author_papers:
-        console.print(f"[*] Searching authored academic publications for: {target}...")
+        console.print(f"[*] Searching bibliographic publications for: {target}...")
         academic_harvester = AcademicHarvester(output_dir=dirs.raw_data_dir)
         pubs = academic_harvester.search_author_publications(target, max_results=5)
         for p in pubs:
-            harvested_records.append((f"Academic Publication: {p.get('title')}", "[green]✓ INGESTED[/green]"))
+            harvested_records.append((f"Academic Bibliography (context only): {p.get('title')}", "[cyan]✓ CONTEXT[/cyan]"))
             ingested_count += 1
 
     # 5. Manual Social Context & Spotify Cultural Signals (v1.1.0 - Zero Scraping)
@@ -194,7 +242,12 @@ def harvest(
                     harvested_records.append((f"Spotify Playlist: {sp_u}", "[red]✗ FAILED[/red]"))
                     failed_count += 1
 
-    if not harvested_records and not list(dirs.raw_data_dir.glob("*.md")) and not (dirs.vault_dir / "cultural_signals.json").exists():
+    if (
+        not harvested_records
+        and not list(dirs.raw_data_dir.glob("*.md"))
+        and not (dirs.vault_dir / "cultural_signals.json").exists()
+        and not (dirs.vault_dir / "bibliographic_context.json").exists()
+    ):
         console.print("[yellow]No primary corpus documents were ingested. Provide --docs-dir, --urls, --chat-logs, --social-dir, --spotify-urls, or --author-papers.[/yellow]\n")
         return
 
@@ -208,7 +261,29 @@ def harvest(
         table.add_row(str(idx), rec, status_label)
 
     console.print(table)
-    has_speech_corpus = bool(list(dirs.raw_data_dir.glob("*.md")) or list(dirs.raw_data_dir.glob("*.txt")))
+    has_speech_corpus = False
+    if dirs.raw_data_dir.exists():
+        for raw_p in list(dirs.raw_data_dir.glob("*.md")) + list(dirs.raw_data_dir.glob("*.txt")):
+            try:
+                raw_txt = raw_p.read_text(encoding="utf-8", errors="replace")
+                if extract_target_primary_passages(raw_txt, target_name=target, source_id=raw_p.name):
+                    has_speech_corpus = True
+                    break
+            except Exception:
+                pass
+
+    legacy_inv = inventory_legacy_raw_files(dirs)
+    if legacy_inv.get("legacy_excluded_files"):
+        n_legacy = len(legacy_inv["legacy_excluded_files"])
+        console.print(
+            f"[yellow]Notice:[/yellow] {n_legacy} legacy/non-primary file(s) in raw_data/ excluded from TARGET_PRIMARY learning "
+            f"(preserved on disk; see [cyan]{dirs.vault_dir / 'legacy_corpus_inventory.json'}[/cyan])."
+        )
+        if legacy_inv.get("rebuild_recommended"):
+            console.print(
+                f"[dim]Previously compiled profile artifacts detected; run [cyan]who learn --target \"{target}\"[/cyan] "
+                f"and [cyan]who build-vault --target \"{target}\"[/cyan] to rebuild without legacy contamination.[/dim]"
+            )
 
     if harvested_records and ingested_count == 0:
         console.print(
@@ -224,47 +299,66 @@ def harvest(
     else:
         console.print("[bold green]Harvest completed successfully.[/bold green]")
 
+    if docs_read_count > 0:
+        console.print(
+            f"[dim]{docs_read_count} source(s) read: {target_passages_total} passage(s) attributed to target; "
+            f"{context_passages_total} passage(s) stored as context.[/dim]"
+        )
+        if target_passages_total == 0 and context_passages_total > 0 and authorship_mode in ("auto", "unknown"):
+            console.print(
+                "[dim]If all of those sources are the target's own writing, pass --authorship self; "
+                "for mixed sources set authorship per document.[/dim]"
+            )
+
     if has_speech_corpus:
         console.print(f"Next step: [cyan]who learn --target \"{target}\"[/cyan]\n")
-    else:
+    elif (dirs.vault_dir / "cultural_signals.json").exists():
         console.print(
             f"[yellow]Only cultural signals are present (no speech corpus in raw_data/). "
             f"Add --chat-logs, --docs-dir, --urls, or social text before running[/yellow] "
+            f"[cyan]who learn --target \"{target}\"[/cyan].\n"
+        )
+    else:
+        console.print(
+            f"[yellow]0 TARGET_PRIMARY passages in raw_data/ (context/bibliography stored cleanly). "
+            f"Add --chat-logs or --authorship self|interview sources before running[/yellow] "
             f"[cyan]who learn --target \"{target}\"[/cyan].\n"
         )
 
 
 def hunt(
     target: str = typer.Option(..., "--target", "-t", help="Target individual name"),
-    username: str = typer.Option(..., "--username", "-u", help="Username / handle to hunt across platforms"),
+    username: str = typer.Option(..., "--username", "-u", help="Username / handle to discover candidate accounts via documented JSON APIs"),
 ) -> None:
-    """Probe 15+ major platforms for username existence and ingest public dossiers."""
+    """Query documented public JSON APIs for username candidates and quarantine them in vault/osint_candidates.json."""
     print_banner()
     dirs = settings.get_target_dirs(target)
-    console.print(f"[bold green]Initiating Multi-Platform Username Hunt for:[/bold green] [bold cyan]{target}[/bold cyan] ([yellow]@{username}[/yellow])\n")
+    console.print(f"[bold green]Initiating Candidate Username Hunt for:[/bold green] [bold cyan]{target}[/bold cyan] ([yellow]@{username}[/yellow])\n")
 
     hunter = SocialOSINTHunter(target, dirs)
     profiles = hunter.hunt_username(username)
 
     if profiles:
-        table = Table(title=f"🌐 Discovered Digital Footprints: @{username}", header_style="bold cyan")
+        table = Table(title=f"🌐 OSINT Candidate Accounts (Quarantined): @{username}", header_style="bold cyan")
         table.add_column("Platform", style="bold white", width=18)
-        table.add_column("Category", style="yellow", width=22)
+        table.add_column("Status", style="yellow", width=18)
         table.add_column("Profile Link", style="blue")
-        table.add_column("Snippet / Bio", style="dim")
+        table.add_column("Bio / Snippet", style="dim")
 
         for p in profiles:
             table.add_row(
                 f"{p['icon']} {p['platform']}",
-                p["category"],
+                str(p.get("identity_status", "candidate")),
                 p["url"],
                 p.get("bio_snippet", "")[:45] + ("..." if len(p.get("bio_snippet", "")) > 45 else ""),
             )
         console.print(table)
-        safe_user = sanitize_slug(username) or "unknown"
-        console.print(f"\n[green]Dossier ingested to:[/green] [cyan]{dirs.raw_data_dir / f'social_osint_dossier_{safe_user}.md'}[/cyan]\n")
+        console.print(
+            f"\n[green]Candidates quarantined in:[/green] [cyan]{dirs.vault_dir / 'osint_candidates.json'}[/cyan] "
+            "[dim](0 primary speech passages written to raw_data/)[/dim]\n"
+        )
     else:
-        console.print(f"[yellow]No active profiles discovered for @{username} across queried platforms.[/yellow]\n")
+        console.print(f"[yellow]No matching candidates found for @{username} across documented JSON APIs.[/yellow]\n")
 
 
 def monitor(
@@ -343,11 +437,15 @@ def monitor(
 
     if simulate_feed:
         sim_dt = datetime.now()
+        sim_iso = sim_dt.replace(hour=2, minute=15, second=0, microsecond=0).isoformat()
         feed_items.append({
             "title": f"Live Capture: {target} nocturnal discourse",
             "content": "Certainly everyone knows that the legacy system has completely failed. Undoubtedly no alternative can ever be accepted, and there is no other way forward.",
             "url": "https://example.org/simulated_stream",
-            "timestamp": sim_dt.replace(hour=2, minute=15).isoformat(),
+            "published_at": sim_iso,
+            "timestamp": sim_iso,
+            "timezone_basis": "simulated_local",
+            "authorship_verified": True,
             "source_type": "simulated_live_feed",
         })
         console.print("[dim]Analyzing simulated live stream candidate...[/dim]\n")

@@ -25,7 +25,7 @@ def test_cli_harvest_and_pipeline(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     doc_file.write_text("# Target Philosophy\n\n[TARGET_PRIMARY]: We prioritize empirical proof and open consensus protocols over centralized decree.", encoding="utf-8")
 
     # 1. Harvest
-    res_harvest = runner.invoke(app, ["harvest", "--target", target, "--docs-dir", str(tmp_path)])
+    res_harvest = runner.invoke(app, ["harvest", "--target", target, "--docs-dir", str(tmp_path), "--authorship", "self"])
     assert res_harvest.exit_code == 0
     assert "Harvest completed" in res_harvest.output
 
@@ -97,12 +97,12 @@ def test_cli_harvest_author_papers_is_opt_in(tmp_path: Path, monkeypatch: pytest
     doc_file.write_text("[TARGET_PRIMARY]: Empirical statement on institutional transparency.", encoding="utf-8")
 
     # Default harvest MUST NOT search for authored papers
-    res_default = runner.invoke(app, ["harvest", "--target", "OptIn Target", "--docs-dir", str(tmp_path)])
+    res_default = runner.invoke(app, ["harvest", "--target", "OptIn Target", "--docs-dir", str(tmp_path), "--authorship", "self"])
     assert res_default.exit_code == 0
     assert len(calls) == 0
 
     # Explicit --author-papers triggers author search
-    res_opt_in = runner.invoke(app, ["harvest", "--target", "OptIn Target", "--docs-dir", str(tmp_path), "--author-papers"])
+    res_opt_in = runner.invoke(app, ["harvest", "--target", "OptIn Target", "--docs-dir", str(tmp_path), "--authorship", "self", "--author-papers"])
     assert res_opt_in.exit_code == 0
     assert len(calls) == 1
     assert calls[0][0] == "OptIn Target"

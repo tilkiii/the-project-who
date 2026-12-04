@@ -80,12 +80,15 @@ class DocumentIngestor:
         clean_md = clean_text(content_markdown) if content_markdown.strip() else ""
         eff_target = target_name if target_name is not None else self.target_name
         eff_authorship = normalize_authorship_mode(authorship if authorship is not None else self.authorship)
+        effective_saved_mode = "unknown" if eff_authorship == "auto" else eff_authorship
         passages = (
             segment_passages_with_provenance(
                 clean_md,
                 target_name=eff_target,
-                authorship=eff_authorship,
+                authorship=effective_saved_mode,
                 source_id=effective_key,
+                trust_internal_tags=False,
+                unmarked_prose_default="unknown",
             )
             if clean_md
             else []
@@ -95,8 +98,18 @@ class DocumentIngestor:
             p for p in passages if p.get("speaker") not in ("TARGET_PRIMARY", "STRUCTURAL_HEADING")
         ]
 
-        if clean_md and (eff_authorship == "third_party" or (not target_passages and excluded_passages)):
+        if not clean_md:
+            doc_speaker = "ATTRIBUTION_UNKNOWN"
+        elif effective_saved_mode == "third_party":
             doc_speaker = "THIRD_PARTY_CONTEXT"
+        elif not target_passages:
+            if excluded_passages and all(
+                p.get("speaker") in ("THIRD_PARTY_NARRATIVE", "REPORTED_SPEECH")
+                for p in excluded_passages
+            ):
+                doc_speaker = "THIRD_PARTY_CONTEXT"
+            else:
+                doc_speaker = "ATTRIBUTION_UNKNOWN"
         elif excluded_passages and target_passages:
             doc_speaker = "MIXED_DIARIZED"
         else:
@@ -109,11 +122,13 @@ class DocumentIngestor:
             "doc_type": doc_type,
             "content": clean_md,
             "source_type": f"document_{doc_type.lstrip('.')}",
-            "authorship_mode": eff_authorship,
+            "authorship_mode": effective_saved_mode,
             "speaker": doc_speaker,
             "passages": passages,
             "target_passages": target_passages,
             "excluded_passages": excluded_passages,
+            "target_passages_count": len(target_passages),
+            "context_passages_count": len(excluded_passages),
             "status": "OK" if clean_md else "EXTRACTION_FAILED",
         }
 
@@ -246,16 +261,16 @@ class DocumentIngestor:
         h = hashlib.md5(identifier.encode()).hexdigest()[:10]
         safe_name = f"doc_{h}_{Path(identifier).stem}.md"
         out_path = self.output_dir / safe_name
-        auth_mode = record.get("authorship_mode", "auto")
-        spk = record.get("speaker", "TARGET_PRIMARY")
+        auth_mode = record.get("authorship_mode", "unknown")
+        spk = record.get("speaker", "ATTRIBUTION_UNKNOWN")
         passages = record.get("passages") or []
-        if spk in ("MIXED_DIARIZED", "THIRD_PARTY_CONTEXT") and passages:
+        if spk != "TARGET_PRIMARY" and passages:
             body_out = format_provenance_markdown(passages)
         else:
             body_out = record.get("content", "")
         with open(out_path, "w", encoding="utf-8") as f:
             f.write(
-                f"---\nfile_name: {record.get('file_name')}\n"
+                f"---\nwho_provenance: trusted_v1\nfile_name: {record.get('file_name')}\n"
                 f"source_type: {record.get('source_type')}\n"
                 f"authorship_mode: {auth_mode}\n"
                 f"speaker: {spk}\n---\n\n"

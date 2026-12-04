@@ -61,6 +61,27 @@ class DialogueHarvester:
         """Strip UTF-8 BOM and Unicode bidirectional formatting marks common in iOS WhatsApp exports."""
         return re.sub(r"^[\ufeff\u200e\u200f\u202a-\u202e\u2066-\u2069]+", "", line).strip()
 
+    @staticmethod
+    def _is_system_notice_line(line_str: str) -> bool:
+        """Detect WhatsApp/chat system notices and media-omission placeholders."""
+        low = (line_str or "").strip().lower()
+        markers = (
+            "messages and calls are end-to-end encrypted",
+            "mesajlar ve aramalar uçtan uca şifrelidir",
+            "mesajlar ve aramalar uctan uca sifrelidir",
+            "<media omitted>",
+            "<medya dahil edilmedi>",
+            "this message was deleted",
+            "bu mesaj silindi",
+            "you deleted this message",
+            "bu mesajı sildiniz",
+            "changed the group",
+            "grubun konusunu değiştirdi",
+            "security code changed",
+            "güvenlik kodu değişti",
+        )
+        return any(m in low for m in markers)
+
     def parse_whatsapp(self, file_path: Path | str) -> List[Dict[str, Any]]:
         """Parse WhatsApp chat export (.txt)."""
         path = Path(file_path)
@@ -72,6 +93,14 @@ class DialogueHarvester:
         # MM/DD/YY, HH:MM - Name: message
         p1 = re.compile(r"^\[?(\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}[,\s]+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[APap][Mm])?)\]?\s*(?:-\s*)?([^:]+):\s*(.*)$")
 
+        omitted_placeholders = {
+            "<media omitted>",
+            "<medya dahil edilmedi>",
+            "this message was deleted",
+            "bu mesaj silindi",
+            "you deleted this message",
+            "bu mesajı sildiniz",
+        }
         turns: List[Dict[str, str]] = []
         for line in lines:
             line_str = self._strip_invisible_marks(line)
@@ -80,8 +109,12 @@ class DialogueHarvester:
             m = p1.match(line_str)
             if m:
                 timestamp, speaker, text = m.group(1), m.group(2).strip(), m.group(3).strip()
+                if text.lower() in omitted_placeholders or self._is_system_notice_line(text):
+                    continue
                 turns.append({"timestamp": timestamp, "speaker": speaker, "text": text})
             elif turns:
+                if self._is_system_notice_line(line_str):
+                    continue
                 # Multi-line message continuation
                 turns[-1]["text"] += "\n" + line_str
 
@@ -208,7 +241,9 @@ class DialogueHarvester:
     ) -> List[Dict[str, Any]]:
         """Convert turns into context-response pairs and diarized markdown."""
         pairs: List[Dict[str, Any]] = []
-        diarized_markdown_lines: List[str] = [f"# Diarized Dialogue: {stem} ({source_type})\n"]
+        diarized_markdown_lines: List[str] = [
+            f"---\nwho_provenance: trusted_v1\nsource_type: {source_type}\nvisibility: private_dialogue\n---\n\n# Diarized Dialogue: {stem} ({source_type})\n"
+        ]
 
         for i in range(len(turns)):
             curr = turns[i]

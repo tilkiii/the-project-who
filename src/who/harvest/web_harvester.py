@@ -42,36 +42,51 @@ class WebHarvester:
         eff_authorship = normalize_authorship_mode(
             authorship_override if authorship_override is not None else self.authorship
         )
+        effective_saved_mode = "unknown" if eff_authorship == "auto" else eff_authorship
         if not body:
             return {
-                "authorship_mode": eff_authorship,
-                "speaker": "THIRD_PARTY_CONTEXT" if eff_authorship == "third_party" else "TARGET_PRIMARY",
+                "authorship_mode": effective_saved_mode,
+                "speaker": "THIRD_PARTY_CONTEXT" if effective_saved_mode == "third_party" else "ATTRIBUTION_UNKNOWN",
                 "passages": [],
                 "target_passages": [],
                 "excluded_passages": [],
+                "target_passages_count": 0,
+                "context_passages_count": 0,
             }
         passages = segment_passages_with_provenance(
             body,
             target_name=self.target_name,
-            authorship=eff_authorship,
+            authorship=effective_saved_mode,
             source_id=source_id,
+            trust_internal_tags=False,
+            unmarked_prose_default="unknown",
         )
         target_passages = [p for p in passages if p.get("speaker") == "TARGET_PRIMARY"]
         excluded_passages = [
             p for p in passages if p.get("speaker") not in ("TARGET_PRIMARY", "STRUCTURAL_HEADING")
         ]
-        if eff_authorship == "third_party" or (not target_passages and excluded_passages):
+        if effective_saved_mode == "third_party":
             doc_speaker = "THIRD_PARTY_CONTEXT"
+        elif not target_passages:
+            if excluded_passages and all(
+                p.get("speaker") in ("THIRD_PARTY_NARRATIVE", "REPORTED_SPEECH")
+                for p in excluded_passages
+            ):
+                doc_speaker = "THIRD_PARTY_CONTEXT"
+            else:
+                doc_speaker = "ATTRIBUTION_UNKNOWN"
         elif excluded_passages and target_passages:
             doc_speaker = "MIXED_DIARIZED"
         else:
             doc_speaker = "TARGET_PRIMARY"
         return {
-            "authorship_mode": eff_authorship,
+            "authorship_mode": effective_saved_mode,
             "speaker": doc_speaker,
             "passages": passages,
             "target_passages": target_passages,
             "excluded_passages": excluded_passages,
+            "target_passages_count": len(target_passages),
+            "context_passages_count": len(excluded_passages),
         }
 
     async def scrape_url(self, url: str, authorship: Optional[str] = None) -> Dict[str, Any]:
@@ -128,6 +143,8 @@ class WebHarvester:
             "passages": prov["passages"],
             "target_passages": prov["target_passages"],
             "excluded_passages": prov["excluded_passages"],
+            "target_passages_count": prov["target_passages_count"],
+            "context_passages_count": prov["context_passages_count"],
             "status": "OK" if clean_md and not scrape_failed else "FAILED",
         }
 
@@ -155,7 +172,8 @@ class WebHarvester:
                 record = {
                     "source_url": link or feed_url,
                     "title": title,
-                    "published": entry.get("published", datetime.now(timezone.utc).isoformat()),
+                    "published": entry.get("published") or entry.get("updated") or None,
+                    "retrieved_at": datetime.now(timezone.utc).isoformat(),
                     "content": entry_content,
                     "source_type": "rss_entry",
                     "authorship_mode": prov["authorship_mode"],
@@ -163,6 +181,8 @@ class WebHarvester:
                     "passages": prov["passages"],
                     "target_passages": prov["target_passages"],
                     "excluded_passages": prov["excluded_passages"],
+                    "target_passages_count": prov["target_passages_count"],
+                    "context_passages_count": prov["context_passages_count"],
                 }
                 records.append(record)
                 if self.output_dir:
@@ -205,16 +225,16 @@ class WebHarvester:
         h = hashlib.md5(identifier.encode()).hexdigest()[:10]
         safe_name = f"web_{h}.md"
         out_path = self.output_dir / safe_name
-        auth_mode = record.get("authorship_mode", "auto")
-        spk = record.get("speaker", "TARGET_PRIMARY")
+        auth_mode = record.get("authorship_mode", "unknown")
+        spk = record.get("speaker", "ATTRIBUTION_UNKNOWN")
         passages = record.get("passages") or []
-        if spk in ("MIXED_DIARIZED", "THIRD_PARTY_CONTEXT") and passages:
+        if spk != "TARGET_PRIMARY" and passages:
             body_out = format_provenance_markdown(passages)
         else:
             body_out = record.get("content", "")
         with open(out_path, "w", encoding="utf-8") as f:
             f.write(
-                f"---\nsource_url: {record.get('source_url')}\n"
+                f"---\nwho_provenance: trusted_v1\nsource_url: {record.get('source_url')}\n"
                 f"title: {record.get('title')}\n"
                 f"source_type: {record.get('source_type')}\n"
                 f"authorship_mode: {auth_mode}\n"

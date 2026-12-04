@@ -7,6 +7,7 @@ Unit tests for who?? OSINT Enhancements:
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -52,13 +53,15 @@ def test_social_osint_hunter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     assert res["exists"] is True
     assert "github.com" in res["url"]
 
-    # Test dossier ingestion
+    # Test quarantined candidate persistence (zero raw_data write)
     hunter._ingest_discovered_dossier("octocat", [res])
-    dossier_file = dirs.raw_data_dir / "social_osint_dossier_octocat.md"
-    assert dossier_file.exists()
-    content = dossier_file.read_text(encoding="utf-8")
-    assert "Social Footprint OSINT Dossier" in content
-    assert "GitHub" in content
+    assert list(dirs.raw_data_dir.glob("social_osint_dossier_*.md")) == []
+    cand_file = dirs.vault_dir / "osint_candidates.json"
+    assert cand_file.exists()
+    cand_payload = json.loads(cand_file.read_text(encoding="utf-8"))
+    assert len(cand_payload["candidates"]) >= 1
+    assert cand_payload["candidates"][0]["identity_status"] == "candidate"
+    assert cand_payload["candidates"][0]["platform"] == "GitHub"
 
 
 def test_social_graph_analyzer(tmp_path: Path):

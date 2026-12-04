@@ -28,6 +28,7 @@ from who.learn.feature_extractor import (
     FeatureExtractor,
 )
 from who.utils.logger import get_logger
+from who.utils.provenance import is_excluded_non_primary_corpus_file, parse_yaml_frontmatter_and_body
 
 logger = get_logger("who.engine.evaluator")
 
@@ -247,8 +248,13 @@ class ProfileEvaluator:
         for rf in raw_files:
             try:
                 text = rf.read_text(encoding="utf-8").strip()
-                if text:
-                    docs.append((rf.name, text))
+                if not text:
+                    continue
+                fm, _, _ = parse_yaml_frontmatter_and_body(text)
+                is_excl, _ = is_excluded_non_primary_corpus_file(rf.name, fm)
+                if is_excl:
+                    continue
+                docs.append((rf.name, text))
             except Exception:
                 pass
         return docs
@@ -296,7 +302,7 @@ class ProfileEvaluator:
         doc_records: List[Dict[str, Any]] = []
         dated_count = 0
         for source_id, content in docs:
-            clean_body = FeatureExtractor._extract_target_body(content)
+            clean_body = FeatureExtractor._extract_target_body(content, source_id=source_id)
             if not clean_body:
                 continue
             ts_epoch = self._extract_doc_timestamp(content)
@@ -1639,7 +1645,7 @@ class ProfileEvaluator:
         """
         docs = self._load_raw_documents()
         cleaned_docs = [
-            (src_id, FeatureExtractor._extract_target_body(text))
+            (src_id, FeatureExtractor._extract_target_body(text, source_id=src_id))
             for src_id, text in docs
         ]
         cleaned_docs = [(src_id, body) for src_id, body in cleaned_docs if body.strip()]

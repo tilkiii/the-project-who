@@ -1356,11 +1356,11 @@ class FeatureExtractor:
         }
 
     @staticmethod
-    def _extract_target_body(text: str) -> str:
+    def _extract_target_body(text: str, source_id: str = "corpus") -> str:
         """Extract only TARGET_PRIMARY text, excluding frontmatter, interlocutors, third-party narrative, and reported speech."""
         from who.utils.provenance import extract_target_primary_passages
 
-        passages = extract_target_primary_passages(text or "")
+        passages = extract_target_primary_passages(text or "", source_id=source_id)
         return "\n".join(p["text"] for p in passages if p.get("text"))
 
     def _compute_channel_profile(self, channel_text: str) -> Dict[str, Any]:
@@ -1434,11 +1434,11 @@ class FeatureExtractor:
                 src_name.startswith(("social_", "web_"))
                 or vis == "public_persona"
             ):
-                clean_body = self._extract_target_body(raw_content)
+                clean_body = self._extract_target_body(raw_content, source_id=src_name or "corpus")
                 if clean_body:
                     pub_texts.append(clean_body)
             elif vis in ("private_dialogue", "private"):
-                clean_body = self._extract_target_body(raw_content)
+                clean_body = self._extract_target_body(raw_content, source_id=src_name or "corpus")
                 if clean_body:
                     priv_texts.append(clean_body)
 

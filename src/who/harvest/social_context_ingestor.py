@@ -523,6 +523,8 @@ class SocialContextIngestor:
     def _extract_json_social_posts(data: Any, target_name: Optional[str] = None) -> List[str]:
         posts: List[str] = []
         if isinstance(data, dict):
+            if data.get("is_retweet") is True or "retweeted_status" in data or "reblog" in data:
+                return posts
             author = SocialContextIngestor._extract_item_author(data)
             if author and target_name and not SocialContextIngestor._author_matches_target(author, target_name):
                 return posts
@@ -535,11 +537,11 @@ class SocialContextIngestor:
                     posts.extend(SocialContextIngestor._extract_json_social_posts(val, target_name=target_name))
             for key in ("full_text", "text", "caption", "content", "body"):
                 val = data.get(key)
-                if isinstance(val, str) and val.strip():
+                if isinstance(val, str) and val.strip() and not val.strip().startswith("RT @"):
                     posts.append(val.strip())
         elif isinstance(data, list):
             for item in data:
-                if isinstance(item, str) and item.strip():
+                if isinstance(item, str) and item.strip() and not item.strip().startswith("RT @"):
                     posts.append(item.strip())
                 elif isinstance(item, dict):
                     posts.extend(SocialContextIngestor._extract_json_social_posts(item, target_name=target_name))
@@ -682,9 +684,12 @@ class SocialContextIngestor:
                         vis_md.write_text(
                             (
                                 f"---\n"
+                                f"who_provenance: trusted_v1\n"
                                 f"file_name: {effective_key}\n"
                                 f"platform: {detected_plat}\n"
                                 f"source_type: social_visual_caption\n"
+                                f"authorship_mode: unknown\n"
+                                f"speaker: ATTRIBUTION_UNKNOWN\n"
                                 f"visibility: public_persona\n"
                                 f"---\n\n"
                                 f"{captions_joined}\n"
@@ -715,9 +720,12 @@ class SocialContextIngestor:
                 vis_md.write_text(
                     (
                         f"---\n"
+                        f"who_provenance: trusted_v1\n"
                         f"file_name: {effective_key}\n"
                         f"platform: {inferred_platform}\n"
                         f"source_type: social_visual_caption\n"
+                        f"authorship_mode: unknown\n"
+                        f"speaker: ATTRIBUTION_UNKNOWN\n"
                         f"visibility: public_persona\n"
                         f"---\n\n"
                         f"{ocr_text}\n"

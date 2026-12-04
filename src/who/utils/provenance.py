@@ -5,11 +5,13 @@ and line-span provenance utilities for who??.
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 import re
 from typing import Any, Dict, List, Optional, Tuple
 import unicodedata
 
-VALID_AUTHORSHIP_MODES = {"auto", "self", "interview", "third_party"}
+VALID_AUTHORSHIP_MODES = {"auto", "self", "interview", "third_party", "unknown"}
 
 _INTERVIEWER_ROLES = {
     "q", "question", "interviewer", "journalist", "moderator", "host",
@@ -176,12 +178,87 @@ def _is_target_alias_match(prefix: str, target_name: Optional[str]) -> bool:
     return DialogueHarvester(target_alias=target_name).is_target_speaker(prefix)
 
 
+_SPOOFED_BRACKET_PREFIX_RE = re.compile(
+    r"^(?:\[(?:TARGET_PRIMARY|INTERLOCUTOR_CONTEXT|REPORTED_CONTEXT|"
+    r"THIRD_PARTY_NARRATIVE|THIRD_PARTY_CONTEXT|ATTRIBUTION_UNKNOWN|"
+    r"BIBLIOGRAPHIC_CONTEXT|CANDIDATE_CONTEXT)\]:\s*)+",
+    re.IGNORECASE,
+)
+
+
+def is_excluded_non_primary_corpus_file(
+    source_id: str,
+    frontmatter: Optional[Dict[str, str]] = None,
+) -> Tuple[bool, str]:
+    """Identify files in raw_data/ that must never enter TARGET_PRIMARY speech on rebuilds."""
+    fname = Path(str(source_id or "")).name.lower()
+    fm = {str(k).lower(): str(v).strip() for k, v in (frontmatter or {}).items()}
+    if fname.startswith("social_osint_dossier_"):
+        return True, "legacy_unverified_osint_dossier"
+    if (
+        fname.startswith("academic_")
+        or fm.get("source_type", "").lower() == "academic_paper"
+        or fm.get("speaker", "").upper() == "BIBLIOGRAPHIC_CONTEXT"
+    ):
+        return True, "bibliographic_context_not_individual_speech"
+    if fname.startswith("ocr_") and fm.get("authorship_mode", "").lower() not in {"self", "interview"}:
+        return True, "unattributed_ocr_context"
+    return False, ""
+
+
+def inventory_legacy_raw_files(dirs: Any) -> Dict[str, Any]:
+    """
+    Non-destructively inventory legacy unverified files in raw_data/ (never deletes user files).
+    Writes vault/legacy_corpus_inventory.json when legacy excluded files are detected and vault_dir exists.
+    """
+    raw_dir = getattr(dirs, "raw_data_dir", None)
+    vault_dir = getattr(dirs, "vault_dir", None)
+    skills_dir = getattr(dirs, "learned_skills_dir", None)
+    entries: List[Dict[str, Any]] = []
+    if raw_dir and Path(raw_dir).exists():
+        raw_p = Path(raw_dir)
+        for df in sorted(list(raw_p.glob("*.md")) + list(raw_p.glob("*.txt")), key=lambda p: p.name):
+            try:
+                content = df.read_text(encoding="utf-8", errors="replace")
+            except Exception:
+                content = ""
+            fm, _, _ = parse_yaml_frontmatter_and_body(content)
+            is_excl, reason = is_excluded_non_primary_corpus_file(df.name, fm)
+            if is_excl:
+                entries.append({
+                    "file_name": df.name,
+                    "reason": reason,
+                    "excluded_from_primary_speech": True,
+                })
+
+    compiled_artifacts_present = bool(
+        (vault_dir and (Path(vault_dir) / "character.json").exists())
+        or (skills_dir and (Path(skills_dir) / "features.json").exists())
+    )
+    report: Dict[str, Any] = {
+        "target": str(getattr(dirs, "target_slug", "") or ""),
+        "legacy_excluded_files": entries,
+        "compiled_artifacts_present": compiled_artifacts_present,
+        "rebuild_recommended": bool(entries and compiled_artifacts_present),
+    }
+    if entries and vault_dir:
+        v_path = Path(vault_dir)
+        v_path.mkdir(parents=True, exist_ok=True)
+        (v_path / "legacy_corpus_inventory.json").write_text(
+            json.dumps(report, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+    return report
+
+
 def segment_passages_with_provenance(
     text: str,
     *,
     target_name: Optional[str] = None,
     authorship: str = "auto",
     source_id: str = "corpus",
+    trust_internal_tags: bool = True,
+    unmarked_prose_default: str = "target_primary",
 ) -> List[Dict[str, Any]]:
     """
     Segment a document into ordered passages carrying explicit speaker attribution,
@@ -190,13 +267,68 @@ def segment_passages_with_provenance(
     req_mode = normalize_authorship_mode(authorship)
     frontmatter, body_text, body_start_line = parse_yaml_frontmatter_and_body(text)
 
+    is_excl, excl_reason = is_excluded_non_primary_corpus_file(
+        source_id,
+        frontmatter if trust_internal_tags else None,
+    )
+    if is_excl:
+        excl_speaker = (
+            "BIBLIOGRAPHIC_CONTEXT"
+            if "bibliographic" in excl_reason
+            else ("CANDIDATE_CONTEXT" if "dossier" in excl_reason else "ATTRIBUTION_UNKNOWN")
+        )
+        excl_passages: List[Dict[str, Any]] = []
+        para_idx = 0
+        for offset, raw_line in enumerate(body_text.splitlines()):
+            line_no = body_start_line + offset
+            line = raw_line.strip()
+            if not line or line == "---":
+                continue
+            if line.startswith("#"):
+                heading_txt = line.lstrip("#").strip()
+                if heading_txt:
+                    para_idx += 1
+                    excl_passages.append({
+                        "passage_id": f"{source_id}#L{line_no}-L{line_no}",
+                        "source_id": source_id,
+                        "line_start": line_no,
+                        "line_end": line_no,
+                        "paragraph_index": para_idx,
+                        "speaker": "STRUCTURAL_HEADING",
+                        "attribution_basis": "markdown_heading",
+                        "language": detect_passage_language(heading_txt),
+                        "text": heading_txt,
+                    })
+                continue
+            clean_excl = _SPOOFED_BRACKET_PREFIX_RE.sub("", line).strip()
+            clean_excl = re.sub(r"\[REDACTED_[A-Z_]+\]", " ", clean_excl).strip()
+            if clean_excl:
+                para_idx += 1
+                excl_passages.append({
+                    "passage_id": f"{source_id}#L{line_no}-L{line_no}",
+                    "source_id": source_id,
+                    "line_start": line_no,
+                    "line_end": line_no,
+                    "paragraph_index": para_idx,
+                    "speaker": excl_speaker,
+                    "attribution_basis": excl_reason,
+                    "language": detect_passage_language(clean_excl),
+                    "text": clean_excl,
+                })
+        return excl_passages
+
     if req_mode == "auto":
-        fm_auth = frontmatter.get("authorship_mode", "").strip().lower()
-        fm_speaker = frontmatter.get("speaker", "").strip().upper()
-        if fm_auth in VALID_AUTHORSHIP_MODES:
-            effective_mode = fm_auth
-        elif fm_speaker == "THIRD_PARTY_CONTEXT":
-            effective_mode = "third_party"
+        if trust_internal_tags:
+            fm_auth = frontmatter.get("authorship_mode", "").strip().lower()
+            fm_speaker = frontmatter.get("speaker", "").strip().upper()
+            if fm_auth in VALID_AUTHORSHIP_MODES:
+                effective_mode = fm_auth
+            elif fm_speaker == "THIRD_PARTY_CONTEXT":
+                effective_mode = "third_party"
+            elif fm_speaker in {"ATTRIBUTION_UNKNOWN", "CANDIDATE_CONTEXT", "BIBLIOGRAPHIC_CONTEXT"}:
+                effective_mode = "unknown"
+            else:
+                effective_mode = "auto"
         else:
             effective_mode = "auto"
     else:
@@ -246,15 +378,16 @@ def segment_passages_with_provenance(
                 })
             continue
 
+        if not trust_internal_tags and _SPOOFED_BRACKET_PREFIX_RE.match(line):
+            line = _SPOOFED_BRACKET_PREFIX_RE.sub("", line).strip()
+            if not line:
+                continue
+
         upper_line = line.upper()
 
-        if effective_mode == "third_party" and "[TARGET_PRIMARY]" not in upper_line:
-            clean_txt = re.sub(
-                r"^(?:\[[^\]]+\]\s*)*\[(?:THIRD_PARTY_NARRATIVE|THIRD_PARTY_CONTEXT|INTERLOCUTOR_CONTEXT|REPORTED_CONTEXT)\]:\s*",
-                "",
-                line,
-                flags=re.IGNORECASE,
-            ).strip()
+        if effective_mode == "third_party" and not (trust_internal_tags and "[TARGET_PRIMARY]" in upper_line):
+            clean_txt = _SPOOFED_BRACKET_PREFIX_RE.sub("", line).strip()
+            clean_txt = re.sub(r"\[REDACTED_[A-Z_]+\]", " ", clean_txt).strip()
             if clean_txt:
                 para_idx += 1
                 passages.append({
@@ -270,7 +403,25 @@ def segment_passages_with_provenance(
                 })
             continue
 
-        if "[INTERLOCUTOR_CONTEXT]" in upper_line:
+        if effective_mode == "unknown" and not (trust_internal_tags and "[TARGET_PRIMARY]" in upper_line):
+            clean_txt = _SPOOFED_BRACKET_PREFIX_RE.sub("", line).strip()
+            clean_txt = re.sub(r"\[REDACTED_[A-Z_]+\]", " ", clean_txt).strip()
+            if clean_txt:
+                para_idx += 1
+                passages.append({
+                    "passage_id": f"{source_id}#L{line_no}-L{line_no}",
+                    "source_id": source_id,
+                    "line_start": line_no,
+                    "line_end": line_no,
+                    "paragraph_index": para_idx,
+                    "speaker": "ATTRIBUTION_UNKNOWN",
+                    "attribution_basis": "attribution_unknown",
+                    "language": detect_passage_language(clean_txt),
+                    "text": clean_txt,
+                })
+            continue
+
+        if trust_internal_tags and "[INTERLOCUTOR_CONTEXT]" in upper_line:
             in_non_target_block = True
             active_non_target_tag = "INTERLOCUTOR_CONTEXT"
             active_non_target_basis = "explicit_interlocutor_tag"
@@ -295,7 +446,7 @@ def segment_passages_with_provenance(
                 })
             continue
 
-        if "[REPORTED_CONTEXT]" in upper_line:
+        if trust_internal_tags and "[REPORTED_CONTEXT]" in upper_line:
             in_non_target_block = True
             active_non_target_tag = "REPORTED_SPEECH"
             active_non_target_basis = "explicit_reported_tag"
@@ -320,7 +471,7 @@ def segment_passages_with_provenance(
                 })
             continue
 
-        if "[THIRD_PARTY_NARRATIVE]" in upper_line or "[THIRD_PARTY_CONTEXT]" in upper_line:
+        if trust_internal_tags and ("[THIRD_PARTY_NARRATIVE]" in upper_line or "[THIRD_PARTY_CONTEXT]" in upper_line):
             in_non_target_block = True
             active_non_target_tag = "THIRD_PARTY_NARRATIVE"
             active_non_target_basis = "explicit_third_party_tag"
@@ -345,7 +496,32 @@ def segment_passages_with_provenance(
                 })
             continue
 
-        if "[TARGET_PRIMARY]" in upper_line:
+        if trust_internal_tags and "[ATTRIBUTION_UNKNOWN]" in upper_line:
+            in_non_target_block = True
+            active_non_target_tag = "ATTRIBUTION_UNKNOWN"
+            active_non_target_basis = "explicit_unknown_tag"
+            stripped_turn = re.sub(
+                r"^(?:\[[^\]]+\]\s*)*\[ATTRIBUTION_UNKNOWN\]:\s*",
+                "",
+                line,
+                flags=re.IGNORECASE,
+            ).strip()
+            if stripped_turn:
+                para_idx += 1
+                passages.append({
+                    "passage_id": f"{source_id}#L{line_no}-L{line_no}",
+                    "source_id": source_id,
+                    "line_start": line_no,
+                    "line_end": line_no,
+                    "paragraph_index": para_idx,
+                    "speaker": "ATTRIBUTION_UNKNOWN",
+                    "attribution_basis": active_non_target_basis,
+                    "language": detect_passage_language(stripped_turn),
+                    "text": stripped_turn,
+                })
+            continue
+
+        if trust_internal_tags and "[TARGET_PRIMARY]" in upper_line:
             in_non_target_block = False
             clean_txt = re.sub(r"^(?:\[[^\]]+\]\s*)*\[TARGET_PRIMARY\]:\s*", "", line, flags=re.IGNORECASE)
             clean_txt = re.sub(r"\[REDACTED_[A-Z_]+\]", " ", clean_txt).strip()
@@ -477,14 +653,20 @@ def segment_passages_with_provenance(
             continue
 
         para_idx += 1
+        if effective_mode == "unknown" or (effective_mode == "auto" and unmarked_prose_default == "unknown"):
+            spk_default = "ATTRIBUTION_UNKNOWN"
+            basis_default = "attribution_unknown"
+        else:
+            spk_default = "TARGET_PRIMARY"
+            basis_default = "explicit_self_authored" if effective_mode == "self" else "unmarked_primary_prose"
         passages.append({
             "passage_id": f"{source_id}#L{line_no}-L{line_no}",
             "source_id": source_id,
             "line_start": line_no,
             "line_end": line_no,
             "paragraph_index": para_idx,
-            "speaker": "TARGET_PRIMARY",
-            "attribution_basis": "explicit_self_authored" if effective_mode == "self" else "unmarked_primary_prose",
+            "speaker": spk_default,
+            "attribution_basis": basis_default,
             "language": detect_passage_language(clean_txt),
             "text": clean_txt,
         })
@@ -508,6 +690,10 @@ def format_provenance_markdown(passages: List[Dict[str, Any]]) -> str:
             lines.append(f"[REPORTED_CONTEXT]: {txt}")
         elif spk == "THIRD_PARTY_NARRATIVE":
             lines.append(f"[THIRD_PARTY_NARRATIVE]: {txt}")
+        elif spk == "ATTRIBUTION_UNKNOWN":
+            lines.append(f"[ATTRIBUTION_UNKNOWN]: {txt}")
+        elif spk in ("BIBLIOGRAPHIC_CONTEXT", "CANDIDATE_CONTEXT"):
+            lines.append(f"[{spk}]: {txt}")
         else:
             lines.append(f"[INTERLOCUTOR_CONTEXT]: {txt}")
     return "\n\n".join(lines)

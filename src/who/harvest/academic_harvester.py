@@ -6,7 +6,7 @@ Uses scholarly, Semantic Scholar API, and arXiv.
 
 from __future__ import annotations
 
-import hashlib
+import json
 from itertools import islice
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -61,7 +61,9 @@ class AcademicHarvester:
                         "source": "Google Scholar via scholarly",
                         "content": f"# {title} ({year})\n**Author(s):** {author_name}\n**Citations:** {citation_count}\n\n## Abstract\n{abstract}",
                         "source_type": "academic_paper",
-                        "speaker": "TARGET_PRIMARY",
+                        "speaker": "BIBLIOGRAPHIC_CONTEXT",
+                        "evidence_kind": "bibliographic_context",
+                        "match_basis": "normalized_exact_name_homonym_unverified",
                     }
                     publications.append(record)
                     self._save_record(record, title)
@@ -102,7 +104,9 @@ class AcademicHarvester:
                                 "source": "Semantic Scholar API",
                                 "content": f"# {title} ({year})\n**Author:** {author_name}\n**Citations:** {citations}\n\n## Abstract\n{abstract}",
                                 "source_type": "academic_paper",
-                                "speaker": "TARGET_PRIMARY",
+                                "speaker": "BIBLIOGRAPHIC_CONTEXT",
+                                "evidence_kind": "bibliographic_context",
+                                "match_basis": "normalized_exact_name_homonym_unverified",
                             }
                             publications.append(record)
                             self._save_record(record, title)
@@ -144,7 +148,9 @@ class AcademicHarvester:
                             "source": "arXiv API",
                             "content": f"# {title} ({year})\n**Author(s):** {', '.join(entry_authors) or author_name}\n\n## Abstract\n{abstract}",
                             "source_type": "academic_paper",
-                            "speaker": "TARGET_PRIMARY",
+                            "speaker": "BIBLIOGRAPHIC_CONTEXT",
+                            "evidence_kind": "bibliographic_context",
+                            "match_basis": "normalized_exact_name_homonym_unverified",
                         }
                         publications.append(record)
                         self._save_record(record, title)
@@ -154,13 +160,46 @@ class AcademicHarvester:
         return publications
 
     def _save_record(self, record: Dict[str, Any], identifier: str) -> None:
-        """Persist harvested academic record to disk as markdown."""
+        """Persist harvested academic record strictly as bibliographic context JSON (never raw_data/*.md)."""
         if not self.output_dir:
             return
-        self.output_dir.mkdir(parents=True, exist_ok=True)
-        h = hashlib.md5(identifier.encode()).hexdigest()[:10]
-        safe_name = f"academic_{h}.md"
-        out_path = self.output_dir / safe_name
-        with open(out_path, "w", encoding="utf-8") as f:
-            f.write(f"---\ntitle: {record.get('title')}\nyear: {record.get('year')}\nsource: {record.get('source')}\n---\n\n")
-            f.write(record.get("content", ""))
+        _ = identifier
+        out_root = Path(self.output_dir)
+        bib_file = (
+            out_root.parent / "vault" / "bibliographic_context.json"
+            if out_root.name == "raw_data"
+            else out_root / "bibliographic_context.json"
+        )
+        bib_file.parent.mkdir(parents=True, exist_ok=True)
+        payload: Dict[str, Any] = {"works": []}
+        if bib_file.exists():
+            try:
+                loaded = json.loads(bib_file.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict) and isinstance(loaded.get("works"), list):
+                    payload = loaded
+            except Exception:
+                pass
+
+        by_key = {
+            (str(w.get("title", "")).strip().lower(), str(w.get("year", "")), str(w.get("source", ""))): w
+            for w in payload.get("works", [])
+            if isinstance(w, dict)
+        }
+        entry_key = (
+            str(record.get("title", "")).strip().lower(),
+            str(record.get("year", "")),
+            str(record.get("source", "")),
+        )
+        by_key[entry_key] = {
+            "title": record.get("title"),
+            "authors": record.get("authors") or [],
+            "year": record.get("year"),
+            "abstract": record.get("abstract") or "",
+            "citation_count": record.get("citation_count", 0),
+            "source": record.get("source"),
+            "speaker": "BIBLIOGRAPHIC_CONTEXT",
+            "evidence_kind": record.get("evidence_kind", "bibliographic_context"),
+            "match_basis": record.get("match_basis", "normalized_exact_name_homonym_unverified"),
+        }
+        payload["works"] = list(by_key.values())
+        bib_file.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")

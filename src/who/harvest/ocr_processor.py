@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from who.utils.logger import get_logger
+from who.utils.provenance import normalize_authorship_mode
 from who.utils.text_cleaner import clean_text
 
 logger = get_logger("who.harvest.ocr")
@@ -18,9 +19,10 @@ logger = get_logger("who.harvest.ocr")
 class OCRProcessor:
     """Extracts text from visual documents, infographics, and slides using PaddleOCR or pytesseract."""
 
-    def __init__(self, output_dir: Optional[Path] = None, lang: str = "en"):
+    def __init__(self, output_dir: Optional[Path] = None, lang: str = "en", authorship: str = "unknown"):
         self.output_dir = output_dir
         self.lang = lang
+        self.authorship = normalize_authorship_mode(authorship)
         self._ocr_engine = None
 
     def _get_engine(self) -> Any:
@@ -32,11 +34,15 @@ class OCRProcessor:
                 logger.debug(f"PaddleOCR initialization deferred or unavailable ({e}).")
         return self._ocr_engine
 
-    def extract_text_from_image(self, image_path: Path | str) -> Dict[str, Any]:
-        """Process an image file and return extracted text with layout and confidence."""
+    def extract_text_from_image(self, image_path: Path | str, authorship: Optional[str] = None) -> Dict[str, Any]:
+        """Process an image file and return extracted text with layout, genuine engine confidence, and provenance."""
         path = Path(image_path)
         if not path.exists():
             raise FileNotFoundError(f"Image not found at {path}")
+
+        eff_auth_raw = normalize_authorship_mode(authorship if authorship is not None else self.authorship)
+        eff_auth = "unknown" if eff_auth_raw == "auto" else eff_auth_raw
+        spk = "TARGET_PRIMARY" if eff_auth == "self" else "ATTRIBUTION_UNKNOWN"
 
         logger.info(f"Processing OCR for visual asset: {path.name}")
         extracted_lines: List[str] = []
@@ -57,7 +63,7 @@ class OCRProcessor:
             except Exception as e:
                 logger.debug(f"PaddleOCR processing error on {path.name}: {e}")
 
-        # 2. Fallback to pytesseract only if available (never fabricate placeholder text)
+        # 2. Fallback to pytesseract only if available (never fabricate fixed confidence or placeholder text)
         if not extracted_lines:
             try:
                 import pytesseract
@@ -67,7 +73,7 @@ class OCRProcessor:
                 text = pytesseract.image_to_string(img)
                 if text.strip():
                     extracted_lines = [t.strip() for t in text.split("\n") if t.strip()]
-                    confidences = [0.85] * len(extracted_lines)
+                    confidences = []
             except Exception as e:
                 logger.debug(f"pytesseract OCR unavailable or skipped for {path.name}: {e}")
 
@@ -84,7 +90,8 @@ class OCRProcessor:
                 "ocr_available": False,
                 "status": "OCR_ENGINE_UNAVAILABLE",
                 "source_type": "ocr_extraction",
-                "speaker": "TARGET_PRIMARY",
+                "authorship_mode": eff_auth,
+                "speaker": spk,
             }
 
         if not extracted_lines:
@@ -97,22 +104,26 @@ class OCRProcessor:
                 "ocr_available": True,
                 "status": "NO_TEXT_DETECTED",
                 "source_type": "ocr_extraction",
-                "speaker": "TARGET_PRIMARY",
+                "authorship_mode": eff_auth,
+                "speaker": spk,
             }
 
-        mean_confidence = sum(confidences) / len(confidences) if confidences else 0.0
+        mean_confidence: Optional[float] = (
+            round(sum(confidences) / len(confidences), 3) if confidences else None
+        )
         content_md = f"# OCR Transcription: {path.name}\n\n" + "\n\n".join(extracted_lines)
 
         record = {
             "image_name": path.name,
             "source_path": str(path.absolute()),
             "content": clean_text(content_md),
-            "mean_confidence": round(mean_confidence, 3),
+            "mean_confidence": mean_confidence,
             "line_count": len(extracted_lines),
             "ocr_available": True,
             "status": "COMPLETED",
             "source_type": "ocr_extraction",
-            "speaker": "TARGET_PRIMARY",
+            "authorship_mode": eff_auth,
+            "speaker": spk,
         }
 
         if self.output_dir:
@@ -144,6 +155,16 @@ class OCRProcessor:
         h = hashlib.md5(identifier.encode()).hexdigest()[:10]
         safe_name = f"ocr_{h}_{Path(identifier).stem}.md"
         out_path = self.output_dir / safe_name
+        conf_val = record.get("mean_confidence")
+        conf_str = "null" if conf_val is None else str(conf_val)
         with open(out_path, "w", encoding="utf-8") as f:
-            f.write(f"---\nimage_name: {record.get('image_name')}\nconfidence: {record.get('mean_confidence')}\nsource_type: {record.get('source_type')}\n---\n\n")
+            f.write(
+                f"---\nwho_provenance: trusted_v1\n"
+                f"image_name: {record.get('image_name')}\n"
+                f"confidence: {conf_str}\n"
+                f"source_type: {record.get('source_type')}\n"
+                f"authorship_mode: {record.get('authorship_mode', 'unknown')}\n"
+                f"speaker: {record.get('speaker', 'ATTRIBUTION_UNKNOWN')}\n"
+                f"---\n\n"
+            )
             f.write(record.get("content", ""))

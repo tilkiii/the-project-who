@@ -141,9 +141,10 @@ def test_security_path_traversal_and_xss_escaping(tmp_path: Path):
         "../../escape_attempt",
         [{"platform": "GitHub", "category": "Dev", "icon": "🐙", "url": "https://github.com/test", "bio_snippet": "Hi"}],
     )
-    saved_files = list(dirs.raw_data_dir.glob("social_osint_dossier_*.md"))
-    assert len(saved_files) == 1
-    assert saved_files[0].resolve().is_relative_to(dirs.raw_data_dir.resolve())
+    cand_file = dirs.vault_dir / "osint_candidates.json"
+    assert cand_file.exists()
+    assert cand_file.resolve().is_relative_to(dirs.vault_dir.resolve())
+    assert list(dirs.raw_data_dir.glob("social_osint_dossier_*.md")) == []
 
     # Stored XSS test in SocialGraphAnalyzer HTML output
     xss_target = 'Evil</script><script>alert(1)</script>'

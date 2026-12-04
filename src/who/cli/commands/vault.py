@@ -19,7 +19,12 @@ from who.learn.prompt_optimizer import PromptOptimizer
 from who.learn.skill_synthesizer import SkillSynthesizer
 from who.learn.topic_mapper import TopicMapper
 from who.utils.logger import console, print_banner
-from who.utils.provenance import extract_target_primary_passages
+from who.utils.provenance import (
+    extract_target_primary_passages,
+    inventory_legacy_raw_files,
+    is_excluded_non_primary_corpus_file,
+    parse_yaml_frontmatter_and_body,
+)
 from who.utils.text_cleaner import is_boilerplate_or_junk
 from who.vault.graph_analytics import GraphAnalytics
 from who.vault.graph_builder import GraphBuilder
@@ -84,21 +89,33 @@ def learn(
         raise typer.Exit(1)
     console.print(f"[bold green]Executing Autonomous Learning & Optimization for:[/bold green] [bold cyan]{target}[/bold cyan]\n")
 
+    legacy_inv = inventory_legacy_raw_files(dirs)
+    if legacy_inv.get("legacy_excluded_files"):
+        n_excl = len(legacy_inv["legacy_excluded_files"])
+        console.print(
+            f"[yellow]Notice:[/yellow] {n_excl} legacy/non-primary file(s) excluded from TARGET_PRIMARY learning "
+            f"(preserved on disk; see [cyan]{dirs.vault_dir / 'legacy_corpus_inventory.json'}[/cyan]).\n"
+        )
+
     docs = []
     texts = []
     for df in doc_files:
         try:
             content = df.read_text(encoding="utf-8")
+            fm, _, _ = parse_yaml_frontmatter_and_body(content)
+            is_excl, _ = is_excluded_non_primary_corpus_file(df.name, fm)
+            if is_excl:
+                continue
             meta = _parse_doc_metadata(df, content)
-            docs.append({
-                "content": content,
-                "file_name": df.name,
-                "source_id": df.name,
-                "visibility": meta["visibility"],
-                "source_type": meta["source_type"],
-            })
-            clean_target_text = FeatureExtractor._extract_target_body(content)
-            if clean_target_text:
+            clean_target_text = FeatureExtractor._extract_target_body(content, source_id=df.name)
+            if clean_target_text.strip():
+                docs.append({
+                    "content": content,
+                    "file_name": df.name,
+                    "source_id": df.name,
+                    "visibility": meta["visibility"],
+                    "source_type": meta["source_type"],
+                })
                 texts.append(clean_target_text)
         except Exception:
             pass
@@ -312,11 +329,23 @@ def build_vault(
         raise typer.Exit(1)
     console.print(f"[bold green]Constructing Multilayer Vault for:[/bold green] [bold cyan]{target}[/bold cyan]\n")
 
+    legacy_inv = inventory_legacy_raw_files(dirs)
+    if legacy_inv.get("legacy_excluded_files"):
+        n_excl = len(legacy_inv["legacy_excluded_files"])
+        console.print(
+            f"[yellow]Notice:[/yellow] {n_excl} legacy/non-primary file(s) excluded from Vault indexing "
+            f"(preserved on disk; see [cyan]{dirs.vault_dir / 'legacy_corpus_inventory.json'}[/cyan]).\n"
+        )
+
     documents = []
     sample_quotes = []
     for df in doc_files:
         try:
             content = df.read_text(encoding="utf-8")
+            fm, _, _ = parse_yaml_frontmatter_and_body(content)
+            is_excl, _ = is_excluded_non_primary_corpus_file(df.name, fm)
+            if is_excl:
+                continue
             meta = _parse_doc_metadata(df, content)
             target_passages = extract_target_primary_passages(
                 content, target_name=target, source_id=df.name
