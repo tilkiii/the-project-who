@@ -37,10 +37,15 @@ class ExplainabilityEngine:
         # 1. Epistemic Terminology Replacement
         calibrated_claim = self.enforce_probabilistic_phrasing(claim)
 
-        # 2. Vector search for primary quote verification (with raw_data lexical fallback)
+        # 2. Vector search for primary quote verification (with raw_data lexical fallback excluding target name noise)
         vector_matches = self.vector_store.search_similar(claim, top_k=5)
         if not any(m.get("similarity_score", 0.0) >= 0.40 for m in vector_matches) and self.dirs.raw_data_dir.exists():
-            vector_matches = search_raw_corpus_paragraphs(self.dirs.raw_data_dir, claim, top_k=5)
+            vector_matches = search_raw_corpus_paragraphs(
+                self.dirs.raw_data_dir,
+                claim,
+                top_k=5,
+                target_name=self.target_name,
+            )
         supporting_quotes = []
         sources = []
         for m in vector_matches:
@@ -259,14 +264,22 @@ class ExplainabilityEngine:
         return calibrated
 
     def _find_graph_paths(self, claim: str) -> List[List[str]]:
-        """Search the graph for entities mentioned in claim and trace connections."""
+        """Search the graph for concept entities mentioned in claim (excluding target self-matches) and trace connections."""
         paths = []
-        words = [w.lower() for w in re.findall(r"\b\w{4,}\b", claim)]
+        target_toks = set(re.findall(r"[^\W_]{3,}", self.target_name.replace("İ", "i").lower()))
+        words = [
+            w for w in re.findall(r"[^\W_]{4,}", claim.replace("İ", "i").lower())
+            if w not in target_toks and not any(w.startswith(t) and len(t) >= 3 for t in target_toks)
+        ]
+        if not words:
+            return []
         nodes = self.graph_store.get_all_nodes()
         matching_nodes = []
 
         for n in nodes:
             n_name = n.get("name", "")
+            if n_name == self.target_name:
+                continue
             if any(w in n_name.lower() for w in words):
                 matching_nodes.append(n_name)
 

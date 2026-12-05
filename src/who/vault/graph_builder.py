@@ -21,6 +21,7 @@ AFFIRMATIVE_RELATIONS = {"ADVOCATES", "DEVELOPS", "SUPPORTS", "ALIGNED_WITH", "A
 OPPOSITIONAL_RELATIONS = {"CRITIQUES", "REJECTS", "DISPUTES", "CONDEMNS", "OPPOSES", "WARNS_AGAINST"}
 
 _GRAPH_JUNK_PREFIXES = ("interlocutor_context", "target_primary", "redacted_", "diarized dialogue")
+_GRAPH_KNOWN_ACRONYMS = {"nato", "tbmm", "odtu", "odtü", "itu", "itü", "ai", "eu", "un", "gdp", "api", "llm", "mcp", "nasa", "cern"}
 _GRAPH_STOPWORDS = {
     "usually", "probably", "measured", "should", "could", "would", "however", "therefore",
     "furthermore", "moreover", "nevertheless", "nonetheless", "because", "although", "though",
@@ -32,7 +33,47 @@ _GRAPH_STOPWORDS = {
     "peki", "fakat", "ancak", "lakin", "çünkü", "şimdi", "burada", "bence", "eğer", "yani",
     "belki", "hatta", "üstelik", "ayrıca", "bunun", "şunun", "diğer", "bütün", "tüm", "bazı",
     "hiçbir", "açık", "yeni", "örneğin", "özellikle",
+    "allahim", "allahım", "askim", "aşkım", "askimm", "askik", "evet", "tamam", "aynen",
 }
+
+
+def _is_noise_entity_name(name: str) -> bool:
+    """Reject keysmash laughs, URL/file fragments, and chat filler exclamations while keeping valid acronyms/entities."""
+    raw = str(name or "").strip()
+    if len(raw) <= 2:
+        return True
+    low = raw.lower()
+    if low in _GRAPH_KNOWN_ACRONYMS:
+        return False
+    if any(prefix in low for prefix in _GRAPH_JUNK_PREFIXES):
+        return True
+    if any(ext in low for ext in (".pdf", ".php", ".html", ".jpg", ".png", "http://", "https://")) or "_" in raw:
+        return True
+    # Filter mixed alphanumeric random IDs (e.g. Dfz3qpdEbdr) when >= 6 chars with digits + mixed case
+    if len(raw) >= 6 and any(c.isdigit() for c in raw) and any(c.islower() for c in raw) and any(c.isupper() for c in raw):
+        return True
+    tokens = re.findall(r"[a-zA-ZçğıöşüÇĞİÖŞÜ]+", raw)
+    if not tokens:
+        return True
+    for tok in tokens:
+        tl = tok.lower()
+        if tl in _GRAPH_KNOWN_ACRONYMS:
+            continue
+        if tl in _GRAPH_STOPWORDS:
+            return True
+        if any(pat in tl for pat in ("hahsh", "hshsh", "ahahh", "ahshh", "aksnd", "aksdk", "ksks", "jsbs", "sjns")):
+            return True
+        # Long ALL-CAPS non-acronym tokens that look like keyboard-smash or shouted chat fillers
+        if tok.isupper() and len(tok) >= 6:
+            vowels = sum(1 for ch in tl if ch in "aeıioöuü")
+            if vowels / len(tl) < 0.25 or len(set(tl)) <= 4:
+                return True
+        # General keysmash check (many repeated bigrams or extreme consonant clusters)
+        if len(tl) >= 7:
+            vowels = sum(1 for ch in tl if ch in "aeıioöuü")
+            if vowels / len(tl) < 0.20:
+                return True
+    return False
 
 
 class GraphBuilder:
@@ -74,15 +115,30 @@ class GraphBuilder:
                 dissonances = data.get("cognitive_dissonances", [])
 
                 if entities or relationships:
+                    clean_entities = [
+                        e for e in entities
+                        if isinstance(e, dict) and str(e.get("name") or "").strip() and not _is_noise_entity_name(str(e.get("name") or ""))
+                    ]
+                    clean_rels = []
                     for r in relationships:
+                        if not isinstance(r, dict):
+                            continue
+                        src = str(r.get("source") or "").strip()
+                        tgt = str(r.get("target") or "").strip()
+                        if not src or not tgt or _is_noise_entity_name(tgt):
+                            continue
+                        if src != self.target_name and _is_noise_entity_name(src):
+                            continue
                         r["source_doc"] = source_id
                         if "quote" not in r or not r["quote"]:
                             r["quote"] = cleaned[:100] + "..."
-                    return {
-                        "entities": entities,
-                        "relationships": relationships,
-                        "dissonances": dissonances,
-                    }
+                        clean_rels.append(r)
+                    if clean_entities or clean_rels:
+                        return {
+                            "entities": clean_entities,
+                            "relationships": clean_rels,
+                            "dissonances": dissonances,
+                        }
         except Exception as e:
             logger.debug(f"LLM graph extraction failed ({e}), using heuristic rule extraction.")
 
@@ -320,7 +376,7 @@ class GraphBuilder:
             low = cand.lower()
             if len(cand) <= 3 or low == target_low:
                 continue
-            if any(prefix in low for prefix in _GRAPH_JUNK_PREFIXES):
+            if _is_noise_entity_name(cand):
                 continue
             if " " not in cand and low in _GRAPH_STOPWORDS:
                 continue
@@ -339,10 +395,12 @@ class GraphBuilder:
             matching = [s for s in sentences_pool if cand.lower() in s.lower()]
             quote = matching[0] if matching else cleaned_body[:100] + "..."
 
-            rel_type = "ADVOCATES"
+            rel_type = "MENTIONS"
             s_lower = quote.lower()
             if any(w in s_lower for w in ["reject", "critique", "flaw", "against", "oppose", "karşı", "redded", "eleştir"]):
                 rel_type = "CRITIQUES"
+            elif any(w in s_lower for w in ["advocate", "support", "endorse", "savun", "destekl", "benimser"]):
+                rel_type = "ADVOCATES"
             elif any(w in s_lower for w in ["build", "develop", "create", "author", "kurucu", "geliştir"]):
                 rel_type = "DEVELOPS"
             elif any(w in s_lower for w in ["partner", "collaborate", "team", "ortak", "birlikte"]):

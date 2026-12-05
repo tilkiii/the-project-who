@@ -341,10 +341,12 @@ class Simulator:
         Classify scenario into one of Mischel's 4 CAPS situational contexts:
         FORMAL_ACADEMIC, HIGH_STAKES_CRISIS, STRATEGIC_NEGOTIATION, INTERPERSONAL_DIALOGUE.
         """
-        words = set(re.findall(r"\b\w+\b", scenario.lower()))
+        words = set(re.findall(r"[^\W_]+", scenario.replace("İ", "i").lower(), re.UNICODE))
         scores: Dict[str, int] = {}
         for ctx_name, markers in CAPS_CONTEXT_MARKERS.items():
-            scores[ctx_name] = sum(1 for w in words if w in markers)
+            scores[ctx_name] = sum(
+                1 for w in words if w in markers or any(len(m) >= 5 and w.startswith(m) for m in markers)
+            )
 
         best_ctx = max(scores, key=scores.get) if any(scores.values()) else "STRATEGIC_NEGOTIATION"
         ctx_profiles = caps_matrix.get("contexts", {})
@@ -372,46 +374,60 @@ class Simulator:
         self,
         pref_data: Dict[str, Any],
         dominant_branch: str = "REJECT_AND_COUNTER",
+        active_context: str = "STRATEGIC_NEGOTIATION",
     ) -> Dict[str, Any]:
         """
-        Compute Samuelson's Dual-Layer Prediction separating:
-        1. Stated Public Reaction (normative rhetoric / diplomatic framing)
-        2. Revealed Strategic Action (actual historical execution behavior)
+        Compute Samuelson's Dual-Layer Prediction separating stated reaction vs revealed action,
+        adapting terminology naturally for interpersonal contexts vs strategic negotiations.
         """
         stated_pol = float(pref_data.get("stated_cooperation_polarity", 0.65))
         revealed_pol = float(pref_data.get("revealed_cooperation_polarity", 0.50))
         div_idx = float(pref_data.get("preference_divergence_index", round(abs(stated_pol - revealed_pol), 3)))
         verdict = pref_data.get("verdict", "CONGRUENT_ACTION_AND_RHETORIC")
 
-        if stated_pol >= 0.55:
-            stated_posture = (
-                "Normative Diplomatic Openness: Target publicly frames response around institutional principles, "
-                "dialogue, and mutual governance standards."
-            )
-        else:
-            stated_posture = (
-                "Principled Normative Critique: Target publicly articulates explicit reservations and methodological objections."
-            )
+        if active_context == "INTERPERSONAL_DIALOGUE":
+            if stated_pol >= 0.55:
+                stated_posture = "Measured Interpersonal Composure: Outwardly calm and conversational, avoiding hasty accusations."
+            else:
+                stated_posture = "Direct Interpersonal Candor: Expresses unease or sets a clear personal boundary."
 
-        branch_action_map = {
-            "REJECT_AND_COUNTER": (
-                "Autonomous Counter-Conditioning: Despite polite rhetoric, target operationally withholds sign-off "
-                "until asymmetric constraints are removed."
-            ),
-            "STRATEGIC_CONCESSION": (
-                "Tactical Conditional Concession: Target yields on secondary procedural items while locking in core autonomy."
-            ),
-            "SUBGAME_EQUILIBRIUM_ACCEPT": (
-                "Verified Structural Alignment: Target executes cooperative commitment once empirical guarantees are met."
-            ),
-            "DEADLOCK_WALKAWAY": (
-                "Unilateral Decoupling / Exit: Target exercises walkaway option to preserve institutional/personal independence."
-            ),
-        }
-        revealed_action = branch_action_map.get(
-            dominant_branch,
-            branch_action_map["REJECT_AND_COUNTER"],
-        )
+            ip_action_map = {
+                "REJECT_AND_COUNTER": "Quiet Boundary Calibration: Pulls back initiative and waits for clear communication before re-investing.",
+                "STRATEGIC_CONCESSION": "Conditional Engagement: Stays approachable on routine plans while resetting expectations.",
+                "SUBGAME_EQUILIBRIUM_ACCEPT": "Warm Continuity: Engages openly once clarity and reliability are restored.",
+                "DEADLOCK_WALKAWAY": "Protective Distancing: Disengages to protect emotional energy and personal autonomy.",
+            }
+            revealed_action = ip_action_map.get(dominant_branch, ip_action_map["REJECT_AND_COUNTER"])
+        else:
+            if stated_pol >= 0.55:
+                stated_posture = (
+                    "Normative Diplomatic Openness: Target publicly frames response around institutional principles, "
+                    "dialogue, and mutual governance standards."
+                )
+            else:
+                stated_posture = (
+                    "Principled Normative Critique: Target publicly articulates explicit reservations and methodological objections."
+                )
+
+            branch_action_map = {
+                "REJECT_AND_COUNTER": (
+                    "Autonomous Counter-Conditioning: Despite polite rhetoric, target operationally withholds sign-off "
+                    "until asymmetric constraints are removed."
+                ),
+                "STRATEGIC_CONCESSION": (
+                    "Tactical Conditional Concession: Target yields on secondary procedural items while locking in core autonomy."
+                ),
+                "SUBGAME_EQUILIBRIUM_ACCEPT": (
+                    "Verified Structural Alignment: Target executes cooperative commitment once empirical guarantees are met."
+                ),
+                "DEADLOCK_WALKAWAY": (
+                    "Unilateral Decoupling / Exit: Target exercises walkaway option to preserve institutional/personal independence."
+                ),
+            }
+            revealed_action = branch_action_map.get(
+                dominant_branch,
+                branch_action_map["REJECT_AND_COUNTER"],
+            )
 
         return {
             "stated_public_reaction": {
@@ -1324,7 +1340,11 @@ class Simulator:
             inferred_dominant_branch = "REJECT_AND_COUNTER"
 
         caps_context = self._detect_situational_context(scenario, caps_matrix)
-        dual_layer = self._build_dual_layer_prediction(pref_data, dominant_branch=inferred_dominant_branch)
+        dual_layer = self._build_dual_layer_prediction(
+            pref_data,
+            dominant_branch=inferred_dominant_branch,
+            active_context=caps_context["active_context"],
+        )
 
         frustration_phi = float(
             graph_metrics.get("cognitive_dissonance", {})
@@ -1341,13 +1361,20 @@ class Simulator:
         matched_kg_anchors = field_analysis.get("matched_knowledge_graph_anchors", [])
         anchors_str = ", ".join(matched_kg_anchors[:6]) if matched_kg_anchors else "None matched in local graph"
 
+        interpersonal_hint = (
+            "- Context is INTERPERSONAL_DIALOGUE: use natural interpersonal/relational phrasing instead of corporate contract or institutional veto jargon.\n"
+            if caps_context["active_context"] == "INTERPERSONAL_DIALOGUE"
+            else ""
+        )
         system_prompt = (
             f"You are the Behavioral Simulation Engine for {self.target_name}.\n"
             "EPISTEMOLOGICAL RULES:\n"
             "- You MUST NOT claim to predict the future or know secret intentions with certainty.\n"
             "- You MUST simulate plausible reactions under explicit assumptions.\n"
             "- Use probabilistic phrasing: 'Under the assumption that [X], the data suggests a plausible alignment with [Y]...'\n"
-            "- Explicitly separate (A) Stated Public/Diplomatic Reaction vs. (B) Revealed Strategic Action.\n"
+            "- Explicitly separate (A) Stated Outward Reaction vs. (B) Revealed Practical Action.\n"
+            "- Do NOT output numeric confidence percentages in prose; the structured calibrated confidence is reported separately.\n"
+            f"{interpersonal_hint}"
             f"- Apply Active CAPS Rule: {caps_context['if_then_signature']}\n"
             "- Respond in the same language as the SCENARIO PROPOSITION.\n"
         )
@@ -1361,11 +1388,10 @@ class Simulator:
             f"(Divergence Index: {dual_layer['preference_divergence_index']})\n"
             f"OBSERVED COGNITIVE PROFILE:\n{mindset_text[:1000]}\n\n"
             "Simulate:\n"
-            "1. Stated Public Reaction (Diplomatic/Normative Rhetoric)\n"
-            "2. Revealed Strategic Action (Operational Counter-Move / Execution)\n"
+            "1. Stated Outward Reaction\n"
+            "2. Revealed Practical Action / Boundary Adjustment\n"
             "3. Key Friction Points & Contextual Triggers\n"
-            "4. Plausible Alternative Reaction Under Divergent Context\n"
-            "5. Explicit Confidence Score with empirical justification."
+            "4. Plausible Alternative Reaction Under Divergent Context."
         )
 
         simulation_output = call_llm(user_prompt, system_prompt=system_prompt, temperature=0.3)
@@ -1718,7 +1744,11 @@ class Simulator:
         else:
             phase_regime = "HIGH_ENTROPY_STOCHASTIC_REGIME"
 
-        dual_layer = self._build_dual_layer_prediction(pref_data, dominant_branch=dominant_branch)
+        dual_layer = self._build_dual_layer_prediction(
+            pref_data,
+            dominant_branch=dominant_branch,
+            active_context=active_ctx,
+        )
 
         sorted_payoffs = sorted(payoffs)
         p10 = sorted_payoffs[max(0, int(0.10 * len(sorted_payoffs)))]

@@ -16,6 +16,7 @@ from who import __version__
 from who.config import ProfileSlugCollisionError
 from who.harvest.social_context_ingestor import load_cultural_signals
 from who.utils.logger import get_logger
+from who.utils.text_cleaner import is_boilerplate_or_junk
 
 logger = get_logger("who.vault.mindset")
 
@@ -38,13 +39,23 @@ class MindsetProfiler:
         """Synthesize character.json, mindset_summary.md, and evidence reports."""
         logger.info(f"Synthesizing cognitive digital twin mindset profile for {self.target_name}.")
 
+        # Load features early so persona style adapts cleanly to dialogue vs formal essay cadence
+        if features is None and self.vault_dir:
+            f_file = self.vault_dir.parent / "learned_skills" / "features.json"
+            if f_file.exists():
+                try:
+                    with open(f_file, "r", encoding="utf-8") as f:
+                        features = json.load(f)
+                except Exception:
+                    pass
+
         behavioral = mapping_skill.get("behavioral_profile", {})
         cog_style = behavioral.get("cognitive_style", "Empirical")
         social = behavioral.get("social_orientation", "Balanced")
         cal_ratio = behavioral.get("calibration_ratio", 1.0)
         rules = mapping_skill.get("generation_rules", [])
 
-        # Top concepts from graph metrics & real target quotes (never interlocutor turns)
+        # Top concepts from graph metrics & real target quotes (never interlocutor or metadata lines)
         top_concepts = [c.get("node") for c in graph_metrics.get("top_influential_concepts", [])[:6] if c.get("node") != self.target_name]
         cleaned_quotes: List[str] = []
         for raw_q in sample_quotes:
@@ -54,14 +65,88 @@ class MindsetProfiler:
             if "[INTERLOCUTOR_CONTEXT]" in q.upper():
                 continue
             q = re.sub(r"^(?:\[[^\]]+\]\s*)*\[TARGET_PRIMARY\]:\s*", "", q).strip()
-            if len(q) > 20 and q not in cleaned_quotes:
+            if len(q) > 20 and not is_boilerplate_or_junk(q) and q not in cleaned_quotes:
                 cleaned_quotes.append(q)
-            if len(cleaned_quotes) >= 6:
+            if len(cleaned_quotes) >= 8:
                 break
+
+        f_dict = features if isinstance(features, dict) else {}
+        pub_priv = f_dict.get("public_vs_private_divergence", {}) or {}
+        priv_metrics = pub_priv.get("private_metrics", {}) or {}
+        priv_words = int(pub_priv.get("private_word_count") or 0)
+        priv_sent_len = float(priv_metrics.get("avg_sentence_length") or 0.0)
+        corpus_stats = f_dict.get("corpus_stats", {}) or {}
+        overall_sent_len = float(corpus_stats.get("avg_sentence_length") or 0.0)
+        rhet = f_dict.get("rhetorical_syntax", {}) or {}
+        intensity_ratio = float(rhet.get("intensity_ratio") or 0.0)
+
+        quote_lens = sorted(len(q.split()) for q in cleaned_quotes)
+        med_quote_len = quote_lens[len(quote_lens) // 2] if quote_lens else 0
+        lowercase_quote_ratio = (
+            sum(1 for q in cleaned_quotes if q and q[0].islower()) / len(cleaned_quotes)
+            if cleaned_quotes else 0.0
+        )
+        is_casual_dialogue = bool(
+            (priv_words >= 15 and 0.0 < priv_sent_len <= 12.0)
+            or (0.0 < overall_sent_len <= 10.0 and intensity_ratio < 5.0 and len(cleaned_quotes) >= 3)
+            or (len(cleaned_quotes) >= 3 and 0 < med_quote_len <= 11 and lowercase_quote_ratio >= 0.5)
+        )
+
+        if is_casual_dialogue:
+            style_block = {
+                "all": [
+                    "informal",
+                    "casual",
+                    "gündelik / samimi",
+                    cog_style.lower(),
+                ],
+                "chat": [
+                    "kısa mesaj",
+                    "samimi",
+                    "doğal sohbet tonu",
+                ],
+                "post": [
+                    "concise",
+                    "conversational",
+                    "unforced",
+                ],
+            }
+            adjectives_list = ["casual", "conversational", "direct", "calibrated"]
+        else:
+            style_block = {
+                "all": [
+                    "probabilistic framing",
+                    "evidence-grounded citations",
+                    "epistemic humility",
+                    cog_style.lower(),
+                ],
+                "chat": [
+                    "direct",
+                    "analytical",
+                    "unambiguous",
+                ],
+                "post": [
+                    "concise",
+                    "substantive",
+                    "evidential",
+                ],
+            }
+            adjectives_list = [
+                "probabilistic",
+                "evidence-based",
+                "calibrated",
+                "analytical",
+                "systematic",
+            ]
+
         sample_reply = (
-            f'Based on documented corpus statements: "{cleaned_quotes[0][:240]}"'
-            if cleaned_quotes
-            else f"Observed corpus focuses on {top_concepts[0] if top_concepts else 'evidence-grounded evaluation'} (limited primary sample)."
+            cleaned_quotes[0][:240]
+            if (is_casual_dialogue and cleaned_quotes)
+            else (
+                f'Based on documented corpus statements: "{cleaned_quotes[0][:240]}"'
+                if cleaned_quotes
+                else f"Observed corpus focuses on {top_concepts[0] if top_concepts else 'evidence-grounded evaluation'} (limited primary sample)."
+            )
         )
 
         # 1. Generate ElizaOS Compliant character.json
@@ -96,42 +181,9 @@ class MindsetProfiler:
             ],
             "postExamples": cleaned_quotes,
             "topics": top_concepts or ["systems", "research", "methodology"],
-            "style": {
-                "all": [
-                    "probabilistic framing",
-                    "evidence-grounded citations",
-                    "epistemic humility",
-                    cog_style.lower(),
-                ],
-                "chat": [
-                    "direct",
-                    "analytical",
-                    "unambiguous",
-                ],
-                "post": [
-                    "concise",
-                    "substantive",
-                    "evidential",
-                ]
-            },
-            "adjectives": [
-                "probabilistic",
-                "evidence-based",
-                "calibrated",
-                "analytical",
-                "systematic",
-            ]
+            "style": style_block,
+            "adjectives": adjectives_list,
         }
-
-        # Check features file if not provided
-        if features is None and self.vault_dir:
-            f_file = self.vault_dir.parent / "learned_skills" / "features.json"
-            if f_file.exists():
-                try:
-                    with open(f_file, "r", encoding="utf-8") as f:
-                        features = json.load(f)
-                except Exception:
-                    pass
 
         # 2. Generate mindset_summary.md
         mindset_markdown = self._generate_mindset_summary(

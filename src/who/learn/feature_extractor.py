@@ -100,7 +100,7 @@ CERTAINTY_MARKERS: Set[str] = {
 
 TENTATIVE_MARKERS: Set[str] = {
     "likely", "plausible", "perhaps", "maybe", "possible", "suggests", "probable", "might", "could", "seems",
-    "olası", "olasi", "muhtemel", "belki", "sanırım", "sanirim", "görünüyor", "gorunuyor", "işaret", "varsayım"
+    "olası", "olasi", "muhtemel", "belki", "sanırım", "sanirim", "galiba", "herhalde", "sanki", "görünüyor", "gorunuyor", "işaret", "varsayım"
 }
 
 CAPS_CONTEXT_MARKERS: Dict[str, Set[str]] = {
@@ -119,8 +119,11 @@ CAPS_CONTEXT_MARKERS: Dict[str, Set[str]] = {
         "müzakere", "muzakere", "teklif", "pazarlık", "pazarlik", "fiyat", "uzlaşı", "uzlasi", "veto", "taviz", "anlaşma", "mutabakat", "kontrat",
     },
     "INTERPERSONAL_DIALOGUE": {
-        "friend", "hello", "hi", "thank", "thanks", "please", "sorry", "welcome", "conversation", "personal", "feel", "together", "chat", "hey",
-        "merhaba", "dost", "teşekkür", "teşekkürler", "rica", "sohbet", "samimi", "birlikte", "kişisel", "insan", "gönül", "selam",
+        "friend", "friends", "hello", "hi", "thank", "thanks", "please", "sorry", "welcome", "conversation", "personal",
+        "feel", "together", "chat", "hey", "relationship", "family", "meetup",
+        "merhaba", "dost", "arkadaş", "arkadas", "buluşma", "bulusma", "buluşalım", "bulusalim", "ilişki", "iliski",
+        "sevgili", "aile", "duygu", "özür", "ozur", "naber", "nasılsın", "nasilsin", "günaydın", "gunaydin",
+        "teşekkür", "teşekkürler", "rica", "sohbet", "samimi", "birlikte", "kişisel", "insan", "gönül", "selam",
     },
 }
 
@@ -502,6 +505,51 @@ class FeatureExtractor:
             "interval_method": "beta_normal_approximation",
         }
 
+    @staticmethod
+    def _is_dialogue_document(doc: Optional[Dict[str, Any]], text: str) -> bool:
+        """Identify dialogue/chat corpora where newlines mark turn boundaries vs prose where newlines wrap lines."""
+        if doc:
+            src_type = str(doc.get("source_type") or "").strip().lower()
+            vis = str(doc.get("visibility") or "").strip().lower()
+            fname = str(doc.get("file_name") or doc.get("source_id") or "").strip().lower()
+            if (
+                vis == "private_dialogue"
+                or src_type in ("whatsapp", "telegram", "email_thread", "zoom_teams_vtt", "chat", "dialogue", "interview", "transcript")
+                or fname.startswith("dialogue_")
+            ):
+                return True
+        raw_lines = [ln.strip() for ln in str(text or "").splitlines() if ln.strip()]
+        if any(re.match(r"^(?:\[[^\]]+\]\s*)*\[(?:TARGET_PRIMARY|INTERLOCUTOR_CONTEXT)\]:", ln, re.I) for ln in raw_lines):
+            return True
+        if doc and (doc.get("source_type") or doc.get("visibility")):
+            return False
+        if len(raw_lines) >= 2:
+            if raw_lines[-1][-1] in ".!?" and all(ln[-1] not in ".!?" for ln in raw_lines[:-1]):
+                return False
+            avg_ln_words = sum(len(ln.split()) for ln in raw_lines) / len(raw_lines)
+            punct_end_ratio = sum(1 for ln in raw_lines if ln[-1] in ".!?") / len(raw_lines)
+            if avg_ln_words <= 12.0 and punct_end_ratio < 0.25:
+                return True
+        return False
+
+    @classmethod
+    def _split_corpus_sentences(
+        cls,
+        cleaned_texts: List[str],
+        documents: Optional[List[Dict[str, Any]]] = None,
+    ) -> Tuple[str, List[str], bool]:
+        """Split sentences preserving dialogue turn newlines while keeping wrapped prose paragraphs intact."""
+        combined_text = "\n".join(c for c in cleaned_texts if c)
+        docs_list = documents or []
+        is_dialogue = (
+            any(cls._is_dialogue_document(d, str(d.get("raw_content") or d.get("content") or "")) for d in docs_list)
+            if docs_list
+            else any(cls._is_dialogue_document(None, t) for t in cleaned_texts)
+        )
+        split_pat = r"[.!?\n|]+" if is_dialogue else r"[.!?]+|\n\s*\n"
+        sentences = [s.strip() for s in re.split(split_pat, combined_text) if s.strip()]
+        return combined_text, sentences, is_dialogue
+
     def extract_features(
         self,
         texts: List[str],
@@ -511,7 +559,7 @@ class FeatureExtractor:
         if isinstance(texts, str):
             texts = [texts]
         cleaned_texts = [self._extract_target_body(str(t)) for t in texts]
-        combined_text = " ".join(c for c in cleaned_texts if c)
+        combined_text, sentences, _is_dialogue = self._split_corpus_sentences(cleaned_texts, documents=documents)
         if not combined_text.strip():
             return self._empty_feature_set()
 
@@ -521,7 +569,6 @@ class FeatureExtractor:
             return self._empty_feature_set()
 
         clauses = self._split_clauses(combined_text) or [words]
-        sentences = [s.strip() for s in re.split(r"[.!?]+", combined_text) if s.strip()]
         total_sentences = len(sentences) or 1
 
         # 1. Pronoun analysis (Turkish + English)
@@ -690,46 +737,69 @@ class FeatureExtractor:
         words: List[str],
         total_words: int,
     ) -> Dict[str, Any]:
-        """Quantify the Epistemic Manipulation & Gaslighting Index with Bayesian Credible Intervals."""
+        """Quantify the Epistemic Manipulation & Gaslighting Index with word-boundary matching and 1:1 Beta calibration."""
         lower_text = full_text.lower()
 
-        dogmatic_terms = [
-            "kesinlikle", "asla", "şüphesiz", "suphesiz", "herkes biliyor ki", "herkes bilir ki",
-            "apaçık ortada", "apack ortada", "tartışmasız", "tartismasiz", "hiç kimse inkar edemez",
-            "hic kimse inkar edemez", "tek gerçek", "tek gercek", "mutlaka", "başka yolu yok",
-            "obviously", "undoubtedly", "everyone knows that", "unquestionable", "indisputable",
-            "absolute truth", "beyond question", "without any doubt", "purely", "guaranteed"
-        ]
+        dogmatic_phrases = (
+            "herkes biliyor ki", "herkes bilir ki", "apaçık ortada", "apack ortada",
+            "hiç kimse inkar edemez", "hic kimse inkar edemez", "tek gerçek", "tek gercek",
+            "başka yolu yok", "everyone knows that", "absolute truth", "beyond question",
+            "without any doubt",
+        )
+        dogmatic_single = {
+            "kesinlikle", "asla", "şüphesiz", "suphesiz", "tartışmasız", "tartismasiz",
+            "mutlaka", "obviously", "undoubtedly", "unquestionable", "indisputable",
+            "purely", "guaranteed", "definitely", "certainly",
+        }
 
-        evidence_terms = [
+        external_evidence_phrases = (
             "veri gösteriyor ki", "veri gosteriyor ki", "kanıtlar ışığında", "kanitlar isiginda",
             "araştırmalara göre", "arastirmalara gore", "gözlemlerle uyumlu", "gozlemlerle uyumlu",
-            "olasılıkla", "olasilikla", "plausibly", "belki", "varsayım altında", "varsayim altinda",
-            "evidence suggests", "data indicates", "according to findings", "empirically",
-            "statistically", "probabilistically", "based on observed", "tentatively"
-        ]
+            "varsayım altında", "varsayim altinda", "evidence suggests", "data indicates",
+            "according to findings", "based on observed",
+        )
+        external_evidence_single = {"empirically", "statistically", "probabilistically"}
+        hedging_single = {
+            "olasılıkla", "olasilikla", "plausibly", "plausible", "belki", "tentatively",
+            "olası", "olasi", "muhtemel", "likely", "suggests", "sanırım", "sanirim",
+            "galiba", "herhalde", "sanki",
+        }
 
-        dogmatic_matches = sum(lower_text.count(dt) for dt in dogmatic_terms)
-        evidence_matches = sum(lower_text.count(et) for et in evidence_terms)
+        def _count_phrase_hits(phrases: Tuple[str, ...]) -> int:
+            total = 0
+            for ph in phrases:
+                pat = r"(?<!\w)" + re.escape(ph) + r"(?!\w)"
+                total += len(re.findall(pat, lower_text))
+            return total
 
-        if dogmatic_matches == 0 or evidence_matches == 0:
-            single_dogmatic = {"kesinlikle", "asla", "şüphesiz", "mutlaka", "definitely", "certainly"}
-            single_evidence = {"olası", "muhtemel", "belki", "plausible", "likely", "suggests"}
-            d_hits, e_hits, _ = self._count_negation_aware(words, single_dogmatic, single_evidence)
-            dogmatic_matches = max(dogmatic_matches, d_hits)
-            evidence_matches = max(evidence_matches, e_hits)
+        dog_phrase_hits = _count_phrase_hits(dogmatic_phrases)
+        ext_phrase_hits = _count_phrase_hits(external_evidence_phrases)
+
+        # Negation-aware single-token counts across whole tokens only (prevents "taslak" matching "asla")
+        d_tok_hits, e_tok_hits, _ = self._count_negation_aware(
+            words,
+            dogmatic_single,
+            external_evidence_single | hedging_single,
+        )
+        hedge_hits = sum(1 for w in words if self._matches_lexicon(w, hedging_single))
+
+        dogmatic_matches = dog_phrase_hits + d_tok_hits
+        evidence_matches = ext_phrase_hits + e_tok_hits
 
         dogmatic_density = round((dogmatic_matches / total_words) * 1000, 2)
         evidence_density = round((evidence_matches / total_words) * 1000, 2)
+        external_evidence_density = round(
+            ((ext_phrase_hits + sum(1 for w in words if self._matches_lexicon(w, external_evidence_single))) / total_words) * 1000,
+            2,
+        )
+        hedging_density = round((hedge_hits / total_words) * 1000, 2)
 
-        raw_index = (dogmatic_matches * 1.5) / (dogmatic_matches + evidence_matches + 2.0)
-        manipulation_index = round(min(1.0, max(0.0, raw_index)), 2)
-
-        bayes = self._compute_bayesian_credible_interval(dogmatic_matches * 1.5, evidence_matches + 0.5, total_words)
+        bayes = self._compute_bayesian_credible_interval(dogmatic_matches, evidence_matches, total_words)
         hits_total = dogmatic_matches + evidence_matches
         sufficient_signal = (hits_total >= 1 and total_words >= MIN_WORDS_FOR_INDICATORS) or (hits_total >= 2)
 
         if not sufficient_signal:
+            manipulation_index = 0.0
             risk_tier = "INSUFFICIENT_DATA"
             confidence = round(min(0.35, total_words / 200.0), 2)
             prob_stmt = (
@@ -737,6 +807,7 @@ class FeatureExtractor:
                 f"insufficient lexical signal in corpus (words={total_words}, matches={hits_total})."
             )
         else:
+            manipulation_index = round(float(bayes["posterior_mean"]), 3)
             if manipulation_index >= 0.70:
                 risk_tier = "HIGH (HIGH_MANIPULATION_RISK)"
                 risk_desc = "Pronounced reliance on unsubstantiated, absolutist framing."
@@ -749,8 +820,9 @@ class FeatureExtractor:
 
             confidence = min(0.95, 0.60 + (total_words / 1500.0) * 0.3)
             prob_stmt = (
-                f"Epistemic Manipulation Index (Lexical Indicator): Absolutist unsubstantiated framing tendency estimated at "
-                f"{int(manipulation_index * 100)}% (±{int(bayes['uncertainty_margin']*100)}%) ({risk_desc} Confidence: {int(confidence * 100)}%)."
+                f"Epistemic Manipulation Index (Lexical Indicator): Absolutist unsubstantiated framing share estimated at "
+                f"{int(round(manipulation_index * 100))}% (±{int(round(bayes['uncertainty_margin'] * 100))}%) "
+                f"(95% CI: {bayes['credible_interval_95']}) ({risk_desc} Confidence: {int(confidence * 100)}%)."
             )
 
         return {
@@ -758,12 +830,14 @@ class FeatureExtractor:
             "sufficient_signal": sufficient_signal,
             "score": manipulation_index,
             "estimated_score": manipulation_index,
-            "score_pct": f"{int(manipulation_index * 100)}%",
+            "score_pct": f"{int(round(manipulation_index * 100))}%",
             "credible_interval_95": bayes["credible_interval_95"],
             "uncertainty_margin": bayes["uncertainty_margin"],
             "evidence_density_tier": bayes["evidence_density_tier"],
             "dogmatic_density_per_k": dogmatic_density,
             "evidence_density_per_k": evidence_density,
+            "external_evidence_density_per_k": external_evidence_density,
+            "hedging_density_per_k": hedging_density,
             "risk_tier": risk_tier,
             "confidence_score": round(confidence, 2),
             "probabilistic_statement": prob_stmt,
@@ -775,15 +849,15 @@ class FeatureExtractor:
         total_words: int,
         clauses: Optional[Sequence[List[str]]] = None,
     ) -> Dict[str, Any]:
-        """Quantify Machiavellianism with negation reversal and Bayesian credible intervals."""
+        """Quantify Machiavellianism lexicon share with 1:1 negation reversal and symmetric Beta credible intervals."""
         mach_lexicon = {
             "manipulate", "exploitation", "leverage", "advantage", "subordinate", "opportunism", "deceit",
             "ruthless", "dominate", "maneuver", "outmaneuver", "instrumental", "pragmatic", "utility",
             "firm", "lowest", "cheapest", "overpriced", "bluff", "squeeze", "margin", "resell",
             "insist", "demand", "strictly",
-            "kullanmak", "fayda", "menfaat", "çıkar", "cikar", "koz", "üstünlük", "ustunluk",
+            "menfaat", "fayda", "koz", "üstünlük", "ustunluk",
             "sömürü", "somuru", "araçsallaştırma", "baskınlık", "zaaf", "zaafı", "fırsatçılık",
-            "kâr", "pazarlık", "pazarlik", "baskı", "baski",
+            "pazarlık", "pazarlik",
         }
         coop_lexicon = {
             "cooperate", "mutual", "altruism", "empathy", "ethics", "integrity", "solidarity", "compassion",
@@ -799,36 +873,36 @@ class FeatureExtractor:
         else:
             m_count, c_count, reversals = self._count_negation_aware(words, mach_lexicon, coop_lexicon)
 
-        raw_score = (m_count * 2.2) / (m_count + c_count + 3.0)
-        score = round(min(1.0, max(0.0, raw_score)), 2)
-        bayes = self._compute_bayesian_credible_interval(m_count * 2.2, c_count + 1.5, total_words)
+        bayes = self._compute_bayesian_credible_interval(m_count, c_count, total_words)
         hits_total = m_count + c_count
         sufficient_signal = (hits_total >= 1 and total_words >= MIN_WORDS_FOR_INDICATORS) or (hits_total >= 2)
 
         if not sufficient_signal:
+            score = 0.0
             tier = "INSUFFICIENT_DATA"
             prob_stmt = (
                 f"Machiavellianism & Strategic Utility (Lexical Indicator): INSUFFICIENT_DATA — "
                 f"insufficient lexical signal in corpus (words={total_words}, matches={hits_total})."
             )
         else:
-            if score >= 0.55:
+            score = round(float(bayes["posterior_mean"]), 3)
+            if score >= 0.65:
                 tier = "HIGH / STRATEGIC_MACHIAVELLIAN"
-                desc = "High pragmatic utility and strategic leverage framing, prioritizing power dynamics over moral sentiment."
-            elif score >= 0.25:
+                desc = "High pragmatic utility and strategic leverage framing relative to cooperative lexicon."
+            elif score >= 0.35:
                 tier = "BALANCED / BALANCED_PRAGMATIST"
-                desc = "Open to cooperation while safeguarding strategic interests and institutional rationality."
+                desc = "Balanced mix of pragmatic utility and cooperative framing."
             else:
                 tier = "LOW / COOPERATIVE_ALTRUIST"
                 desc = "High empathy, ethical commitment, and collective solidarity framing predominate."
-            prob_stmt = f"Machiavellianism & Strategic Utility (Lexical Indicator): {int(score * 100)}% (95% CI: {bayes['credible_interval_95']}) ({desc})."
+            prob_stmt = f"Machiavellianism & Strategic Utility (Lexical Indicator): {int(round(score * 100))}% (95% CI: {bayes['credible_interval_95']}) ({desc})."
 
         return {
             "measurement_type": "lexical_indicator",
             "sufficient_signal": sufficient_signal,
             "score": score,
             "estimated_score": score,
-            "score_pct": f"{int(score * 100)}%",
+            "score_pct": f"{int(round(score * 100))}%",
             "credible_interval_95": bayes["credible_interval_95"],
             "uncertainty_margin": bayes["uncertainty_margin"],
             "evidence_density_tier": bayes["evidence_density_tier"],
@@ -846,13 +920,12 @@ class FeatureExtractor:
         total_words: int,
         clauses: Optional[Sequence[List[str]]] = None,
     ) -> Dict[str, Any]:
-        """Quantify Need for Cognitive Closure (Webster & Kruglanski, 1994) with negation & Bayesian CI."""
+        """Quantify Need for Cognitive Closure lexicon share with 1:1 negation & symmetric Beta CI."""
         closure_lexicon = {
             "order", "structure", "predictable", "definite", "final", "decide", "closure", "certainty",
             "settle", "conclusive", "rigid", "fixed", "firm", "lowest", "highest", "minimum", "maximum",
             "bottom", "strict", "must", "exact", "non-negotiable",
-            "düzen", "duzen", "kural", "kesin", "net", "karar", "sonlandırma", "sabit", "kapanma", "tayin",
-            "son",
+            "düzen", "duzen", "kural", "kesin", "mutlak", "sonlandırma", "sabit", "kapanma", "tayin",
         }
         openness_lexicon = {
             "explore", "adapt", "open-ended", "ambiguous", "alternative", "revisit", "evolve", "flexible",
@@ -867,36 +940,36 @@ class FeatureExtractor:
         else:
             cl_count, op_count, reversals = self._count_negation_aware(words, closure_lexicon, openness_lexicon)
 
-        raw_score = (cl_count * 1.8) / (cl_count + op_count + 3.0)
-        score = round(min(1.0, max(0.0, raw_score)), 2)
-        bayes = self._compute_bayesian_credible_interval(cl_count * 1.8, op_count + 1.5, total_words)
+        bayes = self._compute_bayesian_credible_interval(cl_count, op_count, total_words)
         hits_total = cl_count + op_count
         sufficient_signal = (hits_total >= 1 and total_words >= MIN_WORDS_FOR_INDICATORS) or (hits_total >= 2)
 
         if not sufficient_signal:
+            score = 0.0
             tier = "INSUFFICIENT_DATA"
             prob_stmt = (
                 f"Need for Cognitive Closure (Lexical Indicator): INSUFFICIENT_DATA — "
                 f"insufficient lexical signal in corpus (words={total_words}, matches={hits_total})."
             )
         else:
+            score = round(float(bayes["posterior_mean"]), 3)
             if score >= 0.65:
                 tier = "HIGH / HIGH_NEED_FOR_CLOSURE"
-                desc = "Low tolerance for ambiguity; strong preference for rapid decisive judgment and fixed rules."
+                desc = "Low tolerance for ambiguity; strong preference for decisive structure and fixed rules."
             elif score >= 0.35:
                 tier = "BALANCED / CALIBRATED_CLOSURE"
                 desc = "Maintains structural order while remaining adaptable to new evidence."
             else:
                 tier = "OPEN / HIGH_AMBIGUITY_TOLERANCE"
                 desc = "Comfortable operating under ambiguity; exploratory and open to alternative hypotheses."
-            prob_stmt = f"Need for Cognitive Closure (Lexical Indicator): {int(score * 100)}% (95% CI: {bayes['credible_interval_95']}) ({desc})."
+            prob_stmt = f"Need for Cognitive Closure (Lexical Indicator): {int(round(score * 100))}% (95% CI: {bayes['credible_interval_95']}) ({desc})."
 
         return {
             "measurement_type": "lexical_indicator",
             "sufficient_signal": sufficient_signal,
             "score": score,
             "estimated_score": score,
-            "score_pct": f"{int(score * 100)}%",
+            "score_pct": f"{int(round(score * 100))}%",
             "credible_interval_95": bayes["credible_interval_95"],
             "uncertainty_margin": bayes["uncertainty_margin"],
             "evidence_density_tier": bayes["evidence_density_tier"],
@@ -1002,28 +1075,30 @@ class FeatureExtractor:
         else:
             arousal_count, calm_count, reversals = self._count_negation_aware(words, arousal_lexicon, calm_lexicon)
 
-        volatility_score = round(min(1.0, (arousal_count * 2.5) / (total_words / 100.0 + calm_count + 1.0)), 2)
-        composure_score = round(1.0 - volatility_score, 2)
-        bayes = self._compute_bayesian_credible_interval(arousal_count * 2.0, calm_count + 2.0, total_words)
+        bayes = self._compute_bayesian_credible_interval(arousal_count, calm_count, total_words)
         hits_total = arousal_count + calm_count
         sufficient_signal = (hits_total >= 1 and total_words >= MIN_WORDS_FOR_INDICATORS) or (hits_total >= 2)
 
         if not sufficient_signal:
+            volatility_score = 0.0
+            composure_score = 0.0
             tier = "INSUFFICIENT_DATA"
             prob_stmt = (
                 f"Affective Balance & Reactivity (Lexical Indicator): INSUFFICIENT_DATA — "
                 f"insufficient lexical signal in corpus (words={total_words}, matches={hits_total})."
             )
         else:
-            if volatility_score >= 0.50:
+            volatility_score = round(float(bayes["posterior_mean"]), 3)
+            composure_score = round(1.0 - volatility_score, 3)
+            if volatility_score >= 0.65:
                 tier = "HIGH_AFFECTIVE_VOLATILITY"
-                desc = "Elevated agitation and sharp affective swings observed under pressure or crisis."
-            elif volatility_score >= 0.20:
+                desc = "Elevated agitation and sharp affective swings observed relative to calm markers."
+            elif volatility_score >= 0.35:
                 tier = "BALANCED_REACTIVITY"
                 desc = "Emotional expressions stay within a context-appropriate, controllable reactivity range."
             else:
                 tier = "STOIC_COMPOSURE"
-                desc = "High emotional self-regulation; maintains calm, objective tone even under pressure."
+                desc = "High emotional self-regulation; maintains calm tone even under pressure."
             prob_stmt = f"Affective Balance & Reactivity (Lexical Indicator): {tier} ({desc})."
 
         return {
@@ -1031,6 +1106,8 @@ class FeatureExtractor:
             "sufficient_signal": sufficient_signal,
             "volatility_score": volatility_score,
             "composure_score": composure_score,
+            "arousal_hits": arousal_count,
+            "calm_hits": calm_count,
             "credible_interval_95": bayes["credible_interval_95"],
             "uncertainty_margin": bayes["uncertainty_margin"],
             "negated_reversals_detected": reversals,
@@ -1208,11 +1285,15 @@ class FeatureExtractor:
         else:
             ctx_variance = 0.0
 
+        total_caps_sents = len(sentences) or 1
+        classified_count = max(0, total_caps_sents - unclassified_sentences)
         return {
             "theory": "Mischel & Shoda (1995) Cognitive-Affective Personality System (CAPS)",
             "contextual_plasticity_index": ctx_variance,
             "observed_contexts_count": len(rigidity_scores),
+            "classified_sentences_count": classified_count,
             "unclassified_sentences_count": unclassified_sentences,
+            "unclassified_ratio": round(unclassified_sentences / total_caps_sents, 3),
             "contexts": context_profiles,
             "if_then_signatures": signatures,
         }
@@ -1363,7 +1444,7 @@ class FeatureExtractor:
         passages = extract_target_primary_passages(text or "", source_id=source_id)
         return "\n".join(p["text"] for p in passages if p.get("text"))
 
-    def _compute_channel_profile(self, channel_text: str) -> Dict[str, Any]:
+    def _compute_channel_profile(self, channel_text: str, is_dialogue: bool = False) -> Dict[str, Any]:
         """Compute normalized style, sentiment, and calibration profile for a single visibility channel."""
         words = _TOKEN_RE.findall(channel_text.lower())
         word_count = len(words)
@@ -1377,7 +1458,8 @@ class FeatureExtractor:
                 "type_token_ratio": 0.0,
             }
         clauses = self._split_clauses(channel_text) or [words]
-        sentences = [s.strip() for s in re.split(r"[.!?]+", channel_text) if s.strip()]
+        split_pat = r"[.!?\n|]+" if is_dialogue else r"[.!?]+|\n\s*\n"
+        sentences = [s.strip() for s in re.split(split_pat, channel_text) if s.strip()]
         sent_count = len(sentences) or 1
 
         cert_cnt, tent_cnt, _ = self._count_negation_aware_clauses(clauses, CERTAINTY_MARKERS, TENTATIVE_MARKERS)
@@ -1442,8 +1524,8 @@ class FeatureExtractor:
                 if clean_body:
                     priv_texts.append(clean_body)
 
-        pub_profile = self._compute_channel_profile("\n".join(pub_texts))
-        priv_profile = self._compute_channel_profile("\n".join(priv_texts))
+        pub_profile = self._compute_channel_profile("\n".join(pub_texts), is_dialogue=False)
+        priv_profile = self._compute_channel_profile("\n".join(priv_texts), is_dialogue=True)
 
         if pub_profile["word_count"] < 15 or priv_profile["word_count"] < 15:
             return {

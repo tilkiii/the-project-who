@@ -326,21 +326,25 @@ class ProfileEvaluator:
             split_method = "unindexed_document_lexical_holdout"
 
         all_segments: List[Dict[str, str]] = []
+        segments_by_doc: List[List[Dict[str, str]]] = []
         for rec in doc_records:
             clean_body = rec["clean_body"]
             paragraphs = [
                 p.strip()
-                for p in re.split(r"\n\s*\n|(?<=[.!?])\s+", clean_body)
+                for p in re.split(r"\n\s*\n|(?<=[.!?])\s+|\n(?=\S)", clean_body)
                 if len(p.strip().split()) >= 5 and not p.strip().startswith("#")
             ]
-            for para in paragraphs:
-                all_segments.append({"source_id": rec["source_id"], "text": para})
+            doc_segs = [{"source_id": rec["source_id"], "text": para} for para in paragraphs]
+            if doc_segs:
+                segments_by_doc.append(doc_segs)
+                all_segments.extend(doc_segs)
 
         if len(all_segments) < 4:
             # Fallback if minimal corpus: split sentences across ordered cleaned target-only text
-            combined = " ".join(rec["clean_body"] for rec in doc_records)
-            sents = [s.strip() for s in re.split(r"[.!?]+", combined) if len(s.strip().split()) >= 3]
+            combined = "\n".join(rec["clean_body"] for rec in doc_records)
+            sents = [s.strip() for s in re.split(r"[.!?\n]+", combined) if len(s.strip().split()) >= 3]
             all_segments = [{"source_id": "corpus_segment", "text": s} for s in sents]
+            segments_by_doc = []
 
         if len(all_segments) < 2:
             return {
@@ -360,6 +364,7 @@ class ProfileEvaluator:
                 "log_loss_skill_score_llss": None,
                 "holdout_accuracy_pct": None,
                 "semantic_alignment_score": None,
+                "topic_drift_jaccard": None,
                 "empirical_confidence_score": None,
                 "prior_fallback_confidence": 0.68,
                 "prior_fallback_brier_estimate": 0.22,
@@ -368,12 +373,18 @@ class ProfileEvaluator:
                 "sample_predictions": [],
             }
 
-        split_idx = max(1, int(len(all_segments) * (1.0 - holdout_ratio)))
-        if split_idx >= len(all_segments):
-            split_idx = len(all_segments) - 1
-
-        train_segments = all_segments[:split_idx]
-        holdout_segments = all_segments[split_idx:]
+        if len(segments_by_doc) >= 3:
+            doc_split_idx = max(1, min(len(segments_by_doc) - 1, round(len(segments_by_doc) * (1.0 - holdout_ratio))))
+            train_segments = [s for grp in segments_by_doc[:doc_split_idx] for s in grp]
+            holdout_segments = [s for grp in segments_by_doc[doc_split_idx:] for s in grp]
+            if temporal_verified:
+                split_method = "chronological_session_holdout"
+        else:
+            split_idx = max(1, int(len(all_segments) * (1.0 - holdout_ratio)))
+            if split_idx >= len(all_segments):
+                split_idx = len(all_segments) - 1
+            train_segments = all_segments[:split_idx]
+            holdout_segments = all_segments[split_idx:]
 
         train_texts = [seg["text"] for seg in train_segments]
         fe = FeatureExtractor(output_dir=None)
@@ -510,11 +521,22 @@ class ProfileEvaluator:
         import random
         n_h = len(brier_errors)
         brier_score = round(sum(brier_errors) / n_h, 4)
-        bs_ref = round(max(0.12, sum(base_brier_errors) / n_h), 4)
+        raw_base_mean = sum(base_brier_errors) / n_h
+        bs_ref = round(raw_base_mean, 4)
         bss = round((bs_ref - brier_score) / max(bs_ref, 1e-6), 4)
         log_loss = round(sum(log_losses) / n_h, 4)
-        base_ll_mean = max(0.25, sum(base_log_losses) / n_h)
-        ll_skill = round((base_ll_mean - log_loss) / max(base_ll_mean, 1e-6), 4)
+        base_ll_mean = max(1e-6, sum(base_log_losses) / n_h)
+        ll_skill = round((base_ll_mean - log_loss) / base_ll_mean, 4)
+
+        holdout_vocab = {
+            w.lower()
+            for seg in holdout_segments
+            for w in re.findall(r"\b\w{4,}\b", seg["text"].lower())
+        }
+        vocab_union = train_vocab | holdout_vocab
+        topic_drift_jaccard = round(
+            1.0 - (len(train_vocab & holdout_vocab) / len(vocab_union)), 3
+        ) if vocab_union else None
 
         # Nonparametric Bootstrap 95% Confidence Intervals (B=200 resamples, fixed seed)
         rng_boot = random.Random(42)
@@ -523,7 +545,7 @@ class ProfileEvaluator:
         for _ in range(200):
             indices = [rng_boot.randrange(n_h) for _ in range(n_h)]
             b_m = sum(brier_errors[k] for k in indices) / n_h
-            b_r = max(0.12, sum(base_brier_errors[k] for k in indices) / n_h)
+            b_r = max(1e-6, sum(base_brier_errors[k] for k in indices) / n_h)
             boot_bs.append(b_m)
             boot_bss.append((b_r - b_m) / b_r)
         boot_bs.sort()
@@ -558,6 +580,7 @@ class ProfileEvaluator:
             "brier_reference_base_rate": bs_ref,
             "brier_skill_score_bss": bss,
             "bss_ci_95": bss_ci_95,
+            "topic_drift_jaccard": topic_drift_jaccard,
             "log_loss_score": log_loss,
             "log_loss_skill_score_llss": ll_skill,
             "holdout_accuracy_pct": accuracy_pct,
@@ -1720,11 +1743,34 @@ class ProfileEvaluator:
                         })
                         break
 
+        # Exclude generic conversational filler and target name words from evidence overlap
+        target_name_words = {
+            t for t in re.findall(r"[^\W_]{3,}", (self.target_name or "").replace("İ", "i").lower())
+        }
+        generic_filler = {
+            "this", "that", "these", "those", "with", "from", "into", "about", "there", "here",
+            "very", "also", "only", "when", "what", "which", "have", "will", "would", "could",
+            "should", "based", "statements", "documented", "hello", "great", "today", "maybe",
+            "selam", "naber", "olur", "tamam", "evet", "hayır", "hayir", "bugün", "bugun",
+            "yarın", "yarin", "akşam", "aksam", "biraz", "belki", "benim", "senin", "böyle",
+            "boyle", "şöyle", "nasıl", "nasil", "nerede", "burada", "orada", "zaten", "falan",
+            "bunu", "şunu", "için", "icin", "gibi", "daha", "olan", "olarak", "şimdi", "simdi",
+            "gidelim", "yapalım", "yapalim", "bakalım", "bakalim", "sanırım", "sanirim",
+        } | target_name_words
+
+        personal_claim_re = re.compile(
+            r"\b(?:oturuyorum|yaşıyorum|yasiyorum|çalışıyorum|calisiyorum|okuyorum|mezunum|"
+            r"her\s+(?:gün|gun|hafta|pazartesi|salı|sali|çarşamba|carsamba|perşembe|persembe|cuma|cumartesi|pazar)|"
+            r"gittiğim|gittigim|live\s+in|work\s+(?:at|in)|study\s+(?:at|in)|every\s+(?:day|week|friday))\b",
+            re.IGNORECASE,
+        )
+
         # Construct Evidence Ledger (match candidate content words against target-only corpus sentences)
         cand_keywords = {
             w.lower().strip(".,!?;:\"'()[]")
-            for w in candidate_text.split()
+            for w in candidate_text.replace("İ", "i").split()
             if len(w.strip(".,!?;:\"'()[]")) >= 4
+            and w.lower().strip(".,!?;:\"'()[]") not in generic_filler
         }
         evidence_ledger: List[Dict[str, Any]] = []
         contradicted_snippets = {cq["corpus_quote"] for cq in contradicting_quotes}
@@ -1733,14 +1779,15 @@ class ProfileEvaluator:
             for source_id, content in cleaned_docs:
                 for line in re.split(r"\n|(?<=[.!?])\s+", content):
                     line_clean = line.strip()
-                    if len(line_clean) < 25 or line_clean.startswith("#"):
+                    if len(line_clean) < 20 or line_clean.startswith("#"):
                         continue
                     if line_clean[:220] in contradicted_snippets:
                         continue
                     line_words = {
                         w.lower().strip(".,!?;:\"'()[]")
-                        for w in line_clean.split()
+                        for w in line_clean.replace("İ", "i").split()
                         if len(w.strip(".,!?;:\"'()[]")) >= 4
+                        and w.lower().strip(".,!?;:\"'()[]") not in generic_filler
                     }
                     if not line_words:
                         continue
@@ -1762,15 +1809,53 @@ class ProfileEvaluator:
                 if len(evidence_ledger) >= 3:
                     break
 
+        # Verify every sentence making a concrete personal/biographical/habitual claim has direct sentence-level support
+        unverified_personal_claims: List[str] = []
+        for cs in cand_sentences:
+            if not personal_claim_re.search(cs):
+                continue
+            cs_words = {
+                w.lower().strip(".,!?;:\"'()[]")
+                for w in cs.replace("İ", "i").split()
+                if len(w.strip(".,!?;:\"'()[]")) >= 4
+                and w.lower().strip(".,!?;:\"'()[]") not in generic_filler
+            }
+            if not cs_words:
+                unverified_personal_claims.append(cs[:200])
+                continue
+            sent_backed = False
+            for _, content in cleaned_docs:
+                for line in re.split(r"\n|(?<=[.!?])\s+", content):
+                    lw = {
+                        w.lower().strip(".,!?;:\"'()[]")
+                        for w in line.replace("İ", "i").split()
+                        if len(w.strip(".,!?;:\"'()[]")) >= 4
+                        and w.lower().strip(".,!?;:\"'()[]") not in generic_filler
+                    }
+                    if len(cs_words & lw) >= min(2, len(cs_words)):
+                        sent_backed = True
+                        break
+                if sent_backed:
+                    break
+            if not sent_backed:
+                unverified_personal_claims.append(cs[:200])
+
         if contradicting_quotes:
             alignment_status = "CONTRADICTED_BY_CORPUS"
+        elif unverified_personal_claims:
+            alignment_status = "UNSUPPORTED_FACTUAL_CLAIM"
         elif evidence_ledger:
             alignment_status = "SUPPORTED"
         else:
             alignment_status = "UNSUPPORTED"
 
-        epistemic_supported = alignment_status == "SUPPORTED" or (
-            alignment_status == "UNSUPPORTED" and len(all_cand_content) < 2
+        epistemic_supported = (
+            alignment_status == "SUPPORTED"
+            and not unverified_personal_claims
+        ) or (
+            alignment_status == "UNSUPPORTED"
+            and len(all_cand_content - generic_filler) < 2
+            and not unverified_personal_claims
         )
         referee_passed = style_gate_passed and (len(violations) == 0) and epistemic_supported
 
@@ -1786,6 +1871,7 @@ class ProfileEvaluator:
             "epistemic_claim_support": {
                 "alignment_status": alignment_status,
                 "contradicting_quotes": contradicting_quotes,
+                "unverified_personal_claims": unverified_personal_claims,
                 "evidence_count": len(evidence_ledger),
             },
             "boundary_violations": violations,
@@ -1864,17 +1950,82 @@ class ProfileEvaluator:
         consistency_elements = [has_skill, has_mindset, has_graph, bool(character_data)]
         profile_consistency_score = sum(1 for el in consistency_elements if el) / len(consistency_elements)
 
-        # 5. Retrieval Quality Score (strictly 0.0 when index is empty, monotonic in chunks_indexed)
+        # 5. Retrieval Quality, Valid Index Check, Embedding Space Compatibility & Self-Retrieval Check
+        from who.vault.vector_embedder import VectorEmbedder, _is_valid_chunk_record
+
         chroma_idx = self.dirs.chroma_dir / "local_vector_index.json"
-        chunks_indexed = 0
+        raw_records_count = 0
+        valid_records: List[Dict[str, Any]] = []
         if chroma_idx.exists():
             try:
                 with open(chroma_idx, "r", encoding="utf-8") as f:
-                    chunks_indexed = len(json.load(f))
+                    loaded_idx = json.load(f)
+                if isinstance(loaded_idx, list):
+                    raw_records_count = len(loaded_idx)
+                    valid_records = [rec for rec in loaded_idx if _is_valid_chunk_record(rec)]
             except Exception:
                 pass
 
-        retrieval_quality_score = min(1.0, chunks_indexed / 10.0) if chunks_indexed > 0 else 0.0
+        chunks_indexed = len(valid_records)
+        non_target_speaker_leaks = sum(
+            1
+            for rec in valid_records
+            if (rec.get("metadata") or {}).get("speaker", "TARGET_PRIMARY") != "TARGET_PRIMARY"
+        )
+        ve_eval = VectorEmbedder(self.target_name, chroma_dir=self.dirs.chroma_dir)
+        active_query_dim: Optional[int] = None
+        active_query_model = ""
+        idx_dim: Optional[int] = None
+        self_retrieval_recall: Optional[float] = None
+        index_compatible = False
+
+        if raw_records_count > 0 and chunks_indexed == 0:
+            index_status = "INVALID_INDEX_RECORDS"
+            retrieval_quality_score = 0.0
+        elif chunks_indexed == 0:
+            index_status = "MISSING_INDEX"
+            retrieval_quality_score = 0.0
+        else:
+            q_vec, q_space = ve_eval._get_query_embedding_and_space("retrieval verification probe")
+            active_query_dim = len(q_vec)
+            active_query_model = str(q_space.get("embedding_model") or "")
+            idx_dims = {len(rec["embedding"]) for rec in valid_records}
+            idx_dim = next(iter(idx_dims)) if len(idx_dims) == 1 else None
+            meta_model = str((ve_eval.index_meta or {}).get("embedding_model") or "")
+            meta_dim = int((ve_eval.index_meta or {}).get("dimension") or 0)
+
+            model_compatible = (
+                not meta_model
+                or not active_query_model
+                or meta_model == active_query_model
+            )
+            dim_compatible = (idx_dim is not None) and (idx_dim == active_query_dim) and (not meta_dim or meta_dim == idx_dim)
+            index_compatible = bool(dim_compatible and model_compatible)
+
+            if not index_compatible:
+                index_status = "INDEX_INCOMPATIBLE"
+                # Bounded small coverage signal only (never 1.0 when vector space mismatches active provider)
+                retrieval_quality_score = round(min(0.20, chunks_indexed * 0.05), 2)
+            else:
+                sample_step = max(1, chunks_indexed // 3)
+                probe_chunks = [valid_records[min(chunks_indexed - 1, k * sample_step)] for k in range(min(3, chunks_indexed))]
+                hits = 0
+                for pc in probe_chunks:
+                    probe_text = str(pc.get("text") or "").strip()[:160]
+                    matches = ve_eval.search_similar(probe_text, top_k=3) if probe_text else []
+                    if any(m.get("text") == pc.get("text") for m in matches):
+                        hits += 1
+                    for m in matches:
+                        if (m.get("metadata") or {}).get("speaker", "TARGET_PRIMARY") != "TARGET_PRIMARY":
+                            non_target_speaker_leaks += 1
+                self_retrieval_recall = round(hits / max(1, len(probe_chunks)), 3)
+                coverage_factor = min(1.0, chunks_indexed / 10.0)
+                if non_target_speaker_leaks > 0:
+                    index_status = "SPEAKER_LEAK_DETECTED"
+                    retrieval_quality_score = 0.0
+                else:
+                    retrieval_quality_score = round((0.5 * coverage_factor) + (0.5 * self_retrieval_recall), 2)
+                    index_status = "VERIFIED" if self_retrieval_recall >= 0.67 else "DEGRADED_RETRIEVAL"
 
         # 6. Hallucination Rate Assessment (honest unverified quote ratio without 0.15 artificial cap)
         if quotes_to_verify:
@@ -1894,7 +2045,7 @@ class ProfileEvaluator:
         is_prior_fallback = bool(backtest_report.get("is_prior_fallback", False) or raw_emp is None)
         empirical_conf_for_score = 0.0 if is_prior_fallback else float(raw_emp)
 
-        # Overall Benchmark Score (missing empirical components contribute 0.0, never inflated priors)
+        # Overall Benchmark Score (missing or incompatible components do not receive full credit)
         overall_score = round(
             (citation_validity_score * 0.30)
             + (profile_consistency_score * 0.30)
@@ -1904,17 +2055,61 @@ class ProfileEvaluator:
             2,
         )
 
-        is_research_grade = (
-            overall_score >= 0.80
-            and verified_count >= 2
+        corpus_and_index_verified = (
+            verified_count >= 2
             and chunks_indexed >= 3
+            and index_compatible
+            and index_status == "VERIFIED"
+            and non_target_speaker_leaks == 0
+            and overall_score >= 0.75
             and not is_prior_fallback
         )
+        if corpus_and_index_verified:
+            verdict = "CORPUS_AND_INDEX_VERIFIED"
+        elif index_status in ("INDEX_INCOMPATIBLE", "INVALID_INDEX_RECORDS", "SPEAKER_LEAK_DETECTED"):
+            verdict = index_status
+        else:
+            verdict = "NEEDS_MORE_CORPUS_DATA"
+
+        temporal_status = (
+            "CALIBRATED_TEMPORAL_CONSISTENCY"
+            if (not is_prior_fallback and backtest_report.get("temporal_verified") and (brier_score is not None and brier_score <= 0.25))
+            else ("UNVERIFIED_TIMESTAMPS" if (not is_prior_fallback and not backtest_report.get("temporal_verified")) else "INSUFFICIENT_OR_HIGH_VARIANCE")
+        )
+
+        capability_verdicts = {
+            "index_and_retrieval": {
+                "status": index_status,
+                "score": round(retrieval_quality_score, 2),
+                "valid_chunks": chunks_indexed,
+                "raw_records_count": raw_records_count,
+                "index_compatible": index_compatible,
+                "index_dimension": idx_dim,
+                "active_query_dimension": active_query_dim,
+                "self_retrieval_recall_at_3": self_retrieval_recall,
+                "non_target_speaker_leaks": non_target_speaker_leaks,
+            },
+            "temporal_linguistic_consistency": {
+                "status": temporal_status,
+                "temporal_verified": bool(backtest_report.get("temporal_verified", False)),
+                "split_method": backtest_report.get("split_method"),
+                "holdout_accuracy_pct": backtest_report.get("holdout_accuracy_pct"),
+                "brier_score": brier_score,
+                "brier_reference_base_rate": backtest_report.get("brier_reference_base_rate"),
+                "brier_skill_score_bss": backtest_report.get("brier_skill_score_bss"),
+                "topic_drift_jaccard": backtest_report.get("topic_drift_jaccard"),
+            },
+            "behavioral_decision_holdout": {
+                "status": "NOT_EVALUATED_NO_DECISION_LABELS",
+                "note": "Requires timestamped, independently labeled decision outcomes; raw chat logs test linguistic consistency only.",
+            },
+        }
 
         results = {
             "target_name": self.target_name,
             "overall_evaluation_score": overall_score,
             "overall_score_pct": f"{int(overall_score * 100)}%",
+            "capability_verdicts": capability_verdicts,
             "metrics": {
                 "citation_validity": {
                     "score": round(citation_validity_score, 2),
@@ -1934,12 +2129,20 @@ class ProfileEvaluator:
                 "retrieval_quality": {
                     "score": round(retrieval_quality_score, 2),
                     "chunks_indexed": chunks_indexed,
-                    "metric_meaning": "vector_index_chunk_coverage_not_retrieval_precision",
+                    "raw_records_count": raw_records_count,
+                    "index_status": index_status,
+                    "index_compatible": index_compatible,
+                    "index_dimension": idx_dim,
+                    "active_query_dimension": active_query_dim,
+                    "self_retrieval_recall_at_3": self_retrieval_recall,
+                    "non_target_speaker_leaks": non_target_speaker_leaks,
+                    "metric_meaning": "compatible_valid_index_coverage_and_self_retrieval",
                 },
                 "index_coverage": {
                     "score": round(retrieval_quality_score, 2),
                     "chunks_indexed": chunks_indexed,
-                    "metric_meaning": "vector_index_chunk_coverage_not_retrieval_precision",
+                    "index_status": index_status,
+                    "metric_meaning": "compatible_valid_index_coverage_and_self_retrieval",
                 },
                 "hallucination_rate": {
                     "score": hallucination_rate,
@@ -1947,6 +2150,9 @@ class ProfileEvaluator:
                 },
                 "temporal_holdout_backtest": {
                     "brier_score": brier_score,
+                    "brier_reference_base_rate": backtest_report.get("brier_reference_base_rate"),
+                    "brier_skill_score_bss": backtest_report.get("brier_skill_score_bss"),
+                    "topic_drift_jaccard": backtest_report.get("topic_drift_jaccard"),
                     "is_prior_fallback": is_prior_fallback,
                     "temporal_verified": backtest_report.get("temporal_verified", False),
                     "split_method": backtest_report.get("split_method", "unindexed_document_lexical_holdout"),
@@ -1958,7 +2164,7 @@ class ProfileEvaluator:
                 },
             },
             "temporal_backtest": backtest_report,
-            "evaluation_verdict": "RESEARCH_GRADE" if is_research_grade else "NEEDS_MORE_CORPUS_DATA",
+            "evaluation_verdict": verdict,
         }
 
         # Save evaluation report to vault

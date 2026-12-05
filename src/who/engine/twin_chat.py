@@ -15,6 +15,7 @@ from who.engine.evaluator import ProfileEvaluator
 from who.harvest.social_context_ingestor import load_cultural_signals
 from who.learn.feature_extractor import CAPS_CONTEXT_MARKERS
 from who.utils.logger import get_logger
+from who.utils.provenance import detect_passage_language
 from who.utils.text_cleaner import is_boilerplate_or_junk, search_raw_corpus_paragraphs
 from who.vault.vector_embedder import VectorEmbedder
 
@@ -47,6 +48,49 @@ class TwinChat:
         "teorem", "akademik", "metodoloji", "makale", "hipotez",
         "theoretical", "institutional", "equilibrium",
     }
+    FACTUAL_QUERY_TOKENS = {
+        "nerede", "nereli", "nereye", "nereden", "hangi", "okul", "okulun", "okuyorsun",
+        "okudun", "üniversite", "universite", "bölüm", "bolum", "iş", "işin", "çalışıyorsun",
+        "calisiyorsun", "meslek", "oturuyorsun", "yaşıyorsun", "yasiyorsun", "adres",
+        "ev", "şehir", "sehir", "yaş", "kaç", "kac", "kim", "kimsin", "kimin",
+        "alışkanlık", "aliskanlik", "geçmiş", "gecmis", "stance", "policy", "position",
+        "audit", "audits", "governance", "work", "live", "study", "school", "college",
+        "career", "job", "city", "where", "which", "what", "who", "whom", "when", "why",
+    }
+    GREETING_TOKENS = {
+        "selam", "merhaba", "slm", "hey", "hi", "hello", "naber", "günaydın", "gunaydin",
+        "nasılsın", "nasilsin", "iyiyim", "sup", "yo",
+    }
+
+    @classmethod
+    def _classify_turn_intent(cls, user_message: str) -> Dict[str, bool]:
+        """Separate pure social pleasantries/invitations from factual/biographical/stance queries."""
+        msg_low = str(user_message or "").replace("İ", "i").lower().strip()
+        tokens = set(re.findall(r"[^\W_]+", msg_low, re.UNICODE))
+        asks_factual = bool(tokens & cls.FACTUAL_QUERY_TOKENS)
+        has_question = "?" in msg_low or bool(tokens & {"mi", "mı", "mu", "mü"})
+
+        # Simple short greeting without any factual keyword
+        is_brief_greeting = (
+            len(tokens) <= 4
+            and not asks_factual
+            and (bool(tokens & cls.GREETING_TOKENS) or "iyi günler" in msg_low or "good morning" in msg_low)
+        )
+        # Open social planning/check-in ("Selam naber, bu akşam plan yapalım mı?") with zero factual query markers
+        is_social_invitation = (
+            len(tokens) <= 10
+            and not asks_factual
+            and bool(tokens & {"selam", "merhaba", "naber", "nasılsın", "nasilsin", "plan", "buluşalım", "bulusalim", "takılalım"})
+            and bool(tokens & {"selam", "merhaba", "naber", "nasılsın", "nasilsin", "hey", "hi", "hello"})
+        )
+        is_pure_social = bool((is_brief_greeting or is_social_invitation) and not asks_factual)
+        # Mixed message: contains factual query AND social greeting/invitation
+        is_mixed_factual_social = bool(asks_factual and bool(tokens & {"plan", "buluşalım", "bulusalim", "görüşelim"}))
+        return {
+            "is_pure_social": is_pure_social,
+            "asks_factual": asks_factual or (has_question and not is_pure_social),
+            "is_mixed_factual_social": is_mixed_factual_social,
+        }
 
     def _detect_caps_context(self, user_message: str) -> str:
         """Identify active Mischel CAPS situational context from user message."""
@@ -154,8 +198,12 @@ class TwinChat:
                 "stilted politeness formulas, or robotic corporate phrasing not present in the subject's samples."
             ),
             (
-                "3. Language: Reply in the same language the user writes in (e.g., natural English for English prompts, "
-                "natural Turkish for Turkish prompts), preserving authentic code-switching or casing habits observed in the profile."
+                "3. Language & Epistemic Honesty: Reply in the same language the user writes in "
+                "(natural Turkish for Turkish prompts, natural English for English prompts), preserving authentic "
+                "casing/punctuation habits. NEVER invent ungrounded cities, neighborhoods, schools, workplaces, or "
+                "recurring habits (e.g. weekly cafe routines) that are absent from corpus records. If asked a personal/"
+                "biographical question mixed with a social invitation, honestly state what cannot be verified from records "
+                "while keeping the social part natural."
             ),
         ]
 
@@ -206,43 +254,64 @@ class TwinChat:
     def respond(self, user_message: str) -> str:
         """
         Generate twin response conforming to character lore, epistemic rules, CAPS context,
-        and Two-Stage Stylometric JSD Referee Gate.
+        and Two-Stage Stylometric + Factual Referee Gate.
         """
-        # 1. Determine active tone & CAPS situational context
+        # 1. Determine active tone, CAPS situational context & language/intent
         active_tone = self._resolve_tone(user_message)
         active_caps_context = self._detect_caps_context(user_message)
-
-        # 2. Retrieve relevant context quotes (filter out boilerplate & web junk)
-        quotes_ctx = ""
-        user_msg_clean = user_message.strip()
-        msg_tokens = set(re.findall(r"\b\w+\b", user_msg_clean.lower()))
-        is_greeting_or_chatter = len(msg_tokens) <= 4 and (
-            bool(msg_tokens & {"selam", "merhaba", "hey", "hi", "hello", "naber", "günaydın"})
-            or "iyi günler" in user_msg_clean.lower()
+        intent = self._classify_turn_intent(user_message)
+        is_pure_social = intent["is_pure_social"]
+        user_lang = detect_passage_language(user_message)
+        msg_tokens_low = set(re.findall(r"[^\W_]+", str(user_message or "").replace("İ", "i").lower(), re.UNICODE))
+        is_turkish = (
+            user_lang in ("tr", "mixed")
+            or any(ch in "çğıöşüÇĞİÖŞÜ" for ch in user_message)
+            or bool(
+                msg_tokens_low
+                & {
+                    "selam", "merhaba", "slm", "naber", "nasilsin", "gunaydin",
+                    "nerede", "nereli", "nereye", "nereden", "hangi", "okul",
+                    "okulun", "okuyorsun", "okudun", "universite", "bolum",
+                    "calisiyorsun", "meslek", "oturuyorsun", "yasiyorsun",
+                    "sehir", "kac", "kim", "kimsin", "kimin", "bulusalim",
+                    "aksam", "yarin", "bugun", "evet", "hayir", "bence",
+                }
+            )
         )
 
+        # 2. Retrieve relevant context quotes (enforce similarity threshold & strip target name noise)
+        quotes_ctx = ""
         valid_quotes: List[str] = []
-        if not is_greeting_or_chatter:
+        if not is_pure_social:
             context_chunks = self.vector_store.search_similar(user_message, top_k=6)
             for c in context_chunks:
                 if (c.get("metadata") or {}).get("speaker", "TARGET_PRIMARY") != "TARGET_PRIMARY":
+                    continue
+                if float(c.get("similarity_score", 0.0)) < 0.35:
                     continue
                 text = (c.get("text") or "").strip()
                 if text and len(text) > 35 and not is_boilerplate_or_junk(text):
                     valid_quotes.append(text)
             if not valid_quotes and self.dirs.raw_data_dir.exists():
-                for c in search_raw_corpus_paragraphs(self.dirs.raw_data_dir, user_message, top_k=2):
+                for c in search_raw_corpus_paragraphs(
+                    self.dirs.raw_data_dir,
+                    user_message,
+                    top_k=3,
+                    target_name=self.target_name,
+                ):
                     text = (c.get("text") or "").strip()
                     if text and len(text) > 25 and not is_boilerplate_or_junk(text):
                         valid_quotes.append(text)
             if valid_quotes:
                 quotes_ctx = "\n".join(f'- Quotation: "{q[:250]}"' for q in valid_quotes[:2])
 
-            # Pre-generation Evidence Gate for factual non-greeting turns when corpus has zero target text
+            # Pre-generation Evidence Gate for factual/non-pure-social turns on empty corpus
             corpus_probe = self.evaluator.verify_stylometric_and_epistemic_fidelity("corpus availability check")
             if corpus_probe.get("status") == "INSUFFICIENT_DATA" and not valid_quotes:
                 abstention = (
-                    f"[{self.target_name}]: Insufficient verified primary corpus evidence to answer this factual prompt."
+                    f"[{self.target_name}]: Korpustaki doğrulanmış birincil kayıtlarda bu soruyu yanıtlayacak kanıt bulunmuyor."
+                    if is_turkish
+                    else f"[{self.target_name}]: Insufficient verified primary corpus evidence to answer this factual prompt."
                 )
                 self.last_turn_diagnostics = {
                     "active_tone": active_tone,
@@ -254,6 +323,7 @@ class TwinChat:
                     "evidence_ledger": [],
                     "history_committed": False,
                     "provider_invoked": False,
+                    "index_status": getattr(self.vector_store, "last_search_status", "IDLE"),
                 }
                 return abstention
 
@@ -304,31 +374,85 @@ class TwinChat:
             response_text = "\n".join(cleaned_lines).strip() or response_text
             referee_audit = self.evaluator.verify_stylometric_and_epistemic_fidelity(response_text)
 
-        if not is_greeting_or_chatter and not referee_audit.get("referee_gate_passed", False) and valid_quotes:
-            grounded_candidate = f'Based on my documented statements: "{valid_quotes[0][:220]}"'
+        epistemic_info = referee_audit.get("epistemic_claim_support", {}) or {}
+        align_status = str(epistemic_info.get("alignment_status") or "UNSUPPORTED")
+        unverified_claims = epistemic_info.get("unverified_personal_claims", []) or []
+        style_ok = bool((referee_audit.get("stylometric_alignment") or {}).get("style_gate_passed", False))
+        no_violations = len(referee_audit.get("boundary_violations", [])) == 0
+
+        # Separate tone vs factual integrity:
+        # On pure social turns or casual conversational phrasing with ZERO unverified personal/factual claims
+        # and ZERO corpus contradictions, do not reject natural speech merely for lacking lexical quote echoes.
+        if is_pure_social:
+            gate_passed = bool(
+                no_violations
+                and align_status != "CONTRADICTED_BY_CORPUS"
+                and not unverified_claims
+            )
+            if unverified_claims and referee_audit.get("status") != "INSUFFICIENT_DATA":
+                # Strip unverified personal/habitual claim sentences if a safe social remainder exists
+                stripped_sents = [
+                    s.strip()
+                    for s in re.split(r"(?<=[.!?])\s+|\n+", response_text)
+                    if s.strip() and all(s.strip()[:60] not in uc and uc[:60] not in s.strip() for uc in unverified_claims)
+                ]
+                if stripped_sents:
+                    cand_stripped = " ".join(stripped_sents)
+                    recheck = self.evaluator.verify_stylometric_and_epistemic_fidelity(cand_stripped)
+                    if not (recheck.get("epistemic_claim_support", {}) or {}).get("unverified_personal_claims"):
+                        response_text = cand_stripped
+                        referee_audit = recheck
+                        gate_passed = True
+        else:
+            gate_passed = bool(referee_audit.get("referee_gate_passed", False))
+            # If natural informal chat reply passed style check, had zero contradictions & zero unverified facts,
+            # and the user wasn't asking for an unsupported biographical claim, permit natural phrasing on conversational turns
+            if (
+                not gate_passed
+                and active_tone == "informal"
+                and not intent["asks_factual"]
+                and style_ok
+                and no_violations
+                and align_status not in ("CONTRADICTED_BY_CORPUS", "UNSUPPORTED_FACTUAL_CLAIM")
+                and not unverified_claims
+            ):
+                gate_passed = True
+
+        if not is_pure_social and not gate_passed and valid_quotes:
+            grounded_candidate = (
+                f'Kayıtlardaki kendi ifadelerime göre: "{valid_quotes[0][:220]}"'
+                if is_turkish
+                else f'Based on my documented statements: "{valid_quotes[0][:220]}"'
+            )
             retry_audit = self.evaluator.verify_stylometric_and_epistemic_fidelity(grounded_candidate)
             if retry_audit.get("referee_gate_passed", False):
                 response_text = grounded_candidate
                 referee_audit = retry_audit
+                gate_passed = True
 
-        gate_passed = bool(referee_audit.get("referee_gate_passed", False))
-        commit_history = bool(is_greeting_or_chatter or gate_passed)
+        commit_history = bool(gate_passed)
 
         if not commit_history:
             response_text = (
-                f"[{self.target_name}]: Unable to verify response against primary corpus evidence."
+                f"[{self.target_name}]: Bu yanıt korpustaki doğrulanmış birincil ifadelerle doğrulanamadı."
+                if is_turkish
+                else f"[{self.target_name}]: Unable to verify response against primary corpus evidence."
             )
 
         self.last_turn_diagnostics = {
             "active_tone": active_tone,
             "active_caps_context": active_caps_context,
+            "is_pure_social_turn": is_pure_social,
+            "asks_factual": intent["asks_factual"],
             "status": referee_audit.get("status", "EVALUATED"),
+            "alignment_status": (referee_audit.get("epistemic_claim_support") or {}).get("alignment_status"),
             "stylometric_jsd": referee_audit.get("stylometric_jsd"),
             "stylometric_fidelity_score": referee_audit.get("stylometric_fidelity_score"),
             "referee_gate_passed": gate_passed,
             "evidence_ledger": referee_audit.get("evidence_ledger", []),
             "history_committed": commit_history,
             "provider_invoked": True,
+            "index_status": getattr(self.vector_store, "last_search_status", "IDLE"),
         }
 
         if commit_history:

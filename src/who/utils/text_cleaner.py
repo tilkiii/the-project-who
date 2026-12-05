@@ -230,6 +230,9 @@ def is_boilerplate_or_junk(text: str) -> bool:
         r"follow us on",
         r"click here to subscribe",
         r"tebrikler\s*!",
+        r"^\s*(?:[-*•]\s*)?\*{0,2}(?:speaker|turns|harvested at|source profile|protocol)\*{0,2}\s*:",
+        r"\[target_primary\]\s+only",
+        r"pii redacted,\s*media/copypasta filtered",
     ]
     for pat in junk_patterns:
         if re.search(pat, t_clean):
@@ -263,10 +266,25 @@ def extract_quotes(text: str, query: str, max_quotes: int = 3) -> List[str]:
     return [s[1] for s in scored[:max_quotes]]
 
 
+def _tokenize_search_terms(text: str) -> List[str]:
+    norm = unicodedata.normalize("NFC", str(text or "").replace("İ", "i")).lower()
+    return re.findall(r"[^\W_]{3,}", norm, re.UNICODE)
+
+
+def _derive_target_name_exclusions(target_name: str | None) -> set[str]:
+    """Return lowercase target-name tokens to strip when target_name acts as a person reference in a query."""
+    if not target_name:
+        return set()
+    return set(_tokenize_search_terms(target_name))
+
+
 def search_raw_corpus_paragraphs(
     raw_data_dir: Path,
     query: str,
     top_k: int = 4,
+    *,
+    target_name: str | None = None,
+    exclude_terms: set[str] | List[str] | Tuple[str, ...] | None = None,
 ) -> List[Dict[str, Any]]:
     """Fallback lexical paragraph search across raw_data/*.md|*.txt strictly limited to TARGET_PRIMARY passages."""
     if not raw_data_dir or not raw_data_dir.exists() or not query.strip():
@@ -274,7 +292,18 @@ def search_raw_corpus_paragraphs(
 
     from who.utils.provenance import extract_target_primary_passages
 
-    q_tokens = set(re.findall(r"\b\w{4,}\b", query.lower()))
+    excluded = _derive_target_name_exclusions(target_name)
+    if exclude_terms:
+        excluded.update(t.lower() for t in exclude_terms if t)
+
+    raw_q_tokens = _tokenize_search_terms(query)
+    q_tokens = {
+        tok
+        for tok in raw_q_tokens
+        if len(tok) >= 4
+        and tok not in excluded
+        and not any(tok.startswith(ex) and len(ex) >= 3 for ex in excluded)
+    }
     if not q_tokens:
         return []
 
@@ -287,7 +316,7 @@ def search_raw_corpus_paragraphs(
             content = fpath.read_text(encoding="utf-8", errors="replace")
         except Exception:
             continue
-        target_passages = extract_target_primary_passages(content, source_id=fpath.name)
+        target_passages = extract_target_primary_passages(content, target_name=target_name, source_id=fpath.name)
         for p in target_passages:
             block = re.sub(r"^(?:>|[-*]|\d+\.)\s*", "", str(p.get("text") or "")).strip()
             if len(block) < 25 or is_boilerplate_or_junk(block):
@@ -295,8 +324,13 @@ def search_raw_corpus_paragraphs(
             if block in seen_texts:
                 continue
             seen_texts.add(block)
-            block_lower = block.lower()
-            hits = sum(1 for tok in q_tokens if tok in block_lower)
+            block_tokens = set(_tokenize_search_terms(block))
+            hits = sum(
+                1
+                for tok in q_tokens
+                if tok in block_tokens
+                or (len(tok) >= 5 and any(bt.startswith(tok[:5]) for bt in block_tokens))
+            )
             if hits > 0:
                 score = round(min(0.85, 0.45 + (0.10 * hits)), 3)
                 scored.append((

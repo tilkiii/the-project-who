@@ -52,18 +52,12 @@ class AutonomousAcademicResearcher:
     """
 
     def __init__(self, output_dir: Optional[Path] = None, profiles_dir: Optional[Path] = None):
-        self.output_dir = output_dir
-        # Determine root profiles directory
+        self.output_dir = Path(output_dir) if output_dir else None
         if profiles_dir:
-            self.profiles_dir = profiles_dir
-        elif output_dir and "profiles" in output_dir.parts:
-            # Walk up to the directory named 'profiles'
-            p = output_dir
-            while p.parent != p and p.name != "profiles":
-                p = p.parent
-            self.profiles_dir = p
+            self.profiles_dir = Path(profiles_dir)
         else:
-            self.profiles_dir = Path("profiles")
+            from who.config import settings
+            self.profiles_dir = Path(settings.profiles_dir)
 
         self.weights_file = self.profiles_dir / "scientific_weights.json"
         self.referee = ScientificReferee(profiles_dir=self.profiles_dir)
@@ -71,13 +65,35 @@ class AutonomousAcademicResearcher:
         self._ensure_weights_store()
 
     def _ensure_weights_store(self) -> None:
-        """Ensure global and profile-level scientific_weights.json exist with benchmark priors."""
-        if not self.weights_file.exists():
+        """Ensure global and profile-level scientific_weights.json exist with calibrated v1.3.1 benchmark priors."""
+        needs_write = not self.weights_file.exists()
+        if not needs_write:
+            try:
+                existing_txt = self.weights_file.read_text(encoding="utf-8")
+                existing_data = json.loads(existing_txt)
+                meta = existing_data.get("meta", {}) if isinstance(existing_data, dict) else {}
+                if meta.get("schema_version") != "1.3.1" or "28% drop" in existing_txt:
+                    canonical = self._get_canonical_benchmark_catalog()
+                    cw = existing_data.setdefault("calibrated_weights", {})
+                    for k, v in canonical["calibrated_weights"].items():
+                        if k not in cw or "28% drop" in str(cw[k].get("agent_reasoning_note", "")):
+                            cw[k] = v
+                    existing_data["meta"] = canonical["meta"]
+                    self.weights_file.write_text(
+                        json.dumps(existing_data, indent=2, ensure_ascii=False),
+                        encoding="utf-8",
+                    )
+                return
+            except Exception as e:
+                logger.debug(f"Could not validate existing scientific_weights.json ({e}); refreshing catalog.")
+                needs_write = True
+
+        if needs_write:
             try:
                 self.profiles_dir.mkdir(parents=True, exist_ok=True)
                 initial_catalog = self._get_canonical_benchmark_catalog()
                 with open(self.weights_file, "w", encoding="utf-8") as f:
-                    json.dump(initial_catalog, f, indent=2)
+                    json.dump(initial_catalog, f, indent=2, ensure_ascii=False)
                 logger.info(f"Initialized canonical scientific_weights.json at {self.weights_file}")
             except Exception as e:
                 logger.debug(f"Could not initialize global scientific_weights.json: {e}")
@@ -1218,6 +1234,7 @@ class AutonomousAcademicResearcher:
         """Pre-calibrated benchmark psycholinguistic weights from seminal peer-reviewed literature."""
         return {
             "meta": {
+                "schema_version": "1.3.1",
                 "total_calibrated_markers": 10,
                 "framework": "who?? Autonomous Academic Research Agent v4.0",
                 "epistemic_standard": "Bayesian Meta-Analytic Calibration (Pennebaker, Kahneman & Tversky)",
@@ -1280,7 +1297,7 @@ class AutonomousAcademicResearcher:
                     "evidence_type": "REFERENCE_BASELINE_PRIOR",
                     "is_reference_prior": True,
                     "bayesian_updates_count": 1,
-                    "agent_reasoning_note": "Agent Scientific Reasoning Note: During the nocturnal circadian window, relaxation of prefrontal executive filtering corresponds to a 28% drop in hedging language and increased affective reactivity (r=0.36).",
+                    "agent_reasoning_note": "Agent Scientific Reasoning Note [Reference Baseline Prior]: Observational sleep-and-cognition literature associates nocturnal communication windows with lower epistemic hedging and elevated affective expression (r=0.36).",
                     "extracted_at": "2026-01-15T12:00:00Z",
                 },
                 "epistemic_gaslighting_dogmatism::Rhetorical Dominance": {

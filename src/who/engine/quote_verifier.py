@@ -8,7 +8,7 @@ import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 import unicodedata
 
-from who.utils.provenance import extract_target_primary_passages
+from who.utils.provenance import segment_passages_with_provenance
 
 _WORD_RE = re.compile(r"[^\W_]+(?:'[^\W_]+)?", re.UNICODE)
 
@@ -73,20 +73,39 @@ def _tokenize_with_spans(text: str) -> List[Tuple[str, int, int]]:
     return out
 
 
-def _build_target_text_and_line_map(
+def _build_contiguous_target_blocks(
     doc_text: str,
     source_id: str,
     target_name: Optional[str] = None,
-) -> Tuple[str, List[int]]:
+) -> List[Tuple[str, List[int]]]:
     """
-    Build target-only normalized body together with a per-character 1-based source line index.
+    Build uninterrupted TARGET_PRIMARY blocks paired with per-character 1-based line maps.
+    Blocks split immediately whenever any non-TARGET_PRIMARY passage (e.g. interlocutor turn,
+    structural heading/metadata, reported speech, or third-party narrative) intervenes so
+    disjoint target utterances can never be stitched into a fake verbatim quote.
     """
-    passages = extract_target_primary_passages(doc_text, target_name=target_name, source_id=source_id)
-    if not passages:
-        return "", []
+    all_passages = segment_passages_with_provenance(
+        doc_text,
+        target_name=target_name,
+        source_id=source_id,
+    )
+    if not all_passages:
+        return []
+
+    blocks: List[Tuple[str, List[int]]] = []
     pieces: List[str] = []
     char_lines: List[int] = []
-    for idx, p in enumerate(passages):
+
+    def _flush() -> None:
+        if pieces:
+            blocks.append(("".join(pieces), list(char_lines)))
+            pieces.clear()
+            char_lines.clear()
+
+    for p in all_passages:
+        if p.get("speaker") != "TARGET_PRIMARY":
+            _flush()
+            continue
         p_txt = _normalize_for_quotes(str(p.get("text") or ""))
         if not p_txt:
             continue
@@ -100,7 +119,9 @@ def _build_target_text_and_line_map(
             char_lines.append(cur_line)
             if ch == "\n":
                 cur_line += 1
-    return "".join(pieces), char_lines
+
+    _flush()
+    return blocks
 
 
 def _map_raw_char_span(
@@ -188,19 +209,18 @@ def verify_quote_in_document(
     if not q_tokens:
         return empty_res
 
-    target_body, char_lines = _build_target_text_and_line_map(doc_text, source_id=source_id, target_name=target_name)
-    if not target_body:
-        return empty_res
-
-    d_tok_spans = _tokenize_with_spans(target_body)
-    d_tokens = [tok for tok, _, _ in d_tok_spans]
-    if not d_tokens:
+    target_blocks = _build_contiguous_target_blocks(doc_text, source_id=source_id, target_name=target_name)
+    if not target_blocks:
         return empty_res
 
     q_len = len(q_tokens)
 
-    # 1. Exact contiguous whole-token match ('verbatim')
-    if q_len <= len(d_tokens):
+    # 1. Exact contiguous whole-token match ('verbatim') strictly within a single uninterrupted target block
+    for target_body, char_lines in target_blocks:
+        d_tok_spans = _tokenize_with_spans(target_body)
+        d_tokens = [tok for tok, _, _ in d_tok_spans]
+        if not d_tokens or q_len > len(d_tokens):
+            continue
         for start in range(len(d_tokens) - q_len + 1):
             if d_tokens[start : start + q_len] != q_tokens:
                 continue
@@ -234,7 +254,7 @@ def verify_quote_in_document(
                 "reconstructed_span": reconstructed,
             }
 
-    # 2. Approximate ordered whole-token span match (>= 4 tokens, negation-parity guarded)
+    # 2. Approximate ordered whole-token span match (>= 4 tokens, negation-parity guarded) within a single block
     if q_len < 4:
         return empty_res
 
@@ -242,74 +262,79 @@ def verify_quote_in_document(
     q_neg = {q_tokens[i] for i in range(q_len) if _is_quote_negation_token(q_tokens, i)}
     max_span_width = q_len + 3
 
-    for start in range(len(d_tokens)):
-        if d_tokens[start] != q_tokens[0] and d_tokens[start] not in q_tokens[:2]:
+    for target_body, char_lines in target_blocks:
+        d_tok_spans = _tokenize_with_spans(target_body)
+        d_tokens = [tok for tok, _, _ in d_tok_spans]
+        if not d_tokens:
             continue
-        q_idx = 0
-        matched = 0
-        span_end = start
-        last_token_matched = False
-        unmatched_q_indices: List[int] = []
-        limit = min(len(d_tokens), start + max_span_width)
-        for pos in range(start, limit):
-            tok = d_tokens[pos]
-            span_end = pos
-            for probe in range(q_idx, min(q_len, q_idx + 2)):
-                if tok == q_tokens[probe]:
-                    if probe > q_idx:
-                        unmatched_q_indices.extend(range(q_idx, probe))
-                    matched += 1
-                    if probe == q_len - 1:
-                        last_token_matched = True
-                    q_idx = probe + 1
+        for start in range(len(d_tokens)):
+            if d_tokens[start] != q_tokens[0] and d_tokens[start] not in q_tokens[:2]:
+                continue
+            q_idx = 0
+            matched = 0
+            span_end = start
+            last_token_matched = False
+            unmatched_q_indices: List[int] = []
+            limit = min(len(d_tokens), start + max_span_width)
+            for pos in range(start, limit):
+                tok = d_tokens[pos]
+                span_end = pos
+                for probe in range(q_idx, min(q_len, q_idx + 2)):
+                    if tok == q_tokens[probe]:
+                        if probe > q_idx:
+                            unmatched_q_indices.extend(range(q_idx, probe))
+                        matched += 1
+                        if probe == q_len - 1:
+                            last_token_matched = True
+                        q_idx = probe + 1
+                        break
+                if q_idx >= q_len:
                     break
-            if q_idx >= q_len:
-                break
-        if q_idx < q_len:
-            unmatched_q_indices.extend(range(q_idx, q_len))
+            if q_idx < q_len:
+                unmatched_q_indices.extend(range(q_idx, q_len))
 
-        has_prefix_truncation = any(
-            len(q_tokens[ui]) >= 4
-            and any(d_tok.startswith(q_tokens[ui]) and d_tok != q_tokens[ui] for d_tok in d_tokens[start : span_end + 1])
-            for ui in unmatched_q_indices
-        )
-        if has_prefix_truncation:
-            continue
+            has_prefix_truncation = any(
+                len(q_tokens[ui]) >= 4
+                and any(d_tok.startswith(q_tokens[ui]) and d_tok != q_tokens[ui] for d_tok in d_tokens[start : span_end + 1])
+                for ui in unmatched_q_indices
+            )
+            if has_prefix_truncation:
+                continue
 
-        ratio = matched / float(q_len)
-        if ratio >= 0.85 or (ratio >= 0.80 and last_token_matched):
-            span_neg_indices = [
-                i for i in range(start, span_end + 1) if _is_quote_negation_token(d_tokens, i)
-            ]
-            if start > 0 and _is_quote_negation_token(d_tokens, start - 1):
-                between = target_body[d_tok_spans[start - 1][2] : d_tok_spans[start][1]]
-                if not any(sep in between for sep in (".", "!", "?", ";", "\n")):
-                    span_neg_indices.append(start - 1)
-            if (span_end + 1) < len(d_tokens) and _is_quote_negation_token(d_tokens, span_end + 1):
-                between_after = target_body[d_tok_spans[span_end][2] : d_tok_spans[span_end + 1][1]]
-                if not any(sep in between_after for sep in (".", "!", "?", ";", "\n")):
-                    span_neg_indices.append(span_end + 1)
-            span_neg = {d_tokens[i] for i in span_neg_indices}
-            if q_neg == span_neg and len(span_neg_indices) == q_neg_count:
-                char_start = d_tok_spans[start][1]
-                char_end = d_tok_spans[span_end][2]
-                line_start = char_lines[char_start] if char_start < len(char_lines) else 1
-                line_end = char_lines[char_end - 1] if (char_end - 1) < len(char_lines) else line_start
-                reconstructed = target_body[char_start:char_end]
-                raw_cs, raw_ce, span_ambig = _map_raw_char_span(doc_text, reconstructed, line_start, line_end)
-                return {
-                    "verified": True,
-                    "match_type": "approximate",
-                    "source_id": source_id,
-                    "char_start": char_start,
-                    "char_end": char_end,
-                    "raw_char_start": raw_cs,
-                    "raw_char_end": raw_ce,
-                    "span_ambiguous": span_ambig,
-                    "line_start": line_start,
-                    "line_end": line_end,
-                    "reconstructed_span": reconstructed,
-                }
+            ratio = matched / float(q_len)
+            if ratio >= 0.85 or (ratio >= 0.80 and last_token_matched):
+                span_neg_indices = [
+                    i for i in range(start, span_end + 1) if _is_quote_negation_token(d_tokens, i)
+                ]
+                if start > 0 and _is_quote_negation_token(d_tokens, start - 1):
+                    between = target_body[d_tok_spans[start - 1][2] : d_tok_spans[start][1]]
+                    if not any(sep in between for sep in (".", "!", "?", ";", "\n")):
+                        span_neg_indices.append(start - 1)
+                if (span_end + 1) < len(d_tokens) and _is_quote_negation_token(d_tokens, span_end + 1):
+                    between_after = target_body[d_tok_spans[span_end][2] : d_tok_spans[span_end + 1][1]]
+                    if not any(sep in between_after for sep in (".", "!", "?", ";", "\n")):
+                        span_neg_indices.append(span_end + 1)
+                span_neg = {d_tokens[i] for i in span_neg_indices}
+                if q_neg == span_neg and len(span_neg_indices) == q_neg_count:
+                    char_start = d_tok_spans[start][1]
+                    char_end = d_tok_spans[span_end][2]
+                    line_start = char_lines[char_start] if char_start < len(char_lines) else 1
+                    line_end = char_lines[char_end - 1] if (char_end - 1) < len(char_lines) else line_start
+                    reconstructed = target_body[char_start:char_end]
+                    raw_cs, raw_ce, span_ambig = _map_raw_char_span(doc_text, reconstructed, line_start, line_end)
+                    return {
+                        "verified": True,
+                        "match_type": "approximate",
+                        "source_id": source_id,
+                        "char_start": char_start,
+                        "char_end": char_end,
+                        "raw_char_start": raw_cs,
+                        "raw_char_end": raw_ce,
+                        "span_ambiguous": span_ambig,
+                        "line_start": line_start,
+                        "line_end": line_end,
+                        "reconstructed_span": reconstructed,
+                    }
 
     return empty_res
 

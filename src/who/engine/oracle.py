@@ -5,6 +5,7 @@ Answers complex queries backed by Neo4j graph relationships, vector quotes, and 
 
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, List
 
 from who.config import call_llm, settings
@@ -48,7 +49,12 @@ class Oracle:
 
         lexical_candidates: List[Dict[str, Any]] = []
         if (settings.active_provider_name == "offline" or not vector_candidates) and self.dirs.raw_data_dir.exists():
-            raw_fallback = search_raw_corpus_paragraphs(self.dirs.raw_data_dir, query, top_k=4)
+            raw_fallback = search_raw_corpus_paragraphs(
+                self.dirs.raw_data_dir,
+                query,
+                top_k=4,
+                target_name=self.target_name,
+            )
             lexical_candidates = [
                 v for v in raw_fallback
                 if v.get("text") and float(v.get("similarity_score", 0.0)) >= MIN_RELEVANCE_SCORE
@@ -86,20 +92,29 @@ class Oracle:
                 "quote": v["text"],
             })
 
-        # 2. Retrieve graph relationships matching meaningful non-stopword query terms
+        # 2. Retrieve graph relationships matching meaningful non-stopword, non-target-name query terms
+        target_name_toks = set(re.findall(r"[^\W_]{3,}", self.target_name.replace("İ", "i").lower()))
         query_terms = [
-            t for t in query.lower().split()
-            if len(t) >= 3 and t not in _ORACLE_QUERY_STOPWORDS
+            t for t in re.findall(r"[^\W_]{3,}", query.replace("İ", "i").lower())
+            if t not in _ORACLE_QUERY_STOPWORDS
+            and t not in target_name_toks
+            and not any(t.startswith(tn) and len(tn) >= 3 for tn in target_name_toks)
         ]
+        target_low = self.target_name.strip().lower()
         graph_rels: List[str] = []
         has_contradiction = False
-        for rel in self.graph_store.get_all_relationships():
-            src_low = str(rel.get("source", "")).lower()
-            tgt_low = str(rel.get("target", "")).lower()
-            if any(term in tgt_low or term in src_low for term in query_terms):
-                graph_rels.append(f"{rel.get('source')} -[{rel.get('relation')}]-> {rel.get('target')}")
-                if str(rel.get("relation", "")).upper() == "CONTRADICTS":
-                    has_contradiction = True
+        if query_terms:
+            for rel in self.graph_store.get_all_relationships():
+                src_raw = str(rel.get("source", "")).strip()
+                tgt_raw = str(rel.get("target", "")).strip()
+                src_low = src_raw.lower()
+                tgt_low = tgt_raw.lower()
+                # Check non-self endpoint labels so target-name source doesn't match unrelated edges
+                endpoints = [ep for ep in (src_low, tgt_low) if ep and ep != target_low]
+                if any(term in ep for ep in endpoints for term in query_terms):
+                    graph_rels.append(f"{src_raw} -[{rel.get('relation')}]-> {tgt_raw}")
+                    if str(rel.get("relation", "")).upper() == "CONTRADICTS":
+                        has_contradiction = True
 
         # Pre-generation Evidence Gate: never invoke LLM or return ungrounded assertions when no evidence matches
         if not quotes and not graph_rels:

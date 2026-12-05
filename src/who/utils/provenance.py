@@ -45,6 +45,11 @@ _TR_FUNCTION_WORDS = {
     "fakat", "ancak", "lakin", "değil", "degil", "asla", "hiç", "hic",
     "yok", "gibi", "kadar", "daha", "çünkü", "cunku", "göre", "gore",
     "üzerine", "uzerine", "ben", "biz", "onlar", "olan", "olarak", "kabul",
+    "selam", "merhaba", "naber", "nasilsin", "gunaydin", "nerede", "nereli",
+    "nereye", "nereden", "hangi", "neden", "nasil", "evet", "hayir", "tamam",
+    "olur", "belki", "sanirim", "galiba", "herhalde", "bence", "yarin",
+    "bugun", "aksam", "simdi", "zaten", "cok", "sen", "sana", "senin",
+    "oturuyorsun", "yasiyorsun", "okuyorsun", "calisiyorsun", "kimsin",
 }
 _EN_FUNCTION_WORDS = {
     "the", "and", "or", "with", "this", "that", "these", "those", "for",
@@ -184,6 +189,32 @@ _SPOOFED_BRACKET_PREFIX_RE = re.compile(
     r"BIBLIOGRAPHIC_CONTEXT|CANDIDATE_CONTEXT)\]:\s*)+",
     re.IGNORECASE,
 )
+
+# Anchored internal diarization role prefix (optional leading [timestamp] brackets allowed)
+_INTERNAL_ROLE_LINE_RE = re.compile(
+    r"^(?:\[[^\]]+\]\s*)*\[(TARGET_PRIMARY|INTERLOCUTOR_CONTEXT|REPORTED_CONTEXT|"
+    r"THIRD_PARTY_NARRATIVE|THIRD_PARTY_CONTEXT|ATTRIBUTION_UNKNOWN|"
+    r"BIBLIOGRAPHIC_CONTEXT|CANDIDATE_CONTEXT)\]:\s*(.*)$",
+    re.IGNORECASE,
+)
+
+# Markdown document/dossier header metadata lines (never spoken target utterances)
+_MARKDOWN_METADATA_LINE_RE = re.compile(
+    r"^(?:[-*•]\s+)?\*{1,2}(?:speaker|turns|source\s*profile|harvested\s*at|protocol|"
+    r"owner|indexed\s*tracks|observed\s*profile\s*stats|description\s*/\s*metadata|url)\*{0,2}:\*{0,2}(?:\s+.*|$)",
+    re.IGNORECASE,
+)
+
+_ROLE_TAG_MAP: Dict[str, Tuple[str, str, bool]] = {
+    "INTERLOCUTOR_CONTEXT": ("INTERLOCUTOR_CONTEXT", "explicit_interlocutor_tag", True),
+    "REPORTED_CONTEXT": ("REPORTED_SPEECH", "explicit_reported_tag", True),
+    "THIRD_PARTY_NARRATIVE": ("THIRD_PARTY_NARRATIVE", "explicit_third_party_tag", True),
+    "THIRD_PARTY_CONTEXT": ("THIRD_PARTY_NARRATIVE", "explicit_third_party_tag", True),
+    "ATTRIBUTION_UNKNOWN": ("ATTRIBUTION_UNKNOWN", "explicit_unknown_tag", True),
+    "BIBLIOGRAPHIC_CONTEXT": ("BIBLIOGRAPHIC_CONTEXT", "explicit_bibliographic_tag", True),
+    "CANDIDATE_CONTEXT": ("CANDIDATE_CONTEXT", "explicit_candidate_tag", True),
+    "TARGET_PRIMARY": ("TARGET_PRIMARY", "explicit_target_tag", False),
+}
 
 
 def is_excluded_non_primary_corpus_file(
@@ -352,6 +383,39 @@ def segment_passages_with_provenance(
     active_non_target_tag = "INTERLOCUTOR_CONTEXT"
     active_non_target_basis = "interlocutor_block"
     para_idx = 0
+    turn_seq = 0
+    contiguous_target_group = 0
+    prev_emitted_speaker: Optional[str] = None
+
+    def _emit_passage(
+        *,
+        line_no: int,
+        speaker: str,
+        attribution_basis: str,
+        text_val: str,
+    ) -> None:
+        nonlocal para_idx, turn_seq, contiguous_target_group, prev_emitted_speaker
+        para_idx += 1
+        turn_seq += 1
+        group_id: Optional[int] = None
+        if speaker == "TARGET_PRIMARY":
+            if prev_emitted_speaker != "TARGET_PRIMARY":
+                contiguous_target_group += 1
+            group_id = contiguous_target_group
+        prev_emitted_speaker = speaker
+        passages.append({
+            "passage_id": f"{source_id}#L{line_no}-L{line_no}",
+            "source_id": source_id,
+            "line_start": line_no,
+            "line_end": line_no,
+            "paragraph_index": para_idx,
+            "turn_id": turn_seq,
+            "contiguous_target_group": group_id,
+            "speaker": speaker,
+            "attribution_basis": attribution_basis,
+            "language": detect_passage_language(text_val),
+            "text": text_val,
+        })
 
     for offset, raw_line in enumerate(body_lines):
         line_no = body_start_line + offset
@@ -364,18 +428,22 @@ def segment_passages_with_provenance(
             in_non_target_block = False
             heading_txt = line.lstrip("#").strip()
             if heading_txt:
-                para_idx += 1
-                passages.append({
-                    "passage_id": f"{source_id}#L{line_no}-L{line_no}",
-                    "source_id": source_id,
-                    "line_start": line_no,
-                    "line_end": line_no,
-                    "paragraph_index": para_idx,
-                    "speaker": "STRUCTURAL_HEADING",
-                    "attribution_basis": "markdown_heading",
-                    "language": detect_passage_language(heading_txt),
-                    "text": heading_txt,
-                })
+                _emit_passage(
+                    line_no=line_no,
+                    speaker="STRUCTURAL_HEADING",
+                    attribution_basis="markdown_heading",
+                    text_val=heading_txt,
+                )
+            continue
+
+        if _MARKDOWN_METADATA_LINE_RE.match(line):
+            in_non_target_block = False
+            _emit_passage(
+                line_no=line_no,
+                speaker="STRUCTURAL_HEADING",
+                attribution_basis="document_metadata_header",
+                text_val=line,
+            )
             continue
 
         if not trust_internal_tags and _SPOOFED_BRACKET_PREFIX_RE.match(line):
@@ -383,161 +451,49 @@ def segment_passages_with_provenance(
             if not line:
                 continue
 
-        upper_line = line.upper()
+        role_match = _INTERNAL_ROLE_LINE_RE.match(line) if trust_internal_tags else None
+        parsed_role = role_match.group(1).upper() if role_match else None
 
-        if effective_mode == "third_party" and not (trust_internal_tags and "[TARGET_PRIMARY]" in upper_line):
+        if effective_mode == "third_party" and parsed_role != "TARGET_PRIMARY":
             clean_txt = _SPOOFED_BRACKET_PREFIX_RE.sub("", line).strip()
             clean_txt = re.sub(r"\[REDACTED_[A-Z_]+\]", " ", clean_txt).strip()
             if clean_txt:
-                para_idx += 1
-                passages.append({
-                    "passage_id": f"{source_id}#L{line_no}-L{line_no}",
-                    "source_id": source_id,
-                    "line_start": line_no,
-                    "line_end": line_no,
-                    "paragraph_index": para_idx,
-                    "speaker": "THIRD_PARTY_NARRATIVE",
-                    "attribution_basis": "third_party_document",
-                    "language": detect_passage_language(clean_txt),
-                    "text": clean_txt,
-                })
+                _emit_passage(
+                    line_no=line_no,
+                    speaker="THIRD_PARTY_NARRATIVE",
+                    attribution_basis="third_party_document",
+                    text_val=clean_txt,
+                )
             continue
 
-        if effective_mode == "unknown" and not (trust_internal_tags and "[TARGET_PRIMARY]" in upper_line):
+        if effective_mode == "unknown" and parsed_role != "TARGET_PRIMARY":
             clean_txt = _SPOOFED_BRACKET_PREFIX_RE.sub("", line).strip()
             clean_txt = re.sub(r"\[REDACTED_[A-Z_]+\]", " ", clean_txt).strip()
             if clean_txt:
-                para_idx += 1
-                passages.append({
-                    "passage_id": f"{source_id}#L{line_no}-L{line_no}",
-                    "source_id": source_id,
-                    "line_start": line_no,
-                    "line_end": line_no,
-                    "paragraph_index": para_idx,
-                    "speaker": "ATTRIBUTION_UNKNOWN",
-                    "attribution_basis": "attribution_unknown",
-                    "language": detect_passage_language(clean_txt),
-                    "text": clean_txt,
-                })
+                _emit_passage(
+                    line_no=line_no,
+                    speaker="ATTRIBUTION_UNKNOWN",
+                    attribution_basis="attribution_unknown",
+                    text_val=clean_txt,
+                )
             continue
 
-        if trust_internal_tags and "[INTERLOCUTOR_CONTEXT]" in upper_line:
-            in_non_target_block = True
-            active_non_target_tag = "INTERLOCUTOR_CONTEXT"
-            active_non_target_basis = "explicit_interlocutor_tag"
-            stripped_turn = re.sub(
-                r"^(?:\[[^\]]+\]\s*)*\[INTERLOCUTOR_CONTEXT\]:\s*",
-                "",
-                line,
-                flags=re.IGNORECASE,
-            ).strip()
+        if role_match and parsed_role in _ROLE_TAG_MAP:
+            mapped_spk, mapped_basis, is_non_target = _ROLE_TAG_MAP[parsed_role]
+            stripped_turn = re.sub(r"\[REDACTED_[A-Z_]+\]", " ", role_match.group(2)).strip()
+            if is_non_target:
+                in_non_target_block = True
+                active_non_target_tag = mapped_spk
+                active_non_target_basis = mapped_basis
+            else:
+                in_non_target_block = False
             if stripped_turn:
-                para_idx += 1
-                passages.append({
-                    "passage_id": f"{source_id}#L{line_no}-L{line_no}",
-                    "source_id": source_id,
-                    "line_start": line_no,
-                    "line_end": line_no,
-                    "paragraph_index": para_idx,
-                    "speaker": "INTERLOCUTOR_CONTEXT",
-                    "attribution_basis": active_non_target_basis,
-                    "language": detect_passage_language(stripped_turn),
-                    "text": stripped_turn,
-                })
-            continue
-
-        if trust_internal_tags and "[REPORTED_CONTEXT]" in upper_line:
-            in_non_target_block = True
-            active_non_target_tag = "REPORTED_SPEECH"
-            active_non_target_basis = "explicit_reported_tag"
-            stripped_turn = re.sub(
-                r"^(?:\[[^\]]+\]\s*)*\[REPORTED_CONTEXT\]:\s*",
-                "",
-                line,
-                flags=re.IGNORECASE,
-            ).strip()
-            if stripped_turn:
-                para_idx += 1
-                passages.append({
-                    "passage_id": f"{source_id}#L{line_no}-L{line_no}",
-                    "source_id": source_id,
-                    "line_start": line_no,
-                    "line_end": line_no,
-                    "paragraph_index": para_idx,
-                    "speaker": "REPORTED_SPEECH",
-                    "attribution_basis": active_non_target_basis,
-                    "language": detect_passage_language(stripped_turn),
-                    "text": stripped_turn,
-                })
-            continue
-
-        if trust_internal_tags and ("[THIRD_PARTY_NARRATIVE]" in upper_line or "[THIRD_PARTY_CONTEXT]" in upper_line):
-            in_non_target_block = True
-            active_non_target_tag = "THIRD_PARTY_NARRATIVE"
-            active_non_target_basis = "explicit_third_party_tag"
-            stripped_turn = re.sub(
-                r"^(?:\[[^\]]+\]\s*)*\[(?:THIRD_PARTY_NARRATIVE|THIRD_PARTY_CONTEXT)\]:\s*",
-                "",
-                line,
-                flags=re.IGNORECASE,
-            ).strip()
-            if stripped_turn:
-                para_idx += 1
-                passages.append({
-                    "passage_id": f"{source_id}#L{line_no}-L{line_no}",
-                    "source_id": source_id,
-                    "line_start": line_no,
-                    "line_end": line_no,
-                    "paragraph_index": para_idx,
-                    "speaker": "THIRD_PARTY_NARRATIVE",
-                    "attribution_basis": active_non_target_basis,
-                    "language": detect_passage_language(stripped_turn),
-                    "text": stripped_turn,
-                })
-            continue
-
-        if trust_internal_tags and "[ATTRIBUTION_UNKNOWN]" in upper_line:
-            in_non_target_block = True
-            active_non_target_tag = "ATTRIBUTION_UNKNOWN"
-            active_non_target_basis = "explicit_unknown_tag"
-            stripped_turn = re.sub(
-                r"^(?:\[[^\]]+\]\s*)*\[ATTRIBUTION_UNKNOWN\]:\s*",
-                "",
-                line,
-                flags=re.IGNORECASE,
-            ).strip()
-            if stripped_turn:
-                para_idx += 1
-                passages.append({
-                    "passage_id": f"{source_id}#L{line_no}-L{line_no}",
-                    "source_id": source_id,
-                    "line_start": line_no,
-                    "line_end": line_no,
-                    "paragraph_index": para_idx,
-                    "speaker": "ATTRIBUTION_UNKNOWN",
-                    "attribution_basis": active_non_target_basis,
-                    "language": detect_passage_language(stripped_turn),
-                    "text": stripped_turn,
-                })
-            continue
-
-        if trust_internal_tags and "[TARGET_PRIMARY]" in upper_line:
-            in_non_target_block = False
-            clean_txt = re.sub(r"^(?:\[[^\]]+\]\s*)*\[TARGET_PRIMARY\]:\s*", "", line, flags=re.IGNORECASE)
-            clean_txt = re.sub(r"\[REDACTED_[A-Z_]+\]", " ", clean_txt).strip()
-            if clean_txt:
-                para_idx += 1
-                passages.append({
-                    "passage_id": f"{source_id}#L{line_no}-L{line_no}",
-                    "source_id": source_id,
-                    "line_start": line_no,
-                    "line_end": line_no,
-                    "paragraph_index": para_idx,
-                    "speaker": "TARGET_PRIMARY",
-                    "attribution_basis": "explicit_target_tag",
-                    "language": detect_passage_language(clean_txt),
-                    "text": clean_txt,
-                })
+                _emit_passage(
+                    line_no=line_no,
+                    speaker=mapped_spk,
+                    attribution_basis=mapped_basis,
+                    text_val=stripped_turn,
+                )
             continue
 
         # Speaker-prefixed turns reset any prior non-target block state
@@ -551,85 +507,55 @@ def segment_passages_with_provenance(
                     in_non_target_block = True
                     active_non_target_tag = "INTERLOCUTOR_CONTEXT"
                     active_non_target_basis = "interviewer_question"
-                    para_idx += 1
-                    passages.append({
-                        "passage_id": f"{source_id}#L{line_no}-L{line_no}",
-                        "source_id": source_id,
-                        "line_start": line_no,
-                        "line_end": line_no,
-                        "paragraph_index": para_idx,
-                        "speaker": "INTERLOCUTOR_CONTEXT",
-                        "attribution_basis": "interviewer_question",
-                        "language": detect_passage_language(remainder),
-                        "text": remainder,
-                    })
+                    _emit_passage(
+                        line_no=line_no,
+                        speaker="INTERLOCUTOR_CONTEXT",
+                        attribution_basis="interviewer_question",
+                        text_val=remainder,
+                    )
                     continue
 
                 if norm_prefix in _ANSWER_ROLES:
                     in_non_target_block = False
-                    para_idx += 1
-                    passages.append({
-                        "passage_id": f"{source_id}#L{line_no}-L{line_no}",
-                        "source_id": source_id,
-                        "line_start": line_no,
-                        "line_end": line_no,
-                        "paragraph_index": para_idx,
-                        "speaker": "TARGET_PRIMARY",
-                        "attribution_basis": "interview_answer_turn",
-                        "language": detect_passage_language(remainder),
-                        "text": remainder,
-                    })
+                    _emit_passage(
+                        line_no=line_no,
+                        speaker="TARGET_PRIMARY",
+                        attribution_basis="interview_answer_turn",
+                        text_val=remainder,
+                    )
                     continue
 
                 if target_name and _is_target_alias_match(raw_prefix, target_name):
                     in_non_target_block = False
-                    para_idx += 1
-                    passages.append({
-                        "passage_id": f"{source_id}#L{line_no}-L{line_no}",
-                        "source_id": source_id,
-                        "line_start": line_no,
-                        "line_end": line_no,
-                        "paragraph_index": para_idx,
-                        "speaker": "TARGET_PRIMARY",
-                        "attribution_basis": "explicit_target_turn",
-                        "language": detect_passage_language(remainder),
-                        "text": remainder,
-                    })
+                    _emit_passage(
+                        line_no=line_no,
+                        speaker="TARGET_PRIMARY",
+                        attribution_basis="explicit_target_turn",
+                        text_val=remainder,
+                    )
                     continue
 
                 if target_name and (effective_mode == "interview" or explicit_speaker_prefixes >= 2):
                     in_non_target_block = True
                     active_non_target_tag = "INTERLOCUTOR_CONTEXT"
                     active_non_target_basis = "other_named_speaker"
-                    para_idx += 1
-                    passages.append({
-                        "passage_id": f"{source_id}#L{line_no}-L{line_no}",
-                        "source_id": source_id,
-                        "line_start": line_no,
-                        "line_end": line_no,
-                        "paragraph_index": para_idx,
-                        "speaker": "INTERLOCUTOR_CONTEXT",
-                        "attribution_basis": "other_named_speaker",
-                        "language": detect_passage_language(remainder),
-                        "text": remainder,
-                    })
+                    _emit_passage(
+                        line_no=line_no,
+                        speaker="INTERLOCUTOR_CONTEXT",
+                        attribution_basis="other_named_speaker",
+                        text_val=remainder,
+                    )
                     continue
 
         if in_non_target_block:
             clean_cont = re.sub(r"\[REDACTED_[A-Z_]+\]", " ", line).strip()
             if clean_cont:
-                para_idx += 1
-                passages.append({
-                    "passage_id": f"{source_id}#L{line_no}-L{line_no}",
-                    "source_id": source_id,
-                    "line_start": line_no,
-                    "line_end": line_no,
-                    "paragraph_index": para_idx,
-                    "speaker": active_non_target_tag,
-                    "attribution_basis": active_non_target_basis,
-                    "language": detect_passage_language(clean_cont),
-                    "text": clean_cont,
-                })
+                _emit_passage(
+                    line_no=line_no,
+                    speaker=active_non_target_tag,
+                    attribution_basis=active_non_target_basis,
+                    text_val=clean_cont,
+                )
             continue
 
         clean_txt = re.sub(r"\[REDACTED_[A-Z_]+\]", " ", line).strip()
@@ -638,38 +564,26 @@ def segment_passages_with_provenance(
 
         if is_reported_indirect_speech(clean_txt):
             clean_quote_stripped = re.sub(r"^>\s*", "", clean_txt).strip() or clean_txt
-            para_idx += 1
-            passages.append({
-                "passage_id": f"{source_id}#L{line_no}-L{line_no}",
-                "source_id": source_id,
-                "line_start": line_no,
-                "line_end": line_no,
-                "paragraph_index": para_idx,
-                "speaker": "REPORTED_SPEECH",
-                "attribution_basis": "reported_indirect_speech",
-                "language": detect_passage_language(clean_quote_stripped),
-                "text": clean_quote_stripped,
-            })
+            _emit_passage(
+                line_no=line_no,
+                speaker="REPORTED_SPEECH",
+                attribution_basis="reported_indirect_speech",
+                text_val=clean_quote_stripped,
+            )
             continue
 
-        para_idx += 1
         if effective_mode == "unknown" or (effective_mode == "auto" and unmarked_prose_default == "unknown"):
             spk_default = "ATTRIBUTION_UNKNOWN"
             basis_default = "attribution_unknown"
         else:
             spk_default = "TARGET_PRIMARY"
             basis_default = "explicit_self_authored" if effective_mode == "self" else "unmarked_primary_prose"
-        passages.append({
-            "passage_id": f"{source_id}#L{line_no}-L{line_no}",
-            "source_id": source_id,
-            "line_start": line_no,
-            "line_end": line_no,
-            "paragraph_index": para_idx,
-            "speaker": spk_default,
-            "attribution_basis": basis_default,
-            "language": detect_passage_language(clean_txt),
-            "text": clean_txt,
-        })
+        _emit_passage(
+            line_no=line_no,
+            speaker=spk_default,
+            attribution_basis=basis_default,
+            text_val=clean_txt,
+        )
 
     return passages
 

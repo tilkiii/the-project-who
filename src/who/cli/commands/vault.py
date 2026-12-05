@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import re
-from typing import Optional
+from typing import List, Optional
 import typer
 from rich.panel import Panel
 from rich.table import Table
@@ -75,7 +75,10 @@ def learn(
         console.print(f"[bold red]Error:[/bold red] {exc}")
         raise typer.Exit(1)
     doc_files = (
-        list(dirs.raw_data_dir.glob("*.md")) + list(dirs.raw_data_dir.glob("*.txt"))
+        sorted(
+            list(dirs.raw_data_dir.glob("*.md")) + list(dirs.raw_data_dir.glob("*.txt")),
+            key=lambda p: p.name,
+        )
         if dirs.raw_data_dir.exists()
         else []
     )
@@ -110,7 +113,9 @@ def learn(
             clean_target_text = FeatureExtractor._extract_target_body(content, source_id=df.name)
             if clean_target_text.strip():
                 docs.append({
-                    "content": content,
+                    "content": clean_target_text,
+                    "raw_content": content,
+                    "target_content": clean_target_text,
                     "file_name": df.name,
                     "source_id": df.name,
                     "visibility": meta["visibility"],
@@ -315,7 +320,10 @@ def build_vault(
 
     # Read documents before creating target directories on missing profiles
     doc_files = (
-        list(dirs.raw_data_dir.glob("*.md")) + list(dirs.raw_data_dir.glob("*.txt"))
+        sorted(
+            list(dirs.raw_data_dir.glob("*.md")) + list(dirs.raw_data_dir.glob("*.txt")),
+            key=lambda p: p.name,
+        )
         if dirs.raw_data_dir.exists()
         else []
     )
@@ -338,7 +346,7 @@ def build_vault(
         )
 
     documents = []
-    sample_quotes = []
+    quotes_by_doc: List[List[str]] = []
     for df in doc_files:
         try:
             content = df.read_text(encoding="utf-8")
@@ -361,12 +369,38 @@ def build_vault(
                     "speaker": "TARGET_PRIMARY",
                     "passages": target_passages,
                 })
+            doc_quotes: List[str] = []
+            seen_doc_q: set[str] = set()
             for p in target_passages:
                 line = str(p.get("text") or "").strip()
-                if len(line) > 30 and not is_boilerplate_or_junk(line):
-                    sample_quotes.append(line)
+                if len(line) > 30 and not is_boilerplate_or_junk(line) and line not in seen_doc_q:
+                    seen_doc_q.add(line)
+                    doc_quotes.append(line)
+            if doc_quotes:
+                # Spread picks across early, middle, and late positions within each file
+                if len(doc_quotes) > 5:
+                    step_q = len(doc_quotes) / 5.0
+                    doc_quotes = [doc_quotes[int(k * step_q)] for k in range(5)]
+                quotes_by_doc.append(doc_quotes)
         except Exception:
             pass
+
+    # Round-robin stratified quote selection across all documents in chronological/filename order
+    sample_quotes: List[str] = []
+    q_round = 0
+    while len(sample_quotes) < 15 and quotes_by_doc:
+        added_this_round = False
+        for dq in quotes_by_doc:
+            if q_round < len(dq):
+                cand_q = dq[q_round]
+                if cand_q not in sample_quotes:
+                    sample_quotes.append(cand_q)
+                    added_this_round = True
+                    if len(sample_quotes) >= 15:
+                        break
+        if not added_this_round:
+            break
+        q_round += 1
 
     # 1. Build Knowledge Graph
     console.print("[*] Extracting LightRAG entities and conceptual relationships...")
@@ -411,7 +445,7 @@ def build_vault(
     mp.build_profile(
         mapping_skill=skill_data,
         graph_metrics=graph_metrics,
-        sample_quotes=sample_quotes[:15],
+        sample_quotes=sample_quotes,
         features=features_data,
         preserve_existing_quotes=False,
     )

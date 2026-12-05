@@ -38,9 +38,19 @@ class TopicMapper:
         if not documents:
             return {"topics": [], "topic_evolution": {}}
 
-        docs_text = [d.get("content", "") for d in documents if d.get("content", "").strip()]
+        docs_text = [
+            (d.get("target_content") or self._clean_text_for_topics(d.get("content", ""))).strip()
+            for d in documents
+        ]
+        docs_text = [t for t in docs_text if t]
         if not docs_text:
             return {"topics": [], "topic_evolution": {}}
+
+        cleaned_docs = [
+            {**d, "content": (d.get("target_content") or self._clean_text_for_topics(d.get("content", ""))).strip()}
+            for d in documents
+            if (d.get("target_content") or self._clean_text_for_topics(d.get("content", ""))).strip()
+        ]
 
         # 1. Attempt BERTopic
         topics_data: Optional[Dict[str, Any]] = None
@@ -70,8 +80,8 @@ class TopicMapper:
         if not topics_data:
             topics_data = self._fallback_topic_modeling(docs_text, nr_topics=nr_topics)
 
-        # 3. Compute Temporal Evolution (Emergence, Persistence, Abandonment)
-        evolution_data = self._calculate_topic_evolution(documents, topics_data["topics"])
+        # 3. Compute Temporal Evolution (Emergence, Persistence, Abandonment) over target-only cleaned docs
+        evolution_data = self._calculate_topic_evolution(cleaned_docs or documents, topics_data["topics"])
 
         # Persist artifacts if output_dir provided
         if self.output_dir:
@@ -108,8 +118,21 @@ class TopicMapper:
             out = re.sub(r"\[/?[A-Z_]+\]", " ", cleaned)
         return out
 
+    @staticmethod
+    def _is_keysmash_noise(token: str) -> bool:
+        """Filter random keyboard-smash laughs (e.g. hahshahsha, sjnsksnd) without dropping real words."""
+        t = token.lower()
+        if len(t) < 6:
+            return False
+        if any(p in t for p in ("hahsh", "hshsh", "sjns", "ksnd", "jsbs", "jsns", "ajsh", "haha", "hehe")):
+            return True
+        vowels = sum(1 for ch in t if ch in "aeıioöuü")
+        if len(t) >= 8 and vowels / len(t) < 0.18:
+            return True
+        return False
+
     def _fallback_topic_modeling(self, texts: List[str], nr_topics: int = 5) -> Dict[str, Any]:
-        """Unicode-aware term-frequency co-occurrence clustering fallback (English + Turkish)."""
+        """Unicode-aware log-TF-IDF co-occurrence clustering fallback (English + Turkish)."""
         stopwords = {
             "the", "a", "an", "and", "or", "but", "in", "on", "at", "to", "for", "of", "with",
             "is", "was", "are", "were", "be", "been", "being", "have", "has", "had", "do", "does",
@@ -121,33 +144,44 @@ class TopicMapper:
             "kadar", "bence", "peki", "olan", "ilgili", "üzerinde", "hakkında", "sonra", "önce",
             "böyle", "şekilde", "birlikte", "büyük", "küçük", "yeni", "tüm", "her", "bazı", "eğer",
             "yani", "belki", "hatta", "diğer", "bunun", "şunun", "olmayan", "gerekir", "yapmak",
+            "tamam", "evet", "hayır", "hayir", "şimdi", "simdi", "bana", "seni", "sana", "falan",
+            "işte", "iste", "zaten", "oldu", "olur", "olsun", "biri", "biraz", "nasıl", "nasil",
             "diarized", "dialogue", "whatsapp", "telegram", "zoom", "teams", "file", "name",
             "source", "type", "document", "html", "http", "https", "target", "primary",
-            "interlocutor", "context", "redacted", "email_thread",
+            "interlocutor", "context", "redacted", "email_thread", "speaker", "turns",
         }
 
         # Tokenize per document using full Unicode word letters (preserves şeffaflık, ölçülebilir, kırılganlık)
         doc_tokens = []
         term_doc_count: Dict[str, int] = {}
+        tf_total: Counter[str] = Counter()
         for text in texts:
             cleaned = self._clean_text_for_topics(text).replace("İ", "i").lower()
             raw_words = re.findall(r"\b[^\W\d_]{4,}\b", cleaned, re.UNICODE)
-            toks = [w for w in raw_words if w not in stopwords and not w.startswith("doc_") and len(w) >= 4]
+            toks = [
+                w for w in raw_words
+                if w not in stopwords
+                and not w.startswith("doc_")
+                and not self._is_keysmash_noise(w)
+                and len(w) >= 4
+            ]
             doc_tokens.append(toks)
+            tf_total.update(toks)
             for t in set(toks):
                 term_doc_count[t] = term_doc_count.get(t, 0) + 1
 
         num_docs = len(texts)
-        # Compute TF-IDF
+        # Compute smooth log-TF * smoothed-IDF so term frequency ranks domain concepts above sparse alphabetical coincidences
         top_terms = []
         for term, df in term_doc_count.items():
-            if df >= max(1, int(num_docs * 0.15)) and df <= int(num_docs * 0.85) + 1:
-                idf = math.log((1 + num_docs) / (1 + df))
-                score = df * idf
-                top_terms.append((term, score))
+            if df >= max(1, int(num_docs * 0.15)) and df <= max(1, int(num_docs * 0.85) + 1):
+                tf_val = tf_total[term]
+                idf = math.log((1.0 + num_docs) / (1.0 + df)) + 1.0
+                score = (1.0 + math.log(max(1, tf_val))) * idf
+                top_terms.append((term, score, tf_val))
         if not top_terms:
-            top_terms = [(term, float(df)) for term, df in term_doc_count.items()]
-        top_terms.sort(key=lambda x: (-x[1], x[0]))
+            top_terms = [(term, float(tf_total[term]), tf_total[term]) for term, df in term_doc_count.items()]
+        top_terms.sort(key=lambda x: (-x[1], -x[2], x[0]))
 
         selected_seeds = [t[0] for t in top_terms[:nr_topics]]
         if not selected_seeds:

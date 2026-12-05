@@ -270,6 +270,8 @@ class GeminiProvider(BaseLLMProvider):
         self,
         text: str,
         model: Optional[str] = None,
+        *,
+        allow_fallback: bool = True,
     ) -> List[float]:
         api_key = self._get_api_key()
         if not api_key:
@@ -288,6 +290,7 @@ class GeminiProvider(BaseLLMProvider):
                 trial_models.append(m)
 
         # 1. Try google-genai SDK
+        last_err: Optional[Exception] = None
         if self._client is not None:
             for target_model in trial_models:
                 try:
@@ -298,10 +301,18 @@ class GeminiProvider(BaseLLMProvider):
                     if resp and hasattr(resp, "embeddings") and resp.embeddings:
                         values = resp.embeddings[0].values
                         if values:
+                            self.last_embed_was_fallback = False
+                            self.last_embed_model = target_model
                             return list(values)
                 except Exception as e:
+                    last_err = e
                     logger.debug(f"Gemini embed SDK with model '{target_model}' error: {e}")
 
+        if not allow_fallback:
+            raise RuntimeError(f"Gemini embedding failed across candidate models ({last_err}).")
+
         # 2. Universal hash fallback
+        self.last_embed_was_fallback = True
+        self.last_embed_model = "offline/lexical-feature-hash"
         from who.providers.offline_provider import hash_embedding
         return hash_embedding(text)

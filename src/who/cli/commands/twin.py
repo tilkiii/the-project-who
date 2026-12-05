@@ -54,10 +54,12 @@ def evaluate_profile(
         f"{int((metrics.get('profile_consistency', {}).get('score') or 0) * 100)}%",
         "Cross-layer verification across skill, mindset, and graph",
     )
+    ret_m = metrics.get("retrieval_quality", {})
+    ret_status = ret_m.get("index_status", "UNKNOWN")
     table.add_row(
         "Retrieval Quality",
-        f"{int((metrics.get('retrieval_quality', {}).get('score') or 0) * 100)}%",
-        f"Indexed vector chunks: {metrics.get('retrieval_quality', {}).get('chunks_indexed')}",
+        f"{int((ret_m.get('score') or 0) * 100)}%",
+        f"Valid chunks: {ret_m.get('chunks_indexed')} • Status: {ret_status} (Recall@3: {ret_m.get('self_retrieval_recall_at_3')})",
     )
     hall_score = metrics.get("hallucination_rate", {}).get("score")
     hall_display = f"{round(hall_score * 100, 1)}%" if hall_score is not None else "N/A"
@@ -70,13 +72,24 @@ def evaluate_profile(
         brier_val = bt.get("brier_score")
         acc_val = bt.get("holdout_accuracy_pct")
         conf_val = bt.get("empirical_confidence_score")
+        drift_val = bt.get("topic_drift_jaccard")
         brier_str = f"BS={brier_val}" if brier_val is not None else "N/A"
         acc_str = f"{acc_val}%" if acc_val is not None else "N/A"
         conf_str = f"{int(conf_val * 100)}%" if conf_val is not None else "N/A"
+        drift_str = f" • TopicDrift={drift_val}" if drift_val is not None else ""
         table.add_row(
-            "Temporal Holdout Brier Score",
+            "Linguistic Consistency",
             brier_str,
-            f"Out-of-sample Accuracy: {acc_str} • Confidence: {conf_str} ({bt.get('calibration_tier')})",
+            f"Holdout Accuracy: {acc_str} • Confidence: {conf_str}{drift_str} ({bt.get('calibration_tier')})",
+        )
+
+    cap_v = results.get("capability_verdicts", {})
+    if cap_v:
+        dec_status = (cap_v.get("behavioral_decision_holdout") or {}).get("status", "NOT_EVALUATED_NO_DECISION_LABELS")
+        table.add_row(
+            "Decision Prediction",
+            "N/A",
+            dec_status,
         )
 
     console.print(table)

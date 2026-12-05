@@ -7,15 +7,32 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
-from who.config import get_embedding
+from who.config import get_embedding, settings
+from who.providers.offline_provider import hash_embedding
 from who.utils.logger import get_logger
 from who.utils.provenance import extract_target_primary_passages
 from who.utils.text_cleaner import chunk_text, sanitize_slug
 
 logger = get_logger("who.vault.vector")
+
+_MAX_CHUNKS_PER_DOC = 150
+_COALESCE_MAX_CHARS = 480
+
+
+def _is_valid_chunk_record(rec: Any) -> bool:
+    if not isinstance(rec, dict):
+        return False
+    txt = rec.get("text")
+    emb = rec.get("embedding")
+    if not isinstance(txt, str) or not txt.strip():
+        return False
+    if not isinstance(emb, list) or not emb:
+        return False
+    return all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)) for v in emb)
 
 
 class VectorEmbedder:
@@ -27,9 +44,12 @@ class VectorEmbedder:
         self.strict_backend = strict_backend
         self.collection = None
         self.local_chunks: List[Dict[str, Any]] = []
+        self.index_meta: Dict[str, Any] = {}
         self.last_backend_write_ok: Optional[bool] = None
+        self.last_search_status: str = "IDLE"
 
         self._init_chroma()
+        self._load_index_meta()
 
     def _init_chroma(self) -> None:
         """Initialize ChromaDB client or local vector store fallback without eagerly creating empty directories."""
@@ -52,32 +72,95 @@ class VectorEmbedder:
         # Fallback local index file
         self._load_local_vector_index()
 
+    @staticmethod
+    def _coalesce_contiguous_units(units: List[Dict[str, Any]], source_id: str) -> List[Dict[str, Any]]:
+        """
+        Coalesce adjacent short TARGET_PRIMARY units into ~480-char windows for denser retrieval.
+        Windows break immediately on contiguous_target_group boundaries (interlocutor/header/other speaker)
+        or line gaps > 1 so disjoint utterances are never bridged across other speakers.
+        """
+        if not units:
+            return []
+
+        windows: List[Dict[str, Any]] = []
+        cur_texts: List[str] = []
+        cur_pids: List[str] = []
+        cur_chars = 0
+        cur_start: Optional[int] = None
+        cur_end: Optional[int] = None
+        cur_group: Any = None
+        cur_basis = "corpus_chunk"
+
+        def _flush() -> None:
+            nonlocal cur_texts, cur_pids, cur_chars, cur_start, cur_end, cur_group
+            if cur_texts and cur_start is not None and cur_end is not None:
+                windows.append({
+                    "text": "\n".join(cur_texts),
+                    "line_start": cur_start,
+                    "line_end": cur_end,
+                    "passage_id": cur_pids[0] if len(cur_pids) == 1 else f"{source_id}#L{cur_start}-L{cur_end}",
+                    "source_passage_ids": ",".join(cur_pids[:20]),
+                    "attribution_basis": cur_basis,
+                })
+            cur_texts = []
+            cur_pids = []
+            cur_chars = 0
+            cur_start = None
+            cur_end = None
+            cur_group = None
+
+        for u in units:
+            u_txt = str(u.get("text") or "").strip()
+            if not u_txt:
+                continue
+            u_start = int(u.get("line_start", 1))
+            u_end = int(u.get("line_end", u_start + u_txt.count("\n")))
+            u_pid = str(u.get("passage_id") or f"{source_id}#L{u_start}-L{u_end}")
+            u_group = u.get("contiguous_target_group")
+            u_basis = str(u.get("attribution_basis") or "corpus_chunk")
+
+            group_changed = (
+                cur_texts
+                and (
+                    (u_group is not None and cur_group is not None and u_group != cur_group)
+                    or (
+                        (u_group is None or cur_group is None)
+                        and cur_end is not None
+                        and u_start > cur_end + 1
+                    )
+                )
+            )
+            would_exceed = bool(cur_texts) and (cur_chars + 1 + len(u_txt) > _COALESCE_MAX_CHARS)
+            if group_changed or would_exceed:
+                _flush()
+
+            if not cur_texts:
+                cur_start = u_start
+                cur_group = u_group
+                cur_basis = u_basis
+            cur_texts.append(u_txt)
+            cur_pids.append(u_pid)
+            cur_chars += len(u_txt) + (1 if len(cur_texts) > 1 else 0)
+            cur_end = max(cur_end or u_end, u_end)
+
+        _flush()
+        return windows
+
     def add_documents(
         self,
         documents: List[Dict[str, Any]],
         replace: bool = False,
         strict_backend: Optional[bool] = None,
     ) -> int:
-        """Chunk, embed, and store verified TARGET_PRIMARY passages with exact line provenance."""
+        """Window, sample, uniformly embed, and atomically store TARGET_PRIMARY chunks with provenance."""
         enforce_strict = self.strict_backend if strict_backend is None else bool(strict_backend)
-        all_chunks: List[Dict[str, Any]] = []
         if self.chroma_dir:
             self.chroma_dir.mkdir(parents=True, exist_ok=True)
             if self.collection is None:
                 self._init_chroma()
 
-        if replace:
-            self.local_chunks = []
-            if self.collection is not None:
-                try:
-                    existing_ids = self.collection.get().get("ids", [])
-                    if existing_ids:
-                        self.collection.delete(ids=existing_ids)
-                except Exception as e:
-                    logger.debug(f"ChromaDB collection reset note: {e}")
-                    if enforce_strict:
-                        raise
-
+        # 1. Build candidate text windows & deterministic <=150/doc sampling BEFORE invoking any embeddings
+        candidate_chunks: List[Dict[str, Any]] = []
         for idx, doc in enumerate(documents):
             source_type = doc.get("source_type", "document")
             speaker = doc.get("speaker", "TARGET_PRIMARY")
@@ -112,14 +195,16 @@ class VectorEmbedder:
             else:
                 target_units = []
 
-            doc_chunks: List[Dict[str, Any]] = []
+            coalesced_units = self._coalesce_contiguous_units(target_units, str(source_id))
+            doc_candidates: List[Dict[str, Any]] = []
             chunk_seq = 0
-            for unit in target_units:
+            for unit in coalesced_units:
                 u_text = str(unit.get("text") or "")
                 u_line_start = int(unit.get("line_start", 1))
                 u_line_end = int(unit.get("line_end", u_line_start + u_text.count("\n")))
                 u_basis = str(unit.get("attribution_basis") or doc.get("attribution_basis") or "corpus_chunk")
                 u_passage_id = str(unit.get("passage_id") or f"{source_id}#L{u_line_start}-L{u_line_end}")
+                u_pids_str = str(unit.get("source_passage_ids") or u_passage_id)
 
                 pieces = chunk_text(
                     u_text,
@@ -154,10 +239,9 @@ class VectorEmbedder:
 
                     chunk_id = f"{source_id}_chunk_{chunk_seq}"
                     chunk_seq += 1
-                    doc_chunks.append({
+                    doc_candidates.append({
                         "id": chunk_id,
                         "text": c_txt,
-                        "embedding": get_embedding(c_txt),
                         "metadata": {
                             "source_id": str(source_id),
                             "source_type": str(source_type),
@@ -165,29 +249,82 @@ class VectorEmbedder:
                             "visibility": visibility,
                             "target_name": self.target_name,
                             "passage_id": passage_id,
+                            "source_passage_ids": u_pids_str,
                             "line_start": int(line_start),
                             "line_end": int(line_end),
                             "attribution_basis": u_basis,
                         },
                     })
 
-            # Cap / evenly sample chunks for large corpora (e.g. multi-thousand line chats)
-            if len(doc_chunks) > 150:
-                step = len(doc_chunks) / 150
-                sampled_indices = [int(i * step) for i in range(150)]
-                doc_chunks = [doc_chunks[i] for i in sampled_indices]
+            if len(doc_candidates) > _MAX_CHUNKS_PER_DOC:
+                step = len(doc_candidates) / float(_MAX_CHUNKS_PER_DOC)
+                sampled_indices = [int(i * step) for i in range(_MAX_CHUNKS_PER_DOC)]
+                doc_candidates = [doc_candidates[i] for i in sampled_indices]
 
-            all_chunks.extend(doc_chunks)
+            candidate_chunks.extend(doc_candidates)
 
-        # Store in Chroma if active
-        if self.collection is not None and all_chunks:
-            try:
-                self.collection.upsert(
-                    ids=[c["id"] for c in all_chunks],
-                    documents=[c["text"] for c in all_chunks],
-                    embeddings=[c["embedding"] for c in all_chunks],
-                    metadatas=[c["metadata"] for c in all_chunks],
+        # 2. Embed retained chunks first and enforce a single uniform embedding space across the batch
+        active_provider_id = settings.active_provider
+        active_emb_model = settings.default_embedding_model
+        embeddings_batch: List[List[float]] = []
+        used_fallback = False
+
+        from who.providers.manager import provider_manager
+        provider_obj = provider_manager.get_provider()
+
+        for cand in candidate_chunks:
+            if hasattr(provider_obj, "last_embed_was_fallback"):
+                setattr(provider_obj, "last_embed_was_fallback", False)
+            emb = list(get_embedding(cand["text"]))
+            embeddings_batch.append(emb)
+            if getattr(provider_obj, "last_embed_was_fallback", False):
+                used_fallback = True
+            elif getattr(provider_obj, "last_embed_model", None):
+                active_emb_model = str(getattr(provider_obj, "last_embed_model"))
+
+        dims_seen = {len(v) for v in embeddings_batch if v}
+        if candidate_chunks and (len(dims_seen) != 1 or not dims_seen or used_fallback):
+            if enforce_strict and len(dims_seen) != 1:
+                self.last_backend_write_ok = False
+                raise RuntimeError(
+                    f"Inconsistent embedding dimensions within write batch ({sorted(dims_seen)}); "
+                    "aborting write without modifying existing index."
                 )
+            if active_provider_id != "offline":
+                logger.warning(
+                    "Embedding provider produced mixed dimensions or fell back mid-batch; "
+                    "re-embedding batch uniformly in 128-dim offline lexical-hash space."
+                )
+            embeddings_batch = [hash_embedding(cand["text"]) for cand in candidate_chunks]
+            active_provider_id = "offline"
+            active_emb_model = "offline/lexical-feature-hash"
+            dims_seen = {128}
+
+        all_chunks: List[Dict[str, Any]] = []
+        for cand, emb in zip(candidate_chunks, embeddings_batch):
+            all_chunks.append({
+                **cand,
+                "embedding": emb,
+            })
+
+        batch_dim = next(iter(dims_seen)) if dims_seen else int(self.index_meta.get("dimension") or 0)
+
+        # 3. Validate backend writes BEFORE finalizing replace=True cleanup
+        if self.collection is not None:
+            try:
+                old_ids = list(self.collection.get().get("ids", [])) if replace else []
+                if all_chunks:
+                    self.collection.upsert(
+                        ids=[c["id"] for c in all_chunks],
+                        documents=[c["text"] for c in all_chunks],
+                        embeddings=[c["embedding"] for c in all_chunks],
+                        metadatas=[c["metadata"] for c in all_chunks],
+                    )
+                if replace and old_ids:
+                    new_id_set = {c["id"] for c in all_chunks}
+                    stale_ids = [oid for oid in old_ids if oid not in new_id_set]
+                    if stale_ids:
+                        self.collection.delete(ids=stale_ids)
                 self.last_backend_write_ok = True
                 logger.info(f"Upserted {len(all_chunks)} chunks to ChromaDB.")
             except Exception as e:
@@ -195,30 +332,68 @@ class VectorEmbedder:
                 logger.error(f"ChromaDB upsert error: {e}")
                 if enforce_strict:
                     raise RuntimeError(f"ChromaDB backend upsert failed: {e}") from e
-        elif self.collection is not None:
-            self.last_backend_write_ok = True
         else:
             self.last_backend_write_ok = None
 
-        # Upsert into local fallback index by chunk ID to prevent duplicate bloat across repeated runs
-        existing_by_id = {c.get("id"): idx for idx, c in enumerate(self.local_chunks) if c.get("id")}
-        for chunk in all_chunks:
-            cid = chunk.get("id")
-            if cid and cid in existing_by_id:
-                self.local_chunks[existing_by_id[cid]] = chunk
-            else:
-                if cid:
-                    existing_by_id[cid] = len(self.local_chunks)
-                self.local_chunks.append(chunk)
+        # 4. Atomic local fallback persistence (replace happens only after new chunks are ready)
+        if replace:
+            self.local_chunks = list(all_chunks)
+        else:
+            existing_by_id = {c.get("id"): idx for idx, c in enumerate(self.local_chunks) if c.get("id")}
+            for chunk in all_chunks:
+                cid = chunk.get("id")
+                if cid and cid in existing_by_id:
+                    self.local_chunks[existing_by_id[cid]] = chunk
+                else:
+                    if cid:
+                        existing_by_id[cid] = len(self.local_chunks)
+                    self.local_chunks.append(chunk)
+
         self._persist_local_vector_index()
+        self.index_meta = {
+            "schema_version": "1.3.1",
+            "provider_id": active_provider_id,
+            "embedding_model": active_emb_model,
+            "dimension": batch_dim,
+            "normalized": True,
+            "chunk_count": len(self.local_chunks),
+        }
+        self._persist_index_meta()
         return len(all_chunks)
 
+    def _get_query_embedding_and_space(self, query: str) -> Tuple[List[float], Dict[str, Any]]:
+        from who.providers.manager import provider_manager
+        provider_obj = provider_manager.get_provider()
+        if hasattr(provider_obj, "last_embed_was_fallback"):
+            setattr(provider_obj, "last_embed_was_fallback", False)
+        q_emb = list(get_embedding(query))
+        used_fb = bool(getattr(provider_obj, "last_embed_was_fallback", False))
+        p_id = "offline" if used_fb else settings.active_provider
+        m_id = "offline/lexical-feature-hash" if used_fb else str(getattr(provider_obj, "last_embed_model", None) or settings.default_embedding_model)
+        return q_emb, {"provider_id": p_id, "embedding_model": m_id, "dimension": len(q_emb)}
+
     def search_similar(self, query: str, top_k: int = 4) -> List[Dict[str, Any]]:
-        """Find the top-k most relevant text chunks for a query."""
+        """Find top-k chunks compatible with the active embedding space; returns [] on mismatch or <=0 similarity."""
         if not query.strip():
+            self.last_search_status = "OK"
             return []
 
-        query_emb = get_embedding(query)
+        query_emb, q_space = self._get_query_embedding_and_space(query)
+        q_dim = len(query_emb)
+
+        # Pre-check recorded index metadata if present (catches both model and dim mismatches)
+        if self.index_meta and self.index_meta.get("dimension"):
+            idx_dim = int(self.index_meta.get("dimension") or 0)
+            idx_model = str(self.index_meta.get("embedding_model") or "")
+            q_model = str(q_space.get("embedding_model") or "")
+            if (idx_dim and idx_dim != q_dim) or (idx_model and q_model and idx_model != q_model and "mock" not in q_model.lower()):
+                self.last_search_status = "INDEX_INCOMPATIBLE"
+                logger.warning(
+                    f"Vector index incompatible with active embedding space "
+                    f"(index={idx_model or '?'} dim={idx_dim} vs active={q_model or '?'} dim={q_dim}). "
+                    "Rebuild vault or switch provider; falling back to lexical search."
+                )
+                return []
 
         # 1. Query ChromaDB if active
         if self.collection is not None:
@@ -233,27 +408,52 @@ class VectorEmbedder:
                 distances = results.get("distances", [[]])[0] if "distances" in results else [0.2] * len(docs)
                 for d, m, dist in zip(docs, metas, distances):
                     score = round(1.0 - (dist if dist is not None else 0.2), 3)
-                    items.append({
-                        "text": d,
-                        "metadata": m,
-                        "similarity_score": max(0.0, min(1.0, score)),
-                    })
-                if items:
-                    return items
+                    if score > 0.0:
+                        items.append({
+                            "text": d,
+                            "metadata": m,
+                            "similarity_score": min(1.0, score),
+                        })
+                self.last_search_status = "OK"
+                return items
             except Exception as e:
+                if "dimension" in str(e).lower():
+                    self.last_search_status = "INDEX_INCOMPATIBLE"
+                    logger.warning(f"ChromaDB embedding dimension mismatch: {e}")
+                    return []
                 logger.debug(f"ChromaDB search query failed ({e}). Running local cosine search.")
 
         # 2. Local cosine similarity fallback
-        scored = []
-        for c in self.local_chunks:
-            emb = c.get("embedding", [])
-            sim = self._cosine_similarity(query_emb, emb)
-            scored.append({
-                "text": c.get("text", ""),
-                "metadata": c.get("metadata", {}),
-                "similarity_score": round(sim, 3),
-            })
+        valid_chunks = [c for c in self.local_chunks if _is_valid_chunk_record(c)]
+        if not valid_chunks:
+            self.last_search_status = "EMPTY_INDEX"
+            return []
 
+        dim_mismatch_seen = False
+        scored = []
+        for c in valid_chunks:
+            emb = c.get("embedding", [])
+            if len(emb) != q_dim:
+                dim_mismatch_seen = True
+                continue
+            sim = self._cosine_similarity(query_emb, emb)
+            if sim > 0.0:
+                scored.append({
+                    "text": c.get("text", ""),
+                    "metadata": c.get("metadata", {}),
+                    "similarity_score": round(sim, 3),
+                })
+
+        if dim_mismatch_seen and not scored:
+            self.last_search_status = "INDEX_INCOMPATIBLE"
+            idx_dims = sorted({len(c.get("embedding", [])) for c in valid_chunks})
+            logger.warning(
+                f"Local vector index dimension mismatch (index dims={idx_dims}, active query dim={q_dim}); "
+                "returning [] so callers fall back to lexical search."
+            )
+            return []
+
+        self.last_search_status = "OK"
         scored.sort(key=lambda x: x["similarity_score"], reverse=True)
         return scored[:top_k]
 
@@ -267,13 +467,16 @@ class VectorEmbedder:
         return dot / (norm1 * norm2)
 
     def _persist_local_vector_index(self) -> None:
-        """Save local vector index to json in chroma directory."""
+        """Atomically save local vector index to json in chroma directory."""
         if not self.chroma_dir:
             return
+        self.chroma_dir.mkdir(parents=True, exist_ok=True)
         idx_file = self.chroma_dir / "local_vector_index.json"
+        tmp_file = self.chroma_dir / "local_vector_index.json.tmp"
         try:
-            with open(idx_file, "w", encoding="utf-8") as f:
+            with open(tmp_file, "w", encoding="utf-8") as f:
                 json.dump(self.local_chunks, f, indent=2, ensure_ascii=False)
+            os.replace(tmp_file, idx_file)
         except Exception as e:
             logger.debug(f"Could not persist local vector index: {e}")
 
@@ -285,6 +488,34 @@ class VectorEmbedder:
         if idx_file.exists():
             try:
                 with open(idx_file, "r", encoding="utf-8") as f:
-                    self.local_chunks = json.load(f)
+                    loaded = json.load(f)
+                    self.local_chunks = loaded if isinstance(loaded, list) else []
             except Exception as e:
                 logger.debug(f"Could not read local vector index: {e}")
+
+    def _persist_index_meta(self) -> None:
+        """Persist embedding model, dimension, and schema metadata alongside the vector store."""
+        if not self.chroma_dir:
+            return
+        meta_file = self.chroma_dir / "vector_index_meta.json"
+        tmp_file = self.chroma_dir / "vector_index_meta.json.tmp"
+        try:
+            with open(tmp_file, "w", encoding="utf-8") as f:
+                json.dump(self.index_meta, f, indent=2, ensure_ascii=False)
+            os.replace(tmp_file, meta_file)
+        except Exception as e:
+            logger.debug(f"Could not persist vector_index_meta.json: {e}")
+
+    def _load_index_meta(self) -> None:
+        """Load vector_index_meta.json if present."""
+        if not self.chroma_dir:
+            return
+        meta_file = self.chroma_dir / "vector_index_meta.json"
+        if meta_file.exists():
+            try:
+                with open(meta_file, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    if isinstance(data, dict):
+                        self.index_meta = data
+            except Exception as e:
+                logger.debug(f"Could not read vector_index_meta.json: {e}")
