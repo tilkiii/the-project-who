@@ -11,6 +11,7 @@ from itertools import islice
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote_plus
+
 import httpx
 
 from who.utils.entity_validator import is_strict_entity_match

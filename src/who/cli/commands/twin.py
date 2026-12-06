@@ -5,6 +5,7 @@ Cognitive Digital Twin, Behavioral Simulation, Multi-Agent Arena, and Reasoning 
 from __future__ import annotations
 
 from typing import Optional
+
 import typer
 from rich.panel import Panel
 from rich.prompt import Prompt

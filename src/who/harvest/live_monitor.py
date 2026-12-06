@@ -6,13 +6,13 @@ circadian timing patterns, and unhedged assertions.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
-from email.utils import parsedate_to_datetime
 import hashlib
 import json
 import re
-from typing import Any, Dict, List, Optional, Tuple
 import urllib.request
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 from who import __version__

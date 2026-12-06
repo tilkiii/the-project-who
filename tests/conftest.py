@@ -3,7 +3,9 @@ Global pytest fixtures and test isolation configuration for who??.
 """
 
 from pathlib import Path
+
 import pytest
+
 from who.config import settings
 
 
@@ -16,9 +18,19 @@ def isolate_test_profiles(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     test_profiles = tmp_path / "test_profiles"
     test_profiles.mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(settings, "profiles_dir", test_profiles)
+    monkeypatch.setenv("PROFILES_DIR", str(test_profiles))
     monkeypatch.setenv("WHO_PROVIDER", "offline")
-    monkeypatch.setenv("GEMINI_API_KEY", "")
-    monkeypatch.setenv("OPENAI_API_KEY", "")
+    for env_key in (
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "GROQ_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "OPENROUTER_API_KEY",
+        "MISTRAL_API_KEY",
+    ):
+        monkeypatch.setenv(env_key, "")
 
     # Mock external network queries for fast, deterministic offline testing
     try:

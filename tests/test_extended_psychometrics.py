@@ -4,14 +4,13 @@ Knowledge Bank, Boundary Synthesizer, Negation-Aware Bayesian Psychometrics,
 CAPS Contextual Matrix, and Stated vs. Revealed Preference Divergence.
 """
 
-from pathlib import Path
 import json
-import pytest
+from pathlib import Path
 
+from who.learn.autonomous_researcher import AutonomousAcademicResearcher
+from who.learn.boundary_synthesizer import BoundarySynthesizer
 from who.learn.feature_extractor import FeatureExtractor
 from who.learn.scientific_referee import ScientificReferee, fisher_z, inv_fisher_z
-from who.learn.boundary_synthesizer import BoundarySynthesizer
-from who.learn.autonomous_researcher import AutonomousAcademicResearcher
 from who.learn.skill_synthesizer import SkillSynthesizer
 
 

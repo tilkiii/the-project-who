@@ -6,14 +6,13 @@ Tests for the 3 Innovative Capabilities:
 """
 
 from pathlib import Path
-import pytest
 
+from who.engine.explainability_engine import ExplainabilityEngine
 from who.learn.chronomics import CognitiveChronomics
 from who.learn.feature_extractor import FeatureExtractor
+from who.vault.graph_analytics import GraphAnalytics
 from who.vault.graph_builder import GraphBuilder
 from who.vault.graph_store import GraphStore
-from who.vault.graph_analytics import GraphAnalytics
-from who.engine.explainability_engine import ExplainabilityEngine
 from who.vault.mindset_profiler import MindsetProfiler
 
 

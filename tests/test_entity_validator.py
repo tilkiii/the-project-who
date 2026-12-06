@@ -1,10 +1,9 @@
 """Unit tests for Strict Entity Resolution & Zero-Substitution Disambiguation."""
 
-import pytest
 from who.utils.entity_validator import (
-    normalize_name,
-    is_strict_entity_match,
     filter_verified_entities,
+    is_strict_entity_match,
+    normalize_name,
 )
 
 

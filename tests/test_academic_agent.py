@@ -4,13 +4,12 @@ Tests scoping, dynamic query generation, statistical metric extraction,
 and Bayesian updating with Fisher's z-transformation.
 """
 
-from pathlib import Path
 import json
-import pytest
+from pathlib import Path
 
 from who.learn.autonomous_researcher import (
-    AutonomousAcademicResearcher,
     AcademicResearcher,
+    AutonomousAcademicResearcher,
     fisher_z,
     inv_fisher_z,
 )
@@ -117,7 +116,6 @@ def test_bayesian_weight_updating_and_persistence(tmp_path: Path):
     # 1. Initial State has benchmark weight for high_pronoun_density_I
     initial_weights = agent._load_current_weights()["calibrated_weights"]
     prior_entry = initial_weights["high_pronoun_density_I::Neuroticism"]
-    prior_r = prior_entry["correlation_coefficient_r"]
     prior_n = prior_entry["sample_size_total"]
 
     # 2. Simulate new empirical finding with r=0.36, N=1500
@@ -161,7 +159,6 @@ def test_academic_researcher_canonical_exports():
     """Verify that canonical imports from who.learn are completely functional."""
     from who.learn.autonomous_researcher import (
         AutonomousAcademicResearcher,
-        AcademicResearcher,
         fisher_z,
         inv_fisher_z,
     )
@@ -207,6 +204,7 @@ def test_ingest_academic_corpus(tmp_path: Path):
 def test_cli_research_command():
     """Verify who research CLI subcommand execution."""
     from typer.testing import CliRunner
+
     from who.cli import app
 
     runner = CliRunner()

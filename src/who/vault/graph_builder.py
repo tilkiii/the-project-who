@@ -6,9 +6,9 @@ Every relationship is backed by primary source quotes and confidence scores.
 
 from __future__ import annotations
 
-from collections import Counter
 import json
 import re
+from collections import Counter
 from typing import Any, Dict, List, Optional
 
 from who.config import call_llm

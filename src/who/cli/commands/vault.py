@@ -5,9 +5,10 @@ Vault, Knowledge Graph, Vector Embedding, and Autonomous Learning CLI Commands.
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import re
+from pathlib import Path
 from typing import List, Optional
+
 import typer
 from rich.panel import Panel
 from rich.table import Table

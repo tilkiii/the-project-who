@@ -4,8 +4,8 @@ Points directly to AutonomousAcademicResearcher in autonomous_researcher.py.
 """
 
 from who.learn.autonomous_researcher import (
-    AutonomousAcademicResearcher,
     AcademicResearcher,
+    AutonomousAcademicResearcher,
     fisher_z,
     inv_fisher_z,
 )

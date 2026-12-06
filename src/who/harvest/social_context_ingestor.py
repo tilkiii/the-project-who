@@ -7,17 +7,18 @@ without brittle scraping and without polluting the speech corpus with song title
 
 from __future__ import annotations
 
-from collections import Counter
 import csv
-from datetime import datetime, timezone
 import hashlib
 import io
 import json
-from pathlib import Path
 import re
-from typing import Any, Dict, List, Optional
 import unicodedata
+from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional
 from urllib.parse import quote_plus
+
 import httpx
 
 from who.config import call_llm_vision

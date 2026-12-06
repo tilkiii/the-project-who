@@ -5,13 +5,13 @@ Extracts public biographies and account references across online services.
 
 from __future__ import annotations
 
+import json
+import urllib.error
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
-import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-import urllib.request
-import urllib.error
 
 from who import __version__
 from who.config import settings

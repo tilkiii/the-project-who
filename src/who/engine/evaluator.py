@@ -6,11 +6,11 @@ out-of-sample Temporal Holdout Brier Score calibration, and Jensen-Shannon Stylo
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import hashlib
 import json
 import math
 import re
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -1035,8 +1035,8 @@ class ProfileEvaluator:
         e2_false_win_on_mt = round(confusion_counts["M_T"]["E2"] / cm_trials_per_gen, 4)
 
         # Frustrated vs. Harary-Balanced Counterfactual Comparison (E2_BAL) on canonical concept graph
-        from who.vault.graph_analytics import GraphAnalytics
         from who.engine.simulator import Simulator
+        from who.vault.graph_analytics import GraphAnalytics
         sim_tmp = Simulator.__new__(Simulator)
         field_ex = sim_tmp._evaluate_scenario_external_fields_and_commitments(
             "Negotiation proposal with governance parity.", {}, {}

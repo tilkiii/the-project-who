@@ -7,6 +7,7 @@ can interact with `who??` as a standard JSON-RPC 2.0 MCP server.
 
 import json
 import sys
+
 from who.mcp_server import MCPServer
 
 

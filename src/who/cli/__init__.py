@@ -5,9 +5,10 @@ CLI entry point for who digital twin and agent toolkit.
 from __future__ import annotations
 
 from typing import Optional
+
 import typer
+
 from who import __version__
-from who.utils.logger import console, print_banner
 
 # Subcommand implementations
 from who.cli.commands.harvest import harvest, hunt, monitor
@@ -31,6 +32,7 @@ from who.cli.commands.vault import (
     research,
     topics,
 )
+from who.utils.logger import console, print_banner
 
 app = typer.Typer(
     name="who",

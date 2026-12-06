@@ -4,6 +4,7 @@ Tests for Module 1: who_harvest (Text Cleaner, Document Ingestor, Dialogue Harve
 
 import json
 from pathlib import Path
+
 import pytest
 
 from who.harvest.academic_harvester import AcademicHarvester

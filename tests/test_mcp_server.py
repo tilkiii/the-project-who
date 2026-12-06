@@ -5,11 +5,11 @@ Unit tests for who?? Model Context Protocol (MCP) Server.
 from __future__ import annotations
 
 import json
-from pathlib import Path
+
 import pytest
 
 from who.config import settings
-from who.mcp_server import MCPServer, TOOLS_SCHEMA, get_tool_schemas
+from who.mcp_server import MCPServer, get_tool_schemas
 
 
 @pytest.fixture

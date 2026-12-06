@@ -11,9 +11,9 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
@@ -331,7 +331,7 @@ def test_mcp_bom_multibyte_content_length_and_sdk_export():
     env = dict(os.environ)
     env["WHO_PROVIDER"] = "offline"
     env["PYTHONUTF8"] = "0"
-    env.setdefault("PROFILES_DIR", str(repo_root / "profiles"))
+    env["PROFILES_DIR"] = str(repo_root / "profiles")
 
     body1 = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}).encode("utf-8")
     body2 = json.dumps(

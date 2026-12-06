@@ -5,6 +5,7 @@ Fast PR gate tests for independent TR/EN/mixed benchmark integrity, statistical 
 from __future__ import annotations
 
 import copy
+
 import pytest
 
 from benchmarks.run import (

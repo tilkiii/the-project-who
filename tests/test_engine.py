@@ -7,6 +7,7 @@ and Boltzmann-Gibbs Statistical Mechanics / Quantal Response Equilibrium (QRE).
 
 import json
 from pathlib import Path
+
 import pytest
 
 from who.config import settings

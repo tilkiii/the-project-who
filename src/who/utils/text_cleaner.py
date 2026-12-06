@@ -4,11 +4,10 @@ Text cleaning, normalization, speaker token parsing, and slug sanitization.
 
 from __future__ import annotations
 
-from pathlib import Path
 import re
 import unicodedata
+from pathlib import Path
 from typing import Any, Dict, List, Tuple
-
 
 _TURKISH_SLUG_TRANS = str.maketrans({
     "ı": "i",

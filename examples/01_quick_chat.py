@@ -6,6 +6,7 @@ calibrated personality and guardrails, and execute an interactive query.
 """
 
 import sys
+
 from who import CognitiveTwin, list_targets
 
 

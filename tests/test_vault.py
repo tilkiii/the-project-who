@@ -4,6 +4,7 @@ Ising Spin-Glass Frustration Energy, and Spectral Laplacian Algebraic Connectivi
 """
 
 from pathlib import Path
+
 import pytest
 
 from who.vault.graph_analytics import GraphAnalytics

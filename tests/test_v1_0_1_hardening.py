@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
@@ -58,7 +58,7 @@ def test_mcp_stdio_stdout_pure_json_rpc():
     ]
     env = dict(os.environ)
     env["WHO_PROVIDER"] = "offline"
-    env.setdefault("PROFILES_DIR", str(repo_root / "profiles"))
+    env["PROFILES_DIR"] = str(repo_root / "profiles")
 
     proc = subprocess.run(
         [sys.executable, "-m", "who.cli", "mcp"],

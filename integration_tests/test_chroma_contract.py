@@ -7,9 +7,9 @@ interlocutor exclusion across mixed interviews, replace=True cleanup, and strict
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest

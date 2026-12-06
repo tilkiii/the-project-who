@@ -1771,8 +1771,8 @@ class Simulator:
         else:
             critical_tipping_metric = "Counterparty Leverage (λ)"
             tipping_statement = (
-                f"Counterparty Leverage (λ) is the primary friction point. "
-                f"When leverage exceeds 0.70, the target's autonomy preservation overrides concessions."
+                "Counterparty Leverage (λ) is the primary friction point. "
+                "When leverage exceeds 0.70, the target's autonomy preservation overrides concessions."
             )
 
         matched_kg_anchors = field_analysis.get("matched_knowledge_graph_anchors", [])

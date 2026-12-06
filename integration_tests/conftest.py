@@ -4,6 +4,7 @@ Isolates local profile directories and offline LLM mode WITHOUT mocking ChromaDB
 """
 
 from pathlib import Path
+
 import pytest
 
 from who.config import settings
@@ -14,7 +15,17 @@ def isolate_integration_profiles(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     test_profiles = tmp_path / "integration_profiles"
     test_profiles.mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(settings, "profiles_dir", test_profiles)
+    monkeypatch.setenv("PROFILES_DIR", str(test_profiles))
     monkeypatch.setenv("WHO_PROVIDER", "offline")
-    monkeypatch.setenv("GEMINI_API_KEY", "")
-    monkeypatch.setenv("OPENAI_API_KEY", "")
+    for env_key in (
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "GROQ_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "OPENROUTER_API_KEY",
+        "MISTRAL_API_KEY",
+    ):
+        monkeypatch.setenv(env_key, "")
     yield

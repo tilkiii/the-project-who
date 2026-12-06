@@ -1,4 +1,4 @@
-include README.md LICENSE pyproject.toml requirements.txt requirements-ml.txt CODE_OF_CONDUCT.md CONTRIBUTING.md SECURITY.md
+include README.md CHANGELOG.md LICENSE pyproject.toml requirements.txt requirements-ml.txt CODE_OF_CONDUCT.md CONTRIBUTING.md SECURITY.md
 include tests/conftest.py
 recursive-include tests *.py
 recursive-include benchmarks *.py *.json *.jsonl
@@ -7,6 +7,8 @@ include profiles/.gitkeep
 include profiles/target_x/learned_skills/generated_mapping_skill.json
 include profiles/target_x/raw_data/systems_doctrine.md
 include profiles/target_x/vault/character.json
+include profiles/target_x/vault/chroma/local_vector_index.json
+include profiles/target_x/vault/chroma/vector_index_meta.json
 include profiles/target_x/vault/concept_network.json
 include profiles/target_x/vault/graph_metrics.json
 include profiles/target_x/vault/knowledge_graph.json

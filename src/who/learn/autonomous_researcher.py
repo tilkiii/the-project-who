@@ -7,18 +7,19 @@ sample sizes (N), and methodologies, dynamically updating and Bayesian-calibrati
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 import datetime
-from datetime import timezone
 import hashlib
 import json
 import math
 import os
-from pathlib import Path
 import re
+import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote_plus
-import xml.etree.ElementTree as ET
+
 import httpx
 
 from who import __version__
@@ -1491,7 +1492,7 @@ class AutonomousAcademicResearcher:
         statistical_findings = self.extract_metrics_from_papers(deduped_papers[:12], anomalies)
 
         # 6. Bayesian Weight Updating using Approved Studies
-        calibrated_weights = self.update_scientific_weights(statistical_findings)
+        self.update_scientific_weights(statistical_findings)
 
         # 7. Synthesize Hard Operational Rules for Digital Twin Simulation
         operational_rules = self.boundary_synthesizer.generate_behavioral_rules(

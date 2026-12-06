@@ -5,8 +5,8 @@ Word-boundary quote verification with exact source spans and negation-parity che
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional, Sequence, Tuple
 import unicodedata
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from who.utils.provenance import segment_passages_with_provenance
 

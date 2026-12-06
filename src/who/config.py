@@ -17,13 +17,14 @@ Configure keys in a `.env` file at the project root.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import json
 import os
-from pathlib import Path
 import re
-from typing import List, Optional
 import unicodedata
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import List, Optional
+
 from dotenv import load_dotenv
 
 # Load .env file BEFORE any provider or module is imported (prefer current working directory, then package root)!
@@ -36,12 +37,12 @@ elif _pkg_env.exists():
 else:
     load_dotenv(override=False)
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field  # noqa: E402
 
-from who.providers.manager import provider_manager
-from who.providers.offline_provider import hash_embedding
-from who.utils.logger import get_logger
-from who.utils.text_cleaner import sanitize_slug
+from who.providers.manager import provider_manager  # noqa: E402
+from who.providers.offline_provider import hash_embedding  # noqa: E402
+from who.utils.logger import get_logger  # noqa: E402
+from who.utils.text_cleaner import sanitize_slug  # noqa: E402
 
 logger = get_logger("who.config")
 

@@ -10,7 +10,6 @@ Milestone 4 (v1.0.0) Release Gate verification suite:
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from typing import Any, Dict, List
 
 import pytest
@@ -31,8 +30,8 @@ runner = CliRunner()
 
 
 def test_v1_0_0_version_consistency():
-    """Verify package metadata, CLI --version flag, and MCP server handshake all report 1.3.1."""
-    assert who.__version__ == "1.3.1"
+    """Verify package metadata, CLI --version flag, and MCP server handshake all report 1.3.2."""
+    assert who.__version__ == "1.3.2"
 
     mcp = MCPServer()
     init_resp = mcp.handle_request({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})

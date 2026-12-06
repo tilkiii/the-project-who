@@ -20,9 +20,9 @@ COPY pyproject.toml README.md main.py ./
 COPY src/ ./src/
 COPY profiles/ ./profiles/
 
-# Install project and dependencies
+# Install project and optional storage/harvester drivers (ChromaDB, Neo4j, scholarly, yt-dlp)
 RUN pip install --no-cache-dir --upgrade pip wheel setuptools && \
-    pip install --no-cache-dir -e .
+    pip install --no-cache-dir -e ".[full]"
 
 # Healthcheck to verify system integrity and diagnostic readiness
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \

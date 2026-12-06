@@ -6,10 +6,10 @@ and calibrated evidence reports.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import json
-from pathlib import Path
 import re
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from who import __version__
@@ -164,7 +164,7 @@ class MindsetProfiler:
                 "Frames all complex assertions with quantified uncertainty and primary evidence citations.",
             ],
             "lore": [
-                f"Analyzed across primary corpus documents, extracted quotes, and dialogue records.",
+                "Analyzed across primary corpus documents, extracted quotes, and dialogue records.",
                 f"Core intellectual anchors: {', '.join(top_concepts) if top_concepts else 'empirical systems'}.",
                 f"Linguistic calibration ratio: {cal_ratio}.",
             ],
@@ -309,7 +309,6 @@ class MindsetProfiler:
 
         # 3. Epistemic Manipulation Index
         manipulation = features.get("epistemic_manipulation_index", {})
-        manip_score_pct = manipulation.get("score_pct", "N/A")
         manip_tier = manipulation.get("risk_tier", "NOT_COMPUTED")
         manip_dogmatic = manipulation.get("dogmatic_density_per_k", 0.0)
         manip_evidence = manipulation.get("evidence_density_per_k", 0.0)

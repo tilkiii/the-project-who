@@ -304,7 +304,7 @@ class PsychInsights:
         return {
             "target_name": self.target_name,
             "report_markdown": report_content,
-            "academic_citations": [l.get("doi_or_url") for l in literature[:4]],
+            "academic_citations": [lit.get("doi_or_url") for lit in literature[:4]],
             "observed_quotes_cited": quotes[:3],
             "chronomics_statement": chronomics_stmt,
             "dissonance_statement": dissonance_stmt,

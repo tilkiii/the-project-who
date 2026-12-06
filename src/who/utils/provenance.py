@@ -6,10 +6,10 @@ and line-span provenance utilities for who??.
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import re
-from typing import Any, Dict, List, Optional, Tuple
 import unicodedata
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
 
 VALID_AUTHORSHIP_MODES = {"auto", "self", "interview", "third_party", "unknown"}
 

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 from typing import List, Optional
+
 from rich.console import Console
 from rich.logging import RichHandler
 from rich.panel import Panel

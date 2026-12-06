@@ -7,10 +7,10 @@ into context-response JSON pairs with strict speaker attribution.
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import re
-from typing import Any, Dict, List, Optional
 import unicodedata
+from pathlib import Path
+from typing import Any, Dict, List, Optional
 
 from who.utils.logger import get_logger
 from who.utils.text_cleaner import redact_pii
@@ -167,16 +167,16 @@ class DialogueHarvester:
         turns: List[Dict[str, str]] = []
 
         for block in blocks:
-            lines = [l.strip() for l in block.split("\n") if l.strip()]
-            for l in lines:
-                if "-->" in l or l.isdigit() or l.startswith("WEBVTT"):
+            lines = [ln.strip() for ln in block.split("\n") if ln.strip()]
+            for ln in lines:
+                if "-->" in ln or ln.isdigit() or ln.startswith("WEBVTT"):
                     continue
-                if ":" in l:
-                    parts = l.split(":", 1)
+                if ":" in ln:
+                    parts = ln.split(":", 1)
                     speaker, text = parts[0].strip(), parts[1].strip()
                     turns.append({"timestamp": "", "speaker": speaker, "text": text})
                 elif turns:
-                    turns[-1]["text"] += " " + l
+                    turns[-1]["text"] += " " + ln
 
         return self._build_pairs_and_save(turns, path.stem, "zoom_teams_vtt")
 
@@ -200,17 +200,17 @@ class DialogueHarvester:
             # Consume RFC-like headers until blank line or first non-header line
             body_lines = []
             is_body = False
-            for l in lines[1:]:
-                stripped = l.strip()
+            for ln in lines[1:]:
+                stripped = ln.strip()
                 if is_body:
                     if not stripped.startswith(">"):  # Ignore quoted reply headers
-                        body_lines.append(l)
+                        body_lines.append(ln)
                 elif stripped == "":
                     is_body = True
                 elif not header_pat.match(stripped):
                     is_body = True
                     if not stripped.startswith(">"):
-                        body_lines.append(l)
+                        body_lines.append(ln)
             text = "\n".join(body_lines).strip()
             if text:
                 turns.append({"timestamp": "", "speaker": speaker, "text": text})

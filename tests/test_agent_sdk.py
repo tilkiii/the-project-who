@@ -5,13 +5,12 @@ Unit and integration tests for who?? Personal Agent SDK.
 from __future__ import annotations
 
 import json
-from pathlib import Path
+
 import pytest
 
 from who.agent.sdk import (
     AcademicResearcher,
     CognitiveTwin,
-    get_target,
     list_targets,
 )
 from who.config import settings

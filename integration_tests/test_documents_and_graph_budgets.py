@@ -6,10 +6,10 @@ Runs reliably without external Neo4j servers; enforces pypdf parsing when WHO_RE
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import time
 import tracemalloc
 import zipfile
+from pathlib import Path
 
 import networkx as nx
 import pytest

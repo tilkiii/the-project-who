@@ -6,12 +6,12 @@ across target documents.
 
 from __future__ import annotations
 
-from collections import Counter
-from datetime import datetime, timezone
 import json
 import math
-from pathlib import Path
 import re
+from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from who.utils.logger import get_logger

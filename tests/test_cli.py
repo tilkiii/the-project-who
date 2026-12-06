@@ -3,6 +3,7 @@ Integration tests for who?? Typer CLI subcommands.
 """
 
 from pathlib import Path
+
 import pytest
 from typer.testing import CliRunner
 

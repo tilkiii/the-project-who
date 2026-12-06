@@ -1,0 +1,47 @@
+# Changelog
+
+All notable changes to **`who??` (`the-project-who`)** are documented in this file.
+
+## [1.3.2] - 2026-12-06
+
+### Fixed
+- **Bundled `Target X` Demo Profile & Offline Oracle Citations:** Upgraded `profiles/target_x/raw_data/systems_doctrine.md` to first-person `authorship: self` provenance and bundled deterministic offline vector index metadata (`local_vector_index.json`, `vector_index_meta.json`), raising `who evaluate-profile --target "Target X"` from `42%` (`MISSING_INDEX`, `0/3` citations) to `CORPUS_AND_INDEX_VERIFIED` (`100%` citation validity, `0.0%` hallucination rate, `Recall@3 = 1.0`). Fixed `OfflineProvider` to recognize `[P1 | ...]` passage citations emitted by `Oracle.ask`.
+- **MCP Server Multi-Turn Session Memory & JSON-RPC Error Handling:** `MCPServer` now caches `CognitiveTwin` instances per target with automatic vault-mtime invalidation so sequential `who_chat` turns retain `TwinChat.history`, and emits standard JSON-RPC `-32700` (`Parse error`) / `-32600` (`Invalid Request`) responses on malformed stdio payloads.
+- **Docker & Neo4j Compose Alignment:** Installed `.[full]` drivers (`neo4j`, `chromadb`, `scholarly`, `yt-dlp`) in `Dockerfile`, bound `docker-compose.yml` Neo4j ports to `127.0.0.1`, and switched the Neo4j healthcheck from `wget` to `cypher-shell`.
+- **Subprocess Test Isolation:** `tests/conftest.py` and `integration_tests/conftest.py` now export isolated `PROFILES_DIR` and clear all external provider API keys so subprocess tests cannot leak targets into workspace `profiles/`.
+
+### Changed
+- **Release, CI, Docs & Lint Pipelines:** Added automated GitHub Release creation (`softprops/action-gh-release@v2`) alongside PyPI Trusted Publishing in `release.yml`, added Python `3.13` to the Ubuntu/Windows CI matrix, added `docs.yml` (`mkdocs build --strict`), aligned `requirements.txt` with `pyproject.toml` core dependencies, and enforced repo-wide `ruff check` (`E`, `F`, `W`, `I`) with zero warnings across `src/`, `tests/`, `integration_tests/`, `examples/`, and `benchmarks/`.
+
+## [1.3.1] - 2026-12-05
+
+### Fixed
+- **Anchored Speaker Attribution & Uninterrupted Quote Verification:** Replaced substring speaker checks with line-start anchored role parsing, isolated diarization metadata headers (`STRUCTURAL_HEADING`), and prevented `quote_verifier` from stitching quotes across interlocutor turns.
+- **Vector Budget, Space Compatibility & Atomic Replace:** Enforced deterministic `<= 150` per-document chunk sampling *before* `get_embedding()`, persisted `vector_index_meta.json`, detected `INDEX_INCOMPATIBLE` dimension/model mismatches, and guaranteed atomic `replace=True` index writes.
+- **Honest Profile Evaluation:** Rejected malformed index records (`INVALID_INDEX_RECORDS`), capped incompatible indexes, removed `RESEARCH_GRADE` verdict and `0.12` Brier floor, and added capability-specific verdicts and `Recall@3` / speaker-leak checks.
+- **Natural Turkish `TwinChat` & Symmetric `1:1` Psychometrics:** Separated pure social turns from factual queries, detected ASCII/diacritic-free Turkish prompts, preserved dialogue turn boundaries vs. wrapped prose, added word-boundary manipulation matching, and calibrated psychometric indices with unweighted `Beta(1.5 + pos, 1.5 + opp)`.
+
+## [1.3.0] - 2026-12-04
+
+### Added & Fixed
+- Strict speaker attribution gates, OSINT candidate quarantine, honest live-monitor timestamps/authorship metadata, and legacy third-party dossier exclusion.
+
+## [1.2.1] - 2026-12-03
+
+### Added
+- Independent Turkish/English evaluation benchmark (`benchmarks/tr_en/v1`), live Neo4j 5.26 & ChromaDB storage contract workflows, and document/graph resource budgets.
+
+## [1.2.0] - 2026-12-02
+
+### Added
+- Passage-level provenance tracking, 3-tier reproducible academic literature pooling, pre-generation evidence gates, and psychometric short-corpus `INSUFFICIENT_DATA` guards.
+
+## [1.1.3] - 2026-11-30
+
+### Added & Fixed
+- Fail-closed profile slug collision protection, interlocutor/author isolation, Neo4j target scoping, and PyPI Trusted Publishing.
+
+## [1.0.0] - 2026-11-24
+
+### Added
+- Initial stable release of `who??`: Python Agent SDK, 7-tool JSON-RPC 2.0 MCP Server, multi-provider LLM support (Claude, OpenAI, Gemini, Ollama, Offline), Boltzmann-Gibbs scenario simulator, and psycholinguistic vault pipeline.

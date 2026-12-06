@@ -7,11 +7,11 @@ round-by-round Jensen-Shannon Divergence (JSD) convergence, and emergent insight
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import json
 import math
-from pathlib import Path
 import re
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from who import __version__

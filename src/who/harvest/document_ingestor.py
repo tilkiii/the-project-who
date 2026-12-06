@@ -160,8 +160,8 @@ class DocumentIngestor:
 
     def _parse_docx_fallback(self, path: Path) -> str:
         """Fallback DOCX parser using zipfile xml extraction."""
-        import zipfile
         import xml.etree.ElementTree as ET
+        import zipfile
         try:
             with zipfile.ZipFile(path) as z:
                 xml_content = z.read("word/document.xml")
@@ -235,8 +235,8 @@ class DocumentIngestor:
 
     def _parse_pptx_fallback(self, path: Path) -> str:
         """Fallback PPTX parser using zipfile xml extraction."""
-        import zipfile
         import xml.etree.ElementTree as ET
+        import zipfile
         try:
             with zipfile.ZipFile(path) as z:
                 slides_text = []

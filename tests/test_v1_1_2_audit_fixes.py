@@ -19,8 +19,8 @@ from __future__ import annotations
 
 import base64
 import json
-from pathlib import Path
 import subprocess
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -65,12 +65,14 @@ def test_p0_01_read_path_blocks_display_collision_and_uses_canonical_slug_name()
 
 
 def test_p1_02_gitignore_allowlist_restricts_target_x_to_demo_files():
-    """git check-ignore must keep the 7 Target X demo files tracked while ignoring ad-hoc artifacts."""
+    """git check-ignore must keep the 9 Target X demo files tracked while ignoring ad-hoc artifacts."""
     allowed_paths = [
         "profiles/.gitkeep",
         "profiles/target_x/learned_skills/generated_mapping_skill.json",
         "profiles/target_x/raw_data/systems_doctrine.md",
         "profiles/target_x/vault/character.json",
+        "profiles/target_x/vault/chroma/local_vector_index.json",
+        "profiles/target_x/vault/chroma/vector_index_meta.json",
         "profiles/target_x/vault/concept_network.json",
         "profiles/target_x/vault/graph_metrics.json",
         "profiles/target_x/vault/knowledge_graph.json",

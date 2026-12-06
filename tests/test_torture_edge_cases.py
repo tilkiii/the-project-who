@@ -9,10 +9,10 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+
 import pytest
 
 from who.agent.sdk import CognitiveTwin
-from who.config import settings
 from who.engine.arena import SwarmArena
 from who.engine.evaluator import compute_jensen_shannon_divergence
 from who.engine.simulator import compute_boltzmann_gibbs_distribution

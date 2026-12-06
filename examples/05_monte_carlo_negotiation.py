@@ -13,6 +13,7 @@ Maps the resulting decision space into 4 canonical game-theoretic branches:
 """
 
 import sys
+
 from who import CognitiveTwin
 
 
@@ -48,11 +49,11 @@ def main():
     print(f"  Payoff Range: P10={bounds.get('p10')} | Median={bounds.get('median')} | P90={bounds.get('p90')}")
 
     sens = result.get("critical_sensitivity", {})
-    print(f"\n--- ⚡ Critical Sensitivity Variable ---")
+    print("\n--- ⚡ Critical Sensitivity Variable ---")
     print(f"  Driver: {sens.get('key_variable')}")
     print(f"  Analysis: {sens.get('finding')}")
 
-    print(f"\n--- 💡 Strategic Negotiation Synthesis ---")
+    print("\n--- 💡 Strategic Negotiation Synthesis ---")
     print(result.get("strategic_synthesis"))
     tr = result.get("model_transparency", {})
     anchors = tr.get("matched_knowledge_graph_anchors", [])

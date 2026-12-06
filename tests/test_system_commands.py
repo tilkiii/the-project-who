@@ -3,6 +3,7 @@ Unit tests for system management CLI commands (targets, purge, providers, ui).
 """
 
 from pathlib import Path
+
 from typer.testing import CliRunner
 
 from who.cli import app

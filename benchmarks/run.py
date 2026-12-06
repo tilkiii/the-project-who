@@ -8,15 +8,15 @@ without duplicating parsing logic inside the benchmark runner.
 from __future__ import annotations
 
 import argparse
-from collections import Counter, defaultdict
 import hashlib
 import json
 import math
-from pathlib import Path
 import random
 import re
 import subprocess
 import sys
+from collections import Counter, defaultdict
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from who.engine.quote_verifier import verify_quote_across_corpus, verify_quote_in_document

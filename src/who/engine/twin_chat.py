@@ -216,7 +216,7 @@ class TwinChat:
         if bio_items:
             profile_lines.append(f"- Bio: {' '.join(str(b) for b in bio_items)}")
         if lore_items:
-            profile_lines.append("- Background & Identity Anchors:\n" + "\n".join(f"  * {l}" for l in lore_items))
+            profile_lines.append("- Background & Identity Anchors:\n" + "\n".join(f"  * {item}" for item in lore_items))
         if post_block:
             profile_lines.append(f"- Authentic Expression Samples (postExamples):\n{post_block}")
         if dialogue_block:
@@ -352,12 +352,12 @@ class TwinChat:
         # Clean any accidental offline note leak if offline was used
         if "> [!NOTE]" in response_text and ("offline mode" in response_text.lower() or "offline modda" in response_text.lower()):
             lines = [
-                l for l in response_text.splitlines()
-                if not l.startswith(">")
-                and "offline mode" not in l.lower()
-                and "offline modda" not in l.lower()
-                and "corpus evidence analysis" not in l.lower()
-                and "corpus kanıt" not in l.lower()
+                ln for ln in response_text.splitlines()
+                if not ln.startswith(">")
+                and "offline mode" not in ln.lower()
+                and "offline modda" not in ln.lower()
+                and "corpus evidence analysis" not in ln.lower()
+                and "corpus kanıt" not in ln.lower()
             ]
             response_text = "\n".join(lines).strip()
 

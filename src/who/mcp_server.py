@@ -9,12 +9,13 @@ from __future__ import annotations
 import copy
 import json
 import sys
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 from who import __version__
 from who.agent.sdk import AcademicResearcher, CognitiveTwin, list_targets
-from who.config import ProfileSlugCollisionError
+from who.config import ProfileSlugCollisionError, settings
 from who.utils.logger import get_logger
+from who.utils.text_cleaner import sanitize_slug
 
 logger = get_logger("who.mcp")
 
@@ -255,6 +256,32 @@ class MCPServer:
 
     def __init__(self) -> None:
         self.running = True
+        self._twins: Dict[str, Tuple[Tuple[int, int, str], CognitiveTwin]] = {}
+
+    def _get_twin(self, target: str, mode: str = "autodetect") -> CognitiveTwin:
+        """Return a session-cached CognitiveTwin for `target`, refreshing automatically if vault files changed."""
+        slug = sanitize_slug(target)
+        base_dir = settings.profiles_dir / slug
+        char_file = base_dir / "vault" / "character.json"
+        mindset_file = base_dir / "vault" / "mindset_summary.md"
+        char_mtime = char_file.stat().st_mtime_ns if char_file.exists() else 0
+        mindset_mtime = mindset_file.stat().st_mtime_ns if mindset_file.exists() else 0
+        fingerprint = (char_mtime, mindset_mtime, str(settings.profiles_dir))
+
+        cached = self._twins.get(slug)
+        if cached is not None and cached[0] == fingerprint:
+            twin = cached[1]
+            # Verify canonical identity check still passes for the caller's spelling
+            settings.get_target_dirs(target, create=False)
+            if mode in ("formal", "informal", "autodetect"):
+                twin.mode = mode
+                if twin._chat_engine is not None:
+                    twin._chat_engine.mode = mode
+            return twin
+
+        twin = CognitiveTwin(target, mode=mode)
+        self._twins[slug] = (fingerprint, twin)
+        return twin
 
     def run(self) -> None:
         """Main stdio loop reading JSON-RPC requests (supports NDJSON, Content-Length, and UTF-8 BOM)."""
@@ -297,9 +324,45 @@ class MCPServer:
                     else:
                         body = sys.stdin.read(length)
                     body = body.lstrip("\ufeff").strip()
-                    req = json.loads(body)
+                    try:
+                        req = json.loads(body)
+                    except json.JSONDecodeError as exc:
+                        self._send_response({
+                            "jsonrpc": "2.0",
+                            "id": None,
+                            "error": {
+                                "code": -32700,
+                                "message": f"Parse error: {exc}",
+                                "data": {"reason_code": "PARSE_ERROR", "message": str(exc)},
+                            },
+                        })
+                        continue
                 else:
-                    req = json.loads(line)
+                    try:
+                        req = json.loads(line)
+                    except json.JSONDecodeError as exc:
+                        self._send_response({
+                            "jsonrpc": "2.0",
+                            "id": None,
+                            "error": {
+                                "code": -32700,
+                                "message": f"Parse error: {exc}",
+                                "data": {"reason_code": "PARSE_ERROR", "message": str(exc)},
+                            },
+                        })
+                        continue
+
+                if not isinstance(req, dict):
+                    self._send_response({
+                        "jsonrpc": "2.0",
+                        "id": None,
+                        "error": {
+                            "code": -32600,
+                            "message": "Invalid Request: JSON-RPC payload must be an object.",
+                            "data": {"reason_code": "INVALID_REQUEST"},
+                        },
+                    })
+                    continue
 
                 response = self.handle_request(req)
                 if response is not None:
@@ -419,14 +482,14 @@ class MCPServer:
             target = args["target"]
             message = args["message"]
             tone = args.get("tone", "autodetect")
-            twin = CognitiveTwin(target, mode=tone)
+            twin = self._get_twin(target, mode=tone)
             return twin.chat(message, tone=tone)
 
         if name == "who_simulate":
             target = args["target"]
             scenario = args["scenario"]
             monte_carlo = bool(args.get("monte_carlo", False))
-            twin = CognitiveTwin(target)
+            twin = self._get_twin(target)
             if monte_carlo:
                 iterations = int(args.get("iterations", 25))
                 return twin.simulate_monte_carlo(scenario, iterations=iterations)
@@ -434,13 +497,13 @@ class MCPServer:
 
         if name == "who_get_profile":
             target = args["target"]
-            twin = CognitiveTwin(target)
+            twin = self._get_twin(target)
             return twin.get_profile()
 
         if name == "who_explain":
             target = args["target"]
             claim = args["claim"]
-            twin = CognitiveTwin(target)
+            twin = self._get_twin(target)
             return twin.explain(claim)
 
         if name == "who_academic_research":
@@ -449,13 +512,16 @@ class MCPServer:
             limit = int(args.get("limit", 5))
             ingest = bool(args.get("ingest", False))
             researcher = AcademicResearcher(target_name=target)
-            return researcher.research_topic(topic, limit=limit, ingest=ingest)
+            res = researcher.research_topic(topic, limit=limit, ingest=ingest)
+            if ingest and target:
+                self._twins.pop(sanitize_slug(target), None)
+            return res
 
         if name == "who_compose_outreach":
             target = args["target"]
             goal = args["goal"]
             context = args.get("context")
-            twin = CognitiveTwin(target)
+            twin = self._get_twin(target)
             return twin.compose_outreach(goal, context=context)
 
         if name == "who_list_targets":

@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import os
 from typing import Any, Dict, List, Optional
+
 import httpx
 
 from who.providers.base import BaseLLMProvider
@@ -50,8 +51,9 @@ class GeminiProvider(BaseLLMProvider):
         )
         if not key:
             try:
-                from dotenv import load_dotenv
                 from pathlib import Path
+
+                from dotenv import load_dotenv
                 env_file = Path(__file__).resolve().parent.parent.parent.parent / ".env"
                 if env_file.exists():
                     load_dotenv(dotenv_path=env_file, override=False)

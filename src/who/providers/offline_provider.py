@@ -8,8 +8,8 @@ from __future__ import annotations
 import hashlib
 import math
 import re
-from typing import List, Optional
 import unicodedata
+from typing import List, Optional
 
 from who.providers.base import BaseLLMProvider
 
@@ -294,7 +294,7 @@ class OfflineProvider(BaseLLMProvider):
         )
 
         from who.utils.text_cleaner import is_boilerplate_or_junk
-        raw_quotes = re.findall(r'(?:Quotation|Alıntı):\s*"([^"]{20,})"', prompt)
+        raw_quotes = re.findall(r'(?:Quotation|Alıntı|\[P\d+[^\]]*\]):\s*"([^"]{20,})"', prompt)
         usable_quotes = [q.strip() for q in raw_quotes if not is_boilerplate_or_junk(q.strip()) and len(q.strip()) > 30][:3]
         graph_edges = re.findall(r"Graph Edge:\s*(.+?)(?:\n|$)", prompt)
 

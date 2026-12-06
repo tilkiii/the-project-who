@@ -6,11 +6,8 @@ Unit tests for who?? Innovations:
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-import json
 from pathlib import Path
 
-import pytest
 from typer.testing import CliRunner
 
 from who.cli import app
