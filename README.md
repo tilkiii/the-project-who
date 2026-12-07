@@ -5,7 +5,9 @@
 # who??
 ### Evidence-Grounded Cognitive Digital Twin, Psycholinguistic & Behavioral Modeling Toolkit
 
+[![PyPI version](https://img.shields.io/pypi/v/the-project-who.svg)](https://pypi.org/project/the-project-who/)
 [![CI](https://github.com/tilkiii/the-project-who/actions/workflows/ci.yml/badge.svg)](https://github.com/tilkiii/the-project-who/actions/workflows/ci.yml)
+[![Storage Contracts](https://github.com/tilkiii/the-project-who/actions/workflows/storage-contracts.yml/badge.svg)](https://github.com/tilkiii/the-project-who/actions/workflows/storage-contracts.yml)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![MCP Server](https://img.shields.io/badge/MCP-Server%20Ready-purple.svg)](https://modelcontextprotocol.io)
@@ -24,14 +26,14 @@
 
 **`who??`** is an open-source framework for **evidence-grounded cognitive digital twins and psycholinguistic behavioral analysis**. Instead of prompting a generic role-play chatbot that fabricates opinions, `who??` extracts structured signals directly from a subject's writings, speeches, documents, and dialogue logs:
 
-- **Evidence & Citation First:** Claims, twin chat replies, and simulated reactions are linked back to retrieved primary corpus quotes and concept-graph relationships, paired with explicit probabilistic framing rather than deterministic claims.
-- **Universal AI Stack & MCP Ready:** Works out of the box with **Anthropic Claude**, **OpenAI / ChatGPT**, **Google Gemini**, **Groq**, **DeepSeek**, **OpenRouter**, **Mistral**, local **Ollama / vLLM**, and **100% zero-API offline mode**, plus native **MCP (`who mcp`)** and multi-provider JSON tool schemas (`get_tool_schemas`).
-- **Strict Zero-Substitution Identity Gate:** Rejects unauthorized name expansions or third-party record merges during academic and OSINT ingestion via strict token matching (`entity_validator`).
+- **Evidence & Citation First:** Claims, twin chat replies, and simulated reactions are linked back to uninterrupted primary corpus quotes (`#L10-L15`) and concept-graph relationships, paired with explicit probabilistic framing rather than deterministic claims.
+- **Universal AI Stack & MCP Ready:** Works out of the box with **Anthropic Claude**, **OpenAI / ChatGPT**, **Google Gemini**, **Groq**, **DeepSeek**, **OpenRouter**, **Mistral**, local **Ollama / vLLM**, and **100% zero-API offline mode**, plus native **MCP (`who mcp`)** with multi-turn session memory and multi-provider JSON tool schemas (`get_tool_schemas`).
+- **Strict Zero-Substitution Identity Gate & Full Source Rollback (`v1.4.0`):** Registers verified target accounts (`linked_accounts.json`), rejects third-party name conflation or splices across interlocutor turns, and supports one-command source/account revocation (`who revoke-source`) that purges derived vectors, graph nodes, quotes, and cultural signals and recompiles the twin cleanly with zero ghost traces.
 
 ```
-   Primary Footprint & Corpus          Psycholinguistic & Graph Core         Any LLM, Agent, or Offline CLI
- [Articles / Transcripts / PDFs] ──► [Feature Extractor + Cognitive Vault] ──► [Claude / ChatGPT / Gemini / Ollama]
- [Dialogue Logs / RSS / Papers ] ──► [Vector Memory + Concept Graph      ] ──► [MCP Tools / SDK / CLI Reports    ]
+   Verified Accounts & Sources          Psycholinguistic & Graph Core         Any LLM, Agent, or Offline CLI
+ [YouTube / Blogs / RSS / PDFs ] ──► [Feature Extractor + Cognitive Vault] ──► [Claude / ChatGPT / Gemini / Ollama]
+ [WhatsApp / Social / Spotify  ] ──► [Vector Memory + Concept Graph      ] ──► [MCP Tools / SDK / CLI + Rollback  ]
 ```
 
 > [!TIP]
@@ -51,6 +53,19 @@
 
 ---
 
+## Supported Data Sources & Epistemic Isolation
+
+| Source Family | Supported Formats & Platforms | Provenance & Isolation Layer |
+|---|---|---|
+| **Messaging & Transcripts** | WhatsApp (`.txt`), Telegram (`.json`), Zoom / Teams / WebVTT (`.vtt`), Email threads | `visibility: private_dialogue` — strict `[TARGET_PRIMARY]` vs. `[INTERLOCUTOR_CONTEXT]` speaker diarization + automatic PII redaction |
+| **YouTube** | Channel Atom feeds (`feeds/videos.xml`), WebVTT / SRT / `json3` captions, oEmbed metadata | `visibility: public_persona` — rolling-caption deduplication without FFmpeg/MP3 downloads; unlinked third-party uploaders downgraded to `ATTRIBUTION_UNKNOWN` |
+| **Blogs, Substack & Medium** | Personal blogs, Substack, Medium, WordPress, RSS / Atom XML feeds | `visibility: public_persona` — automatic `<link rel="alternate">` feed discovery and multi-author Zero-Substitution verification |
+| **Social Media Exports & Feeds** | Official X/Twitter (`tweets.js`), Instagram (`posts_1.json` + Vision/OCR screenshots), LinkedIn (`Shares.csv`), TikTok (`user_data.json`), public Reddit (`.rss` / `.json`) | `visibility: public_persona` — filters retweets/reposts (`RT @`), repairs Unicode mojibake, and redacts PII |
+| **Spotify & Showcase Signals** | Public Spotify playlist URLs, `StreamingHistory*.json` / `endsong_*.json` (`<30s` skip filter), Exportify CSV/JSON | Isolated strictly in `vault/cultural_signals.json` (`SUPPORTING_CULTURAL_CONTEXT_ONLY`) — song titles never enter the speech corpus |
+| **Documents & Bibliography** | PDF, DOCX, PPTX, Markdown, TXT, local OCR images, arXiv / PubMed / Semantic Scholar / Crossref, `who hunt` JSON APIs | Authorship-tagged primary documents (`self` / `interview` / `third_party`), bibliographic context, and quarantined OSINT candidates |
+
+---
+
 ## Scientific & Mathematical Foundations
 
 | Capability | Methodology & Implemented Engine | What It Does |
@@ -60,6 +75,7 @@
 | **Knowledge Graph & Structural Balance** | Local JSON/NetworkX + optional Neo4j concept graph extraction (`ADVOCATES`, `CRITIQUES`, `CONTRADICTS`), Signed Graph Laplacian spectrum (`λ_min`), and simulated-annealing Ising frustration metrics | Identifies central concepts, recurring tensions, and structural contradictions across a subject's own corpus |
 | **Boltzmann-Gibbs Scenario Simulation & Swarms** | Corpus- and knowledge-graph-conditioned Softmax/Boltzmann-Gibbs scenario models, Monte Carlo sensitivity sweeps, and multi-twin `SwarmArena` debates | Models plausible scenario reactions with explicit provenance, entropy, and free-energy diagnostics (non-predictive scenario modeling) |
 | **Temporal Drift, Chronomics & Verification** | Circadian timestamp bucketing (`CognitiveChronomics`), Ornstein-Uhlenbeck longitudinal drift analysis (`TemporalDriftDetector`), Temporal Holdout Backtesting (`ProfileEvaluator`), and stylometric Jensen-Shannon Divergence (`JSD`) | Tracks day/night rhetorical shifts, longitudinal vocabulary changes, citation validity, and candidate-response style fidelity |
+| **Provenance Rollback & Bilingual TR/EN Benchmark** | Source manifest tracking (`SourceLifecycleManager`), speaker-contiguous `quote_verifier` (blocks spliced cross-speaker quotes), and reproducible Turkish/English evaluation suite (`python -m benchmarks.run`) | Guarantees zero ghost vectors/concepts/quotes after source revocation and audits speaker attribution & negation reversal |
 
 ---
 
@@ -152,6 +168,11 @@ sim = twin.simulate_monte_carlo(
 # 4. Longitudinal drift & stylometric fidelity check
 drift = twin.analyze_drift(["New public statement emphasizing transparency and verifiable audits."])
 check = twin.verify_response("Empirical bounds and reciprocal governance remain essential.")
+
+# 5. Verified account linking, multi-platform sync & full rollback recompilation (v1.4.0)
+# acc = twin.link_account("https://subject.substack.com")
+# twin.sync_accounts(export_path="./social_exports", rebuild=True)
+# twin.revoke_source(account_id=acc["account_id"], rebuild=True)
 ```
 
 ### Option B: Connect Directly to ChatGPT (OpenAI), Claude (Anthropic), Gemini, or Ollama Tool Calling
@@ -206,11 +227,16 @@ who providers
 who targets
 
 # Ingest -> Learn -> Build Vault -> Audit -> Interact
-who harvest --target "Subject A" --docs-dir ./path/to/texts
-who learn --target "Subject A"
-who build-vault --target "Subject A"
+who harvest --target "Subject A" --docs-dir ./path/to/texts --chat-logs ./whatsapp_chat.txt
+who link-account --target "Subject A" --url "https://subject-a.substack.com"
+who link-account --target "Subject A" --url "https://open.spotify.com/playlist/..."
+who sync-accounts --target "Subject A" --export-path ./social_exports --rebuild
+who sources --target "Subject A"
 who evaluate-profile --target "Subject A"
 who psych-insights --target "Subject A"
+
+# Revoke any source or unlinked account & automatically recompile vault without ghost traces
+who revoke-source --target "Subject A" --account-id acc_twitter_...
 
 # Query, chat, simulate, debate, & track drift (demo profile: Target X)
 who ask --target "Target X" --prompt "What criteria drive strategic trust?"
@@ -219,7 +245,8 @@ who explain --target "Target X" --claim "Prioritizes empirical verification"
 who simulate --target "Target X" --scenario "Proposal demanding unilateral veto removal" --monte-carlo --iterations 25
 who compose --target "Target X" --goal "Invite to peer-reviewed workshop"
 who arena --targets "Target X, Subject A" --topic "Transparency vs institutional autonomy" --rounds 2
-who monitor --target "Target X" --drift
+who monitor --target "Subject A"
+python -m benchmarks.run
 ```
 
 Explore runnable scripts in [`examples/`](examples/):
@@ -244,7 +271,7 @@ To maintain strict scientific transparency, users and researchers should account
 
 ## Documentation & Community
 
-- **Documentation**: Explore the [`docs/`](docs/) guides — [Overview](docs/index.md), [Getting Started](docs/getting-started.md), [Architecture](docs/architecture.md), [SDK Reference](docs/sdk-reference.md), [MCP Protocol](docs/mcp-protocol.md), and [Academic Agent](docs/academic-agent.md).
+- **Documentation**: Explore the [`docs/`](docs/) guides — [Overview](docs/index.md), [Getting Started](docs/getting-started.md), [Architecture](docs/architecture.md), [SDK Reference](docs/sdk-reference.md), [MCP Protocol](docs/mcp-protocol.md), [Academic Agent](docs/academic-agent.md), and [Changelog](CHANGELOG.md).
 - **Contributing**: Please read our [Contributing Guide](CONTRIBUTING.md) and [Code of Conduct](CODE_OF_CONDUCT.md).
 - **Security**: For reporting security vulnerabilities, refer to [SECURITY.md](SECURITY.md).
 

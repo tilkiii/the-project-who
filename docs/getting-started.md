@@ -69,6 +69,16 @@ who simulate --target "Target X" --scenario "Proposal demands unilateral control
 who research --topic "Bayesian mechanism design equilibrium" --source arxiv
 ```
 
+### 6. Verified Account Linking, Multi-Platform Sync & Rollback (`v1.4.0`)
+```bash
+who link-account --target "Subject A" --url "https://subject-a.substack.com"
+who link-account --target "Subject A" --url "https://open.spotify.com/playlist/..."
+who accounts --target "Subject A"
+who sync-accounts --target "Subject A" --export-path ./social_exports --rebuild
+who sources --target "Subject A"
+who revoke-source --target "Subject A" --account-id acc_twitter_...
+```
+
 ## Running the MCP Server (Claude Desktop, Claude Code, Cursor)
 
 To expose `who??` as a Model Context Protocol tool provider to Claude Desktop, Claude Code, Cursor, or any MCP client:

@@ -80,6 +80,24 @@ Returns the active behavioral guardrails (e.g., `["[TACTICAL_TRANSACTIONALISM] .
 #### `get_knowledge_graph() -> Dict[str, Any]`
 Returns the target's concept knowledge graph nodes and relationships.
 
+#### `link_account(url_or_handle: str, platform: str = "auto", *, authorship: str = "self", display_name: Optional[str] = None, notes: str = "") -> Dict[str, Any]`
+Registers a verified digital account (YouTube, Spotify, Blog/RSS, Substack, Medium, Instagram, X/Twitter, Reddit, LinkedIn, TikTok, GitHub) under the Zero-Substitution identity gate.
+
+#### `list_accounts(include_revoked: bool = False) -> List[Dict[str, Any]]`
+Lists verified linked accounts registered for this target.
+
+#### `sync_accounts(*, account_id: Optional[str] = None, export_path: Optional[Path | str] = None, max_items: int = 10, rebuild: bool = False) -> Dict[str, Any]`
+Syncs active linked feeds/playlists and optional local data exports (`tweets.js`, `posts_1.json`, `Shares.csv`, `user_data.json`, `StreamingHistory*.json`, `.vtt`/`.srt`), recording provenance in `vault/source_manifest.json` and optionally recompiling the vault.
+
+#### `list_sources(include_revoked: bool = False) -> List[Dict[str, Any]]`
+Lists all tracked raw corpus documents and isolated cultural signals in the target's provenance manifest.
+
+#### `revoke_source(*, source_id: Optional[str] = None, account_id: Optional[str] = None, file_name: Optional[str] = None, source_url: Optional[str] = None, rebuild: bool = True) -> Dict[str, Any]`
+Revokes a source or linked account, deletes its raw files and cultural signal entries, and recompiles learned skills, knowledge graph, vectors, and character lore from remaining verified sources.
+
+#### `unlink_account(account_id_or_url: str, *, revoke_sources: bool = True, rebuild: bool = True) -> Dict[str, Any]`
+Marks a linked account as revoked and optionally revokes all its ingested sources and recompiles the vault.
+
 ---
 
 ## `AcademicResearcher`
