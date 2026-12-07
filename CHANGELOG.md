@@ -2,6 +2,17 @@
 
 All notable changes to **`who??` (`the-project-who`)** are documented in this file.
 
+## [1.4.0] - 2026-12-07
+
+### Added
+- **Verified Account Linking Registry (`AccountRegistry` / `vault/linked_accounts.json`):** Register and manage verified target accounts across YouTube, Spotify, Blog/RSS, Substack, Medium, Instagram, X/Twitter, Reddit, LinkedIn, TikTok, GitHub, Dev.to, HackerNews, and GitLab under the strict Zero-Substitution identity gate (`who link-account`, `who accounts`, `CognitiveTwin.link_account`, `CognitiveTwin.list_accounts`, `CognitiveTwin.unlink_account`), including candidate promotion from `who hunt` and automatic linked-feed polling in `who monitor`.
+- **Multi-Platform Provenance Source Adapters (`MultiPlatformAdapterHub`):**
+  - **YouTube Adapter:** Channel Atom feed polling, WebVTT/SRT/`json3` rolling-caption deduplication, strict uploader/speaker attribution gate, and zero-FFmpeg metadata honesty.
+  - **Spotify Adapter:** Public playlist embed/oEmbed ingestion plus official `StreamingHistory*.json` / `endsong_*.json` (`msPlayed < 30000` skip filter) and Exportify CSV/JSON/text ingestion isolated strictly in `vault/cultural_signals.json` with `source_id` & `account_id` provenance.
+  - **Blog / RSS Adapter:** Automatic HTML `<link rel="alternate">` feed discovery, Substack/Medium feed transforms, and multi-author Zero-Substitution checks.
+  - **Social Media Adapter:** Official user data-export ingestion for X/Twitter (`tweets.js`), Instagram (`posts_1.json`), LinkedIn (`Shares.csv`), TikTok (`user_data.json`), and public Reddit `.rss`/`.json` feeds with automatic PII redaction (`who sync-accounts`, `who harvest --export-path`).
+- **Source Provenance Manifest & Rollback / Rebuild Propagation (`SourceLifecycleManager` / `vault/source_manifest.json`):** Track every raw corpus document and cultural signal by `source_id` and `account_id`, and propagate source/account revocation (`who sources`, `who revoke-source`, `CognitiveTwin.revoke_source`) across `raw_data/`, `cultural_signals.json`, `monitored_feed_history.json`, `learned_skills/`, `knowledge_graph.json`, `concept_network.json`, `character.json`, and `vault/chroma/` atomic vector replacement (or clean empty-profile purge when zero primary sources remain).
+
 ## [1.3.2] - 2026-12-06
 
 ### Fixed

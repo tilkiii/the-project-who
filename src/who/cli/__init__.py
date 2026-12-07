@@ -11,7 +11,16 @@ import typer
 from who import __version__
 
 # Subcommand implementations
-from who.cli.commands.harvest import harvest, hunt, monitor
+from who.cli.commands.harvest import (
+    accounts,
+    harvest,
+    hunt,
+    link_account,
+    monitor,
+    revoke_source,
+    sources,
+    sync_accounts,
+)
 from who.cli.commands.network import network
 from who.cli.commands.system import doctor, mcp, providers, purge, targets
 from who.cli.commands.twin import (
@@ -69,6 +78,11 @@ def main_callback(
 app.command(name="harvest")(harvest)
 app.command(name="hunt")(hunt)
 app.command(name="monitor")(monitor)
+app.command(name="link-account")(link_account)
+app.command(name="accounts")(accounts)
+app.command(name="sync-accounts")(sync_accounts)
+app.command(name="sources")(sources)
+app.command(name="revoke-source")(revoke_source)
 
 # Register Vault & Autonomous Learning Commands
 app.command(name="learn")(learn)

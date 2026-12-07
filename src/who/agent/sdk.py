@@ -16,10 +16,13 @@ from who.engine.explainability_engine import ExplainabilityEngine
 from who.engine.oracle import Oracle
 from who.engine.simulator import Simulator
 from who.engine.twin_chat import TwinChat
+from who.harvest.account_registry import AccountRegistry
 from who.harvest.social_context_ingestor import load_cultural_signals
+from who.harvest.source_adapters import MultiPlatformAdapterHub
 from who.learn.autonomous_researcher import AutonomousAcademicResearcher
 from who.learn.scientific_referee import ScientificReferee
 from who.utils.text_cleaner import sanitize_slug
+from who.vault.source_lifecycle import SourceLifecycleManager
 
 
 def list_targets() -> List[Dict[str, Any]]:
@@ -353,6 +356,153 @@ class CognitiveTwin:
                 except Exception:
                     pass
         return {"nodes": [], "edges": []}
+
+    def _reset_cached_engines(self) -> None:
+        """Reset lazy engines after vault recompilation or source revocation."""
+        self._chat_engine = None
+        self._simulator = None
+        self._explain_engine = None
+        self._composer = None
+        self._oracle = None
+        self._evaluator = None
+        self._drift_detector = None
+
+    def link_account(
+        self,
+        url_or_handle: str,
+        platform: str = "auto",
+        *,
+        authorship: str = "self",
+        display_name: Optional[str] = None,
+        notes: str = "",
+    ) -> Dict[str, Any]:
+        """Register a verified digital account under the Zero-Substitution identity gate."""
+        self.dirs.ensure_exists()
+        return AccountRegistry(self.target_name, self.dirs).link_account(
+            url_or_handle,
+            platform=platform,
+            authorship=authorship,
+            display_name=display_name,
+            notes=notes,
+        )
+
+    def list_accounts(self, include_revoked: bool = False) -> List[Dict[str, Any]]:
+        """List verified linked accounts registered for this target."""
+        if not self.dirs.base_dir.exists():
+            return []
+        return AccountRegistry(self.target_name, self.dirs).list_accounts(include_revoked=include_revoked)
+
+    def sync_accounts(
+        self,
+        *,
+        account_id: Optional[str] = None,
+        export_path: Optional[Path | str] = None,
+        max_items: int = 10,
+        rebuild: bool = False,
+    ) -> Dict[str, Any]:
+        """Sync active linked accounts and optional local export files, recording provenance in source_manifest.json."""
+        self.dirs.ensure_exists()
+        reg = AccountRegistry(self.target_name, self.dirs)
+        hub = MultiPlatformAdapterHub(self.target_name, self.dirs)
+        lifecycle = SourceLifecycleManager(self.target_name, self.dirs)
+
+        if account_id:
+            acc = reg.get_account(account_id)
+            if not acc or acc.get("status") != "active":
+                raise ValueError(f"Active linked account '{account_id}' not found.")
+            accounts_to_sync = [acc]
+        else:
+            accounts_to_sync = reg.list_accounts(include_revoked=False)
+
+        ingested: List[Dict[str, Any]] = []
+        for acc in accounts_to_sync:
+            recs = hub.sync_linked_account(acc, max_items=max_items)
+            ingested.extend(r for r in recs if r.get("status") in ("OK", "active"))
+
+        if export_path is not None:
+            exp_acc_id = accounts_to_sync[0]["account_id"] if len(accounts_to_sync) == 1 else None
+            exp_plat = accounts_to_sync[0]["platform"] if len(accounts_to_sync) == 1 else "auto"
+            exp_recs = hub.ingest_export_path(export_path, platform=exp_plat, account_id=exp_acc_id)
+            ok_exp = [r for r in exp_recs if r.get("status") in ("OK", "active")]
+            ingested.extend(ok_exp)
+            if exp_acc_id and ok_exp:
+                reg.mark_synced(exp_acc_id, items_ingested=len(ok_exp))
+
+        if ingested:
+            lifecycle.record_ingested_sources(ingested)
+        lifecycle.sync_manifest_with_disk()
+
+        rebuild_result: Optional[Dict[str, Any]] = None
+        if rebuild:
+            rebuild_result = lifecycle.rebuild_profile_from_active_corpus(run_academic_queries=False)
+            self._reset_cached_engines()
+
+        return {
+            "target_name": self.target_name,
+            "synced_accounts_count": len(accounts_to_sync),
+            "ingested_items_count": len(ingested),
+            "ingested_sources": ingested,
+            "rebuilt": rebuild,
+            "rebuild_result": rebuild_result,
+        }
+
+    def list_sources(self, include_revoked: bool = False) -> List[Dict[str, Any]]:
+        """List all tracked corpus and cultural-signal sources in the target's provenance manifest."""
+        if not self.dirs.base_dir.exists():
+            return []
+        return SourceLifecycleManager(self.target_name, self.dirs).list_sources(include_revoked=include_revoked)
+
+    def revoke_source(
+        self,
+        *,
+        source_id: Optional[str] = None,
+        account_id: Optional[str] = None,
+        file_name: Optional[str] = None,
+        source_url: Optional[str] = None,
+        rebuild: bool = True,
+    ) -> Dict[str, Any]:
+        """Revoke a source or linked account and propagate cleanup + recompilation across vectors, graph, and vault."""
+        if account_id:
+            reg = AccountRegistry(self.target_name, self.dirs)
+            acc = reg.get_account(account_id)
+            if acc and acc.get("status") == "active":
+                reg.unlink_account(acc["account_id"], reason="revoked_via_sdk")
+                account_id = acc["account_id"]
+        receipt = SourceLifecycleManager(self.target_name, self.dirs).revoke_and_rebuild(
+            source_id=source_id,
+            account_id=account_id,
+            file_name=file_name,
+            source_url=source_url,
+            rebuild=rebuild,
+        )
+        self._reset_cached_engines()
+        return receipt
+
+    def unlink_account(
+        self,
+        account_id_or_url: str,
+        *,
+        revoke_sources: bool = True,
+        rebuild: bool = True,
+    ) -> Dict[str, Any]:
+        """Unlink a registered account and optionally revoke all its ingested sources and recompile the vault."""
+        reg = AccountRegistry(self.target_name, self.dirs)
+        unlinked = reg.unlink_account(account_id_or_url, reason="unlinked_via_sdk")
+        revocation_receipt: Optional[Dict[str, Any]] = None
+        if revoke_sources:
+            try:
+                revocation_receipt = SourceLifecycleManager(self.target_name, self.dirs).revoke_and_rebuild(
+                    account_id=unlinked["account_id"],
+                    rebuild=rebuild,
+                )
+                self._reset_cached_engines()
+            except ValueError:
+                # Account had 0 ingested sources on disk; unlinking alone suffices
+                revocation_receipt = None
+        return {
+            "account": unlinked,
+            "revocation": revocation_receipt,
+        }
 
 
 class AcademicResearcher:
