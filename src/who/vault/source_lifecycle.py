@@ -168,8 +168,16 @@ class SourceLifecycleManager:
         raw_name = str(file_name or "").strip()
         if not raw_name or "\x00" in raw_name:
             raise ValueError("Invalid empty or null-byte file_name in raw_data containment check.")
-        cand_rel = Path(raw_name)
-        if cand_rel.is_absolute() or ".." in cand_rel.parts or raw_name.startswith(("/", "\\")):
+        norm_slashes = raw_name.replace("\\", "/")
+        has_drive_prefix = len(raw_name) >= 2 and raw_name[0].isalpha() and raw_name[1] == ":"
+        cand_rel = Path(norm_slashes)
+        if (
+            cand_rel.is_absolute()
+            or has_drive_prefix
+            or ".." in norm_slashes.split("/")
+            or ".." in cand_rel.parts
+            or raw_name.startswith(("/", "\\"))
+        ):
             raise ValueError(
                 f"Path traversal refused: file_name '{file_name}' escapes raw_data_dir."
             )
