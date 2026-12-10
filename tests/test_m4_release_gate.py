@@ -103,7 +103,21 @@ def test_multi_provider_tool_calling_and_transport_contracts(monkeypatch: pytest
                 return FakeResp({"data": [{"embedding": [0.1, 0.2, 0.3]}]})
             return FakeResp({"choices": [{"message": {"content": "openai-compat-ok"}}]})
 
-    monkeypatch.setattr("who.providers.anthropic_provider.httpx.Client", FakeHttpClient)
+    class FakeAnthropicMessages:
+        def create(self, **kwargs: Any) -> Any:
+            calls.append({"method": "SDK", "url": "anthropic.messages", "json": kwargs})
+            return type("Resp", (), {
+                "model": kwargs["model"],
+                "stop_reason": "end_turn",
+                "content": [type("Block", (), {"type": "text", "text": "anthropic-ok"})()],
+            })()
+
+    class FakeAnthropicClient:
+        def __init__(self) -> None:
+            self.messages = FakeAnthropicMessages()
+            self.beta = type("Beta", (), {"messages": self.messages})()
+
+    monkeypatch.setattr(AnthropicProvider, "_make_client", lambda self: FakeAnthropicClient())
     monkeypatch.setattr("who.providers.openai_provider.httpx.Client", FakeHttpClient)
     monkeypatch.setattr("who.providers.gemini_provider.httpx.Client", FakeHttpClient)
 
@@ -113,10 +127,12 @@ def test_multi_provider_tool_calling_and_transport_contracts(monkeypatch: pytest
     assert anth.is_available() is True
     assert anth.generate("Hello", system_prompt="Sys") == "anthropic-ok"
     anth_call = calls[-1]
-    assert anth_call["url"] == "https://api.anthropic.com/v1/messages"
-    assert anth_call["headers"]["x-api-key"] == "test-anthropic-key"
-    assert anth_call["headers"]["anthropic-version"] == "2023-06-01"
+    assert anth_call["url"] == "anthropic.messages"
+    assert anth_call["json"]["model"] == "claude-opus-5-5"
     assert anth_call["json"]["system"] == "Sys"
+    assert "temperature" not in anth_call["json"]
+    assert anth_call["json"]["max_tokens"] >= 16000
+    assert anth_call["json"]["fallbacks"] == "default"
 
     anth_tools = get_tool_schemas("anthropic")
     assert len(anth_tools) == 7 and all("input_schema" in t for t in anth_tools)

@@ -235,11 +235,51 @@ def ask(
     console.print()
 
 
+def _render_ensemble_result(res: dict) -> None:
+    """Render an evidence-bootstrap ensemble simulation result."""
+    status = res.get("status")
+    if status != "OK":
+        console.print(Panel(str(res.get("message", status)), title=f"[bold yellow]{status}[/bold yellow]", border_style="yellow"))
+        for p in res.get("evidence_pool", []) or []:
+            console.print(f"  [dim]{p.get('ref')}[/dim] {p.get('text', '')[:160]}")
+        return
+
+    dist = res.get("stance_distribution", {})
+    dom = res.get("dominant_stance")
+    table = Table(
+        title=f"Evidence-Bootstrap Ensemble (samples={res.get('samples_run')}, pool={res.get('evidence_pool_size')} passages)",
+        header_style="bold magenta",
+    )
+    table.add_column("Stance", style="bold white", width=24)
+    table.add_column("Share", style="bold green", width=14)
+    table.add_column("Distribution", style="cyan", width=22)
+    for stance, share in sorted(dist.items(), key=lambda x: x[1], reverse=True):
+        if not share:
+            continue
+        bar_len = int(share * 16)
+        mark = " ★" if stance == dom else ""
+        table.add_row(stance, f"{int(round(share * 100))}%{mark}", "[" + "█" * bar_len + "░" * (16 - bar_len) + "]")
+    console.print(table)
+
+    cv = res.get("citation_validity")
+    console.print(
+        f"[bold white]Verdict:[/bold white] [bold cyan]{res.get('verdict')}[/bold cyan] • "
+        f"agreement={res.get('agreement')} • entropy={res.get('normalized_entropy')} • "
+        f"citation validity={'n/a' if cv is None else f'{int(cv * 100)}%'}\n"
+    )
+    for stance, info in (res.get("stance_support") or {}).items():
+        body = f"[italic]{info.get('example_reaction', '')}[/italic]\n"
+        for p in info.get("top_passages", []):
+            body += f"\n[dim]{p['ref']} (cited {p['times_cited']}x, {p['source_id']}):[/dim] {p['text'][:220]}"
+        console.print(Panel(body, title=f"{stance} ({int(info.get('share', 0) * 100)}%)", border_style="magenta"))
+    console.print(f"[dim italic]{res.get('interpretation')}[/dim italic]\n")
+
+
 def simulate(
     target: str = typer.Option(..., "--target", "-t", help="Target individual name"),
     scenario: str = typer.Option(..., "--scenario", "-s", help="Scenario to simulate"),
-    monte_carlo: bool = typer.Option(False, "--monte-carlo", "-m", help="Run multi-iteration Monte Carlo game-theoretic simulation"),
-    iterations: int = typer.Option(25, "--iterations", "-n", min=1, max=500, help="Number of Monte Carlo stochastic iterations (1-500)"),
+    monte_carlo: bool = typer.Option(False, "--monte-carlo", "-m", help="Run an ensemble simulation (evidence-bootstrap with an LLM provider; heuristic sweep offline)"),
+    iterations: int = typer.Option(25, "--iterations", "-n", min=1, max=500, help="Samples (ensemble mode uses at most 20) or heuristic iterations (1-500)"),
 ) -> None:
     """Simulate plausible reactions and counter-moves under explicit scenario assumptions."""
     if monte_carlo and iterations < 1:
@@ -252,7 +292,14 @@ def simulate(
         console.print(f"\n[bold cyan]Executing Monte Carlo Game-Theoretic Simulation:[/bold cyan] {target}")
         console.print(f"[dim]Scenario: '{scenario}' • Perturbations: N={iterations}[/dim]\n")
         res = sim.simulate_monte_carlo(scenario, iterations=iterations)
+        if res.get("method") == "evidence_bootstrap_ensemble":
+            _render_ensemble_result(res)
+            return
 
+        console.print(
+            "[yellow]Offline / heuristic mode: hand-tuned sensitivity sweep (experimental). "
+            "Configure an LLM provider for the evidence-bootstrap ensemble.[/yellow]\n"
+        )
         probs = res.get("branch_probabilities", {})
         dom = res.get("dominant_branch", "")
 

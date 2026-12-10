@@ -56,7 +56,7 @@ TOOLS_SCHEMA: List[Dict[str, Any]] = [
     },
     {
         "name": "who_simulate",
-        "description": "Simulate target's plausible counter-move and reaction to a hypothetical proposition, or run multi-iteration Monte Carlo game-theoretic simulation with payoff distributions.",
+        "description": "Simulate target's plausible reaction to a hypothetical proposition. With monte_carlo=true and an LLM provider, runs an evidence-bootstrap ensemble: repeated twin reactions over resampled slices of the subject's own passages, returning a stance distribution, agreement and cited passages (offline: experimental heuristic sweep).",
         "annotations": {
             "readOnlyHint": True,
             "destructiveHint": False,
@@ -77,12 +77,12 @@ TOOLS_SCHEMA: List[Dict[str, Any]] = [
                 "monte_carlo": {
                     "type": "boolean",
                     "default": False,
-                    "description": "Whether to execute multi-iteration Monte Carlo simulation of decision branch probabilities and Nash equilibrium payoffs.",
+                    "description": "Whether to run the ensemble simulation (stance distribution across evidence resamples).",
                 },
                 "iterations": {
                     "type": "integer",
                     "default": 25,
-                    "description": "Number of stochastic iterations if monte_carlo is True.",
+                    "description": "Number of samples if monte_carlo is True (ensemble mode caps at 20).",
                 },
             },
             "required": ["target", "scenario"],

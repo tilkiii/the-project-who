@@ -146,7 +146,8 @@ class CognitiveTwin:
         random_seed: Optional[int] = 42,
     ) -> Dict[str, Any]:
         """
-        Execute multi-iteration Monte Carlo game-theoretic simulation of the target's strategic response.
+        Ensemble scenario simulation. With an LLM provider this runs `simulate_ensemble`
+        (samples = min(iterations, 20)); offline it runs the experimental heuristic sensitivity sweep.
         Returns outcome probability distributions (Counter, Concession, Deadlock, Accept),
         Nash equilibrium payoffs, CAPS situational shifts, dual-layer stated vs. revealed moves,
         and strategic negotiation synthesis.
@@ -156,6 +157,25 @@ class CognitiveTwin:
             iterations=iterations,
             parameter_ranges=parameter_ranges,
             random_seed=random_seed,
+        )
+
+    def simulate_ensemble(
+        self,
+        scenario: str,
+        samples: int = 12,
+        subset_size: int = 5,
+        random_seed: Optional[int] = 42,
+    ) -> Dict[str, Any]:
+        """
+        Evidence-bootstrap ensemble: ask the twin to react to the scenario `samples` times, each time
+        grounded on a different bootstrap slice of the subject's own passages. Returns the stance
+        distribution, agreement, citation validity and the passages behind each stance.
+        Requires an LLM provider (returns status REQUIRES_LLM_PROVIDER offline).
+        """
+        from who.engine.ensemble_simulator import EnsembleSimulator
+
+        return EnsembleSimulator(self.target_name, self.dirs).simulate(
+            scenario, samples=samples, subset_size=subset_size, random_seed=random_seed
         )
 
     def backtest(self, holdout_ratio: float = 0.25) -> Dict[str, Any]:

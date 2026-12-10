@@ -17,8 +17,8 @@ numpy>=1.26.0
 feedparser>=6.0.10
 beautifulsoup4>=4.12.0
 
-# Official Google Gemini SDK
-google-genai>=1.0.0
+# Official Anthropic Claude SDK (default provider)
+anthropic>=2.20.0
 
 # Testing
 pytest>=8.0.0

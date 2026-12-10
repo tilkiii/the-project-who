@@ -2,6 +2,18 @@
 
 All notable changes to **`who??` (`the-project-who`)** are documented in this file.
 
+## [Unreleased]
+
+### Changed
+- **Claude is the default provider.** `AnthropicProvider` now uses the official `anthropic` SDK, defaults to `claude-opus-5-5` (override with `ANTHROPIC_MODEL`), no longer sends `temperature` (rejected by current models), applies a 16k `max_tokens` floor for adaptive thinking, supports `ANTHROPIC_EFFORT`, enables server-side refusal fallbacks by default (`ANTHROPIC_FALLBACKS=off` to disable) and raises on refusals instead of returning empty text. Provider auto-detection now checks Anthropic first.
+- **Gemini is optional.** `google-genai` moved from core dependencies to the `[gemini]` extra; the Gemini provider keeps working over plain HTTP without it. `docker-compose.yml` defaults to `WHO_PROVIDER=anthropic`.
+- **Monte Carlo simulation replaced by an evidence-bootstrap ensemble when an LLM is configured.** `simulate_monte_carlo` (SDK, `who simulate --monte-carlo`, MCP `who_simulate`) now asks the twin to react to the scenario over up to 20 bootstrap slices of the subject's own passages and reports the stance distribution, agreement, entropy, citation validity and the passages behind each stance. The hand-tuned utility sweep remains only offline or with `WHO_SIMULATION_MODE=heuristic`, and is labeled `experimental`.
+
+### Added
+- `CognitiveTwin.simulate_ensemble()` and `who.engine.ensemble_simulator.EnsembleSimulator`.
+- Local multilingual embeddings for Claude users via the `[local-embeddings]` extra (`sentence-transformers`, default `paraphrase-multilingual-MiniLM-L12-v2`, override with `WHO_LOCAL_EMBEDDING_MODEL`).
+- `WHO_STRICT_PROVIDER=1` makes provider failures raise instead of silently falling back to offline synthesis.
+
 ## [1.4.0] - 2026-12-07
 
 ### Added

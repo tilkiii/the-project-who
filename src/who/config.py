@@ -315,9 +315,13 @@ def call_llm(
             max_tokens=max_tokens,
         )
     except Exception as e:
+        if provider.provider_id != "offline" and os.getenv("WHO_STRICT_PROVIDER", "").strip().lower() in ("1", "true", "yes"):
+            raise RuntimeError(
+                f"Provider '{provider.display_name}' call failed and WHO_STRICT_PROVIDER is set: {e}"
+            ) from e
         logger.warning(
             f"Provider '{provider.display_name}' call failed: {e}. "
-            "Falling back to local corpus-grounded synthesis."
+            "Falling back to local corpus-grounded synthesis (set WHO_STRICT_PROVIDER=1 to fail instead)."
         )
         fallback = provider_manager.get_provider("offline")
         return fallback.generate(

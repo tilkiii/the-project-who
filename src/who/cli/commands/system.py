@@ -35,7 +35,7 @@ def providers() -> None:
     provider_notes = {
         "gemini": "Google Official (Free Tier / Multimodal)",
         "openai": "OpenAI Cloud (GPT-4o / GPT-4o-mini)",
-        "anthropic": "Anthropic Claude (Sonnet / Haiku)",
+        "anthropic": "Anthropic Claude (Opus / Sonnet / Haiku)",
         "groq": "Groq Cloud (Fast Llama-3.3)",
         "deepseek": "DeepSeek API (V3 / R1 reasoning)",
         "openrouter": "Universal Multi-Model Gateway",

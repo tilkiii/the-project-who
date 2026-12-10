@@ -28,7 +28,10 @@ class ProviderManager:
         self._register_default_providers()
 
     def _register_default_providers(self) -> None:
-        # 1. Google Gemini (primary recommendation for the user)
+        # 1. Anthropic Claude (primary recommendation)
+        self.register(AnthropicProvider())
+
+        # 2. Google Gemini
         self.register(GeminiProvider())
 
         # 2. OpenAI
@@ -42,9 +45,6 @@ class ProviderManager:
                 default_embedding_model="text-embedding-3-small",
             )
         )
-
-        # 3. Anthropic Claude
-        self.register(AnthropicProvider())
 
         # 4. Groq (ultra-fast open models)
         self.register(
@@ -131,9 +131,9 @@ class ProviderManager:
         Detect and return the active provider based on environment keys or explicit override.
         Priority:
           1. Explicit override via WHO_PROVIDER or LLM_PROVIDER env variable
-          2. Gemini (if key found)
-          3. OpenAI (if key found)
-          4. Anthropic (if key found)
+          2. Anthropic Claude (if key found)
+          3. Gemini (if key found)
+          4. OpenAI (if key found)
           5. Groq (if key found)
           6. DeepSeek (if key found)
           7. OpenRouter (if key found)
@@ -152,9 +152,9 @@ class ProviderManager:
 
         # Standard priority check
         priority_order = [
+            "anthropic",
             "gemini",
             "openai",
-            "anthropic",
             "groq",
             "deepseek",
             "openrouter",

@@ -11,14 +11,17 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import random
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from who.config import call_llm
+from who.config import call_llm, settings
 from who.engine.evaluator import ProfileEvaluator
 from who.learn.feature_extractor import CAPS_CONTEXT_MARKERS
 from who.utils.logger import get_logger
+
+MAX_ENSEMBLE_SAMPLES = 20
 
 logger = get_logger("who.engine.simulator")
 
@@ -1478,7 +1481,21 @@ class Simulator:
         """
         if not isinstance(iterations, int) or isinstance(iterations, bool) or iterations < 1:
             raise ValueError(f"iterations must be a positive integer >= 1, got {iterations!r}")
-        logger.info(f"Executing Monte Carlo scenario simulation for {self.target_name} (N={iterations})...")
+
+        # With an LLM provider, use the evidence-bootstrap ensemble (twin reactions grounded in the
+        # subject's own passages). The hand-tuned heuristic sweep below remains only as the offline /
+        # explicitly requested (WHO_SIMULATION_MODE=heuristic) experimental fallback.
+        sim_mode = os.getenv("WHO_SIMULATION_MODE", "auto").strip().lower()
+        if sim_mode != "heuristic" and settings.active_provider != "offline":
+            from who.engine.ensemble_simulator import EnsembleSimulator
+
+            return EnsembleSimulator(self.target_name, self.dirs).simulate(
+                scenario,
+                samples=min(iterations, MAX_ENSEMBLE_SAMPLES),
+                random_seed=random_seed,
+            )
+
+        logger.info(f"Executing heuristic sensitivity sweep for {self.target_name} (N={iterations}, experimental)...")
         mindset_text, skill_data, features_data, graph_metrics = self._load_profile_context()
         knowledge_graph = self._load_knowledge_graph()
 
@@ -1838,6 +1855,12 @@ class Simulator:
         return {
             "target_name": self.target_name,
             "scenario": scenario,
+            "method": "heuristic_sensitivity_sweep",
+            "experimental": True,
+            "method_note": (
+                "Hand-tuned utility formulas swept over random external conditions; reflects the model's "
+                "assumptions more than the subject. Configure an LLM provider for the evidence-bootstrap ensemble."
+            ),
             "iterations": iterations,
             "dominant_branch": dominant_branch,
             "branch_probabilities": distribution,

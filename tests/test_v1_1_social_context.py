@@ -95,15 +95,23 @@ def test_provider_vision_contracts_and_offline_guard(tmp_path: Path, monkeypatch
 
     # 2. Anthropic Messages API base64 image block
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
-    ant_client = _MockHttpxClient({
-        "https://api.anthropic.com/v1/messages": _DummyResponse(
-            200, {"content": [{"type": "text", "text": '{"observed_themes":["coffee"]}'}]}
-        )
-    })
-    with patch("who.providers.anthropic_provider.httpx.Client", return_value=ant_client):
+    ant_calls: List[Dict[str, Any]] = []
+
+    class _FakeAnthropicMessages:
+        def create(self, **kwargs: Any) -> Any:
+            ant_calls.append(kwargs)
+            block = type("Block", (), {"type": "text", "text": '{"observed_themes":["coffee"]}'})()
+            return type("Resp", (), {"model": kwargs["model"], "stop_reason": "end_turn", "content": [block]})()
+
+    class _FakeAnthropicClient:
+        def __init__(self) -> None:
+            self.messages = _FakeAnthropicMessages()
+            self.beta = type("Beta", (), {"messages": self.messages})()
+
+    with patch.object(AnthropicProvider, "_make_client", lambda self: _FakeAnthropicClient()):
         ant_out = AnthropicProvider().generate_with_image("Analyze", _PNG_1X1, mime_type="image/png", system_prompt="sys")
     assert "coffee" in ant_out
-    ant_payload = ant_client.calls[0]["kwargs"]["json"]
+    ant_payload = ant_calls[0]
     assert ant_payload["messages"][0]["content"][0]["source"]["data"] == expected_b64
     assert ant_payload["messages"][0]["content"][0]["source"]["media_type"] == "image/png"
 
