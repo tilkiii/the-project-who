@@ -1,6 +1,6 @@
 # Contributing to who??
 
-Thank you for your interest in contributing to **who??**! We welcome contributions to our cognitive modeling engine, OSINT harvesting pipelines, and autonomous research agents.
+Thank you for your interest in contributing to **who??**! We welcome contributions to the digital-twin engine, source adapters and ingestion, and the literature research tools.
 
 ## Code of Conduct
 

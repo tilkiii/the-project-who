@@ -338,12 +338,12 @@ def simulate(
         sources_str = ", ".join(transp.get("observed_sources_used", [])) or "Default priors (no corpus)"
 
         payoff_summary = (
-            f"[bold white]Dominant Nash Equilibrium:[/bold white] [bold cyan]{dom}[/bold cyan] ({int(probs.get(dom, 0)*100)}% likelihood)\n"
-            f"[bold white]Expected Nash Payoff (E[U]):[/bold white] [bold green]{res.get('expected_nash_payoff')}[/bold green] "
+            f"[bold white]Most Likely Branch:[/bold white] [bold cyan]{dom}[/bold cyan] ({int(probs.get(dom, 0)*100)}% likelihood)\n"
+            f"[bold white]Expected Heuristic Payoff (E[U]):[/bold white] [bold green]{res.get('expected_nash_payoff')}[/bold green] "
             f"[dim](P10: {bounds.get('p10')} | Median: {bounds.get('median')} | P90: {bounds.get('p90')})[/dim]\n"
-            f"[bold white]Boltzmann-Gibbs (QRE) Dynamics:[/bold white] β={stat_mech.get('inverse_temperature_beta', 3.5)} "
+            f"[bold white]Softmax over heuristic scores:[/bold white] β={stat_mech.get('inverse_temperature_beta', 3.5)} "
             f"(T={stat_mech.get('cognitive_temperature_T', 0.28)}) • Entropy S={stat_mech.get('shannon_decision_entropy_S', 0.0)} "
-            f"• Free Energy F={stat_mech.get('helmholtz_free_energy_F', 0.0)} [{stat_mech.get('phase_regime', 'ORDERED')}]\n"
+            f"• Soft-max score -F={stat_mech.get('helmholtz_free_energy_F', 0.0)} [{stat_mech.get('phase_regime', 'ORDERED')}]\n"
             f"[bold white]Active CAPS Context:[/bold white] [bold yellow]{caps.get('if_then_signature', '')}[/bold yellow]\n"
             f"[bold white]Stated Public Reaction:[/bold white] {dual.get('stated_public_reaction', {}).get('posture', '')}\n"
             f"[bold white]Revealed Strategic Action:[/bold white] {dual.get('revealed_strategic_action', {}).get('operational_move', '')} "
@@ -356,7 +356,7 @@ def simulate(
             f"[bold white]Empirical Calibration:[/bold white] Brier Score={cal.get('brier_score', 0.20)} • "
             f"Stylometric JSD={cal.get('stylometric_jsd', 0.05)} • Confidence={int(res.get('confidence_score', 0.78)*100)}%"
         )
-        console.print(Panel(payoff_summary, title="[bold green]📊 Nash Equilibrium, Boltzmann-Gibbs QRE & Dual-Layer Prediction[/bold green]", border_style="green"))
+        console.print(Panel(payoff_summary, title="[bold green]📊 Heuristic Action Distribution (softmax) & Dual-Layer Prediction[/bold green]", border_style="green"))
 
         if res.get("strategic_synthesis"):
             console.print(Panel(res.get("strategic_synthesis", ""), title="[bold magenta]Strategic Negotiation Guidance[/bold magenta]", border_style="magenta"))
@@ -476,14 +476,14 @@ def arena(
     console.print(Panel(
         f"[bold]Consensus Score:[/bold] [green]{synth.get('consensus_score_pct', 55)}%[/green] | "
         f"[bold]Divergence / Friction:[/bold] [red]{synth.get('consensus_divergence_pct', 45)}%[/red]\n"
-        f"[bold]Coupled Ising Interaction Energy (H_AB):[/bold] [cyan]{ising.get('final_hamiltonian_H_AB', 0.0)}[/cyan] "
+        f"[bold]Weighted Disagreement Score (H_AB):[/bold] [cyan]{ising.get('final_hamiltonian_H_AB', 0.0)}[/cyan] "
         f"(ΔH={ising.get('hamiltonian_energy_shift_delta_H', 0.0)}) • "
-        f"[bold]Spin Overlap (q_AB):[/bold] {ising.get('edwards_anderson_overlap_q_AB', 0.0)} • "
+        f"[bold]Mean Agreement (q_AB):[/bold] {ising.get('edwards_anderson_overlap_q_AB', 0.0)} • "
         f"[bold]Discourse JSD:[/bold] {ising.get('inter_agent_discourse_jsd', 0.0)} "
         f"[dim][{ising.get('phase_equilibrium_verdict', 'METASTABLE')}][/dim]\n\n"
         f"[bold yellow]Common Ground:[/bold yellow]\n{common_pts}\n\n"
         f"[bold red]Key Frictions:[/bold red]\n{friction_pts}\n\n"
         f"[bold green]Emergent Synthesis:[/bold green] {synth.get('emergent_synthesis', '')}",
-        title="[bold magenta]📊 Swarm Arena Consensus & Coupled Ising Interaction Report[/bold magenta]",
+        title="[bold magenta]📊 Swarm Arena Consensus & Heuristic Agreement Report[/bold magenta]",
         border_style="magenta"
     ))

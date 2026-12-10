@@ -54,7 +54,7 @@ Asks an analytical question backed by primary corpus quotes, knowledge graph lin
 Simulates how the target would plausibly react to a hypothetical scenario proposition.
 
 #### `simulate_monte_carlo(scenario: str, iterations: int = 25, ...) -> Dict[str, Any]`
-Runs multi-iteration Boltzmann-Gibbs / QRE scenario simulation returning branch probabilities, payoff bounds, CAPS context shifts, and sensitivity findings.
+Runs a multi-iteration scenario simulation. With an AI provider it delegates to the evidence-bootstrap ensemble; offline it runs an experimental heuristic sweep (softmax over hand-weighted action scores) returning branch probabilities, payoff bounds, CAPS context shifts, and sensitivity findings.
 
 #### `explain(claim: str) -> Dict[str, Any]`
 Traces any claim or behavioral assertion back to primary quotes, graph paths, and epistemic confidence.

@@ -1,10 +1,14 @@
 """
 Scenario simulation engine for who??.
-Simulates plausible reactions, strategic counter-moves, and Monte Carlo game-theoretic payoffs.
-Incorporates Boltzmann-Gibbs Statistical Mechanics / Quantal Response Equilibrium (QRE),
-Walter Mischel's Context-Conditional CAPS Matrix, Samuelson's Stated vs. Revealed
-Preference Divergence, Temporal Holdout Brier Calibration, and Stylometric JSD Verification.
-Adheres strictly to probabilistic reasoning without deterministic claims.
+Simulates plausible reactions, strategic counter-moves, and a heuristic Monte Carlo sensitivity sweep.
+
+Honest scope note: the offline/heuristic path scores each candidate action with hand-set
+heuristic weights and turns those scores into probabilities with a temperature-scaled softmax.
+Names such as ``helmholtz_free_energy_F`` or ``partition_function_Z`` that remain in the JSON
+output are legacy key names kept for backward compatibility; they are the softmax normalizer
+(log-sum-exp) and related summary statistics, not physical quantities, and the model is not a
+game-theoretic equilibrium solver. Context conditioning follows Mischel's CAPS idea, plus
+stated-vs-revealed divergence, temporal holdout Brier checks and stylometric JSD verification.
 """
 
 from __future__ import annotations
@@ -50,19 +54,24 @@ def _round_simplex(probs: Dict[str, float], decimals: int = 6) -> Dict[str, floa
     return {keys[i]: round(floors[i] / scale, decimals) for i in range(len(keys))}
 
 
-def compute_boltzmann_gibbs_distribution(
+def compute_softmax_action_distribution(
     utilities: Dict[str, float],
     beta: float = 3.5,
 ) -> Dict[str, Any]:
     """
-    Compute the Boltzmann-Gibbs / Quantal Response Equilibrium (QRE) distribution over action utilities:
-    - Energy convention: E_i = -U_i (high utility corresponds to low thermodynamic energy)
-    - Log-Partition Function: log Z(beta) = ln sum_i exp(beta * U_i)
-    - Action Probability: P(a_i) = exp(beta * U_i) / Z(beta)
-    - Shannon Entropy: S = - sum_i P(a_i) * ln(P(a_i))
-    - Specific Heat Capacity (Policy Susceptibility): C(beta) = beta^2 * Var_P(U)
-    - Physical Helmholtz Free Energy: F = -(1 / beta) * ln(Z) = -<U> - T * S
-    - Economic Smoothed Max Utility (Inclusive Value): V = +(1 / beta) * ln(Z) = <U> + T * S = -F
+    Temperature-scaled softmax over heuristic action scores (a logit choice rule).
+
+    The scores come from hand-set heuristic weights, not from estimated utilities, so the output
+    is a heuristic weighting rather than an equilibrium or a physical ensemble.
+    - Normalizer (log-sum-exp): log Z(beta) = ln sum_i exp(beta * U_i)
+    - Action probability: P(a_i) = exp(beta * U_i) / Z(beta)
+    - Shannon entropy: S = - sum_i P(a_i) * ln(P(a_i))
+    - Score sensitivity: C(beta) = beta^2 * Var_P(U)
+    - Negative soft-max score: F = -(1 / beta) * ln(Z)
+    - Soft-max score (smoothed maximum): V = +(1 / beta) * ln(Z) = -F
+
+    Output keys keep their historical names (``partition_function_Z``,
+    ``helmholtz_free_energy_F``, ``specific_heat_capacity_C``, ...) for backward compatibility.
     """
     beta_raw = float(beta)
     if not utilities:
@@ -128,7 +137,7 @@ def compute_boltzmann_gibbs_distribution(
     max_entropy = math.log(len(utilities)) if len(utilities) > 1 else 1.0
     norm_entropy = entropy_s / max_entropy
 
-    # Physical Helmholtz Free Energy F = -T * ln(Z) = -<U> - T * S; Inclusive Value V = +T * ln(Z) = -F
+    # Smoothed max score V = T * ln(Z); legacy key helmholtz_free_energy_F stores F = -V
     smoothed_max_u = max_u + temp_t * math.log(sum_shifted)
     free_energy_f = -smoothed_max_u
 
@@ -146,6 +155,10 @@ def compute_boltzmann_gibbs_distribution(
         "inverse_temperature_beta": round(eff_beta, 3),
         "cognitive_temperature_T": round(temp_t, 4),
     }
+
+
+# Backward-compatible alias (old, physics-flavoured name for the same softmax).
+compute_boltzmann_gibbs_distribution = compute_softmax_action_distribution
 
 
 class Simulator:
@@ -318,9 +331,9 @@ class Simulator:
         frustration_index: float = 0.0,
     ) -> float:
         """
-        Compute the target's Boltzmann-Gibbs Inverse Cognitive Temperature beta = 1 / T:
-        - High Need for Closure and low Affective Volatility yield higher beta (low temperature T -> sharp optimization).
-        - High Affective Volatility or high Ising Graph Frustration Phi increases temperature T (lower beta -> higher entropy).
+        Compute the softmax sharpness parameter beta (inverse temperature, beta = 1 / T) from hand-set rules:
+        - High Need for Closure and low Affective Volatility yield higher beta (sharper choice).
+        - High Affective Volatility or high concept-graph frustration Phi lower beta (flatter choice).
         """
         base_beta = 2.8 + (2.4 * need_for_closure)
         thermal_noise = 1.0 + (0.9 * affective_volatility) + (0.8 * frustration_index)
@@ -738,7 +751,7 @@ class Simulator:
         commitment_alignment_score = round(max(-1.0, min(1.0, commitment_alignment_score)), 4)
         red_line_violation_score = round(max(0.0, min(1.0, red_line_violation_score)), 4)
 
-        # Build canonical 6-node cognitive Ising concept graph conditioned on observed features & knowledge graph
+        # Build canonical 6-node signed concept graph (Ising-style notation) conditioned on observed features & knowledge graph
         ising_data = graph_metrics.get("cognitive_dissonance", {}).get("ising_spin_glass_physics", {})
         vault_h = ising_data.get("corpus_external_fields_h", {})
         vault_m = ising_data.get("node_salience_m", {})
@@ -946,8 +959,9 @@ class Simulator:
         use_balanced_counterfactual: bool = False,
     ) -> Dict[str, Any]:
         """
-        Execute the Identifiable Joint Gibbs Measure & Single-Parameter kappa Coupling:
-        1. Spin Ensemble Distribution (NO arbitrary Z2 gauge-fixing because h_total = h_corpus + h(x) breaks Z2 symmetry):
+        Heuristic concept-graph adjustment of the action scores with a single coupling weight kappa.
+        (Legacy method name; the math borrows Ising-model notation but is a hand-weighted heuristic.)
+        1. Concept-state distribution (NO arbitrary Z2 gauge-fixing because h_total = h_corpus + h(x) breaks Z2 symmetry):
            P(s | x) = exp(-H(s | x) / T_b) / Z_s(x),
            H(s | x) = - sum_{(i,j)} J_{ij} s_i s_j - sum_i (h_i^corpus + h_i(x)) s_i.
            If use_balanced_counterfactual=True, replaces couplings J_{ij} with the Harary-balanced
@@ -956,8 +970,8 @@ class Simulator:
            w_rel[a][i] = w_raw[a][i] - w_raw[ref][i]
            g_hat_a(s) = sum_i w_rel[a][i] m_i (s_i - <s_i>_P) / (2 * sqrt(sum_i m_i^2)).
         3. Frustration Covariance Matrix Sigma_{ab} = Cov_{P(s|x)}(g_hat_a(s), g_hat_b(s)) and dimensionless T_b / <|J|>.
-        4. Marginalized Action Distribution P(a | x) and Quenched Joint Gibbs Thermodynamics
-           (joint Helmholtz free energy F, log Z, and joint policy specific heat C).
+        4. Marginalized action distribution P(a | x) and its softmax summary statistics
+           (legacy keys: helmholtz_free_energy_F, log Z, specific heat C).
         """
         BRANCH_COUNTER = "REJECT_AND_COUNTER"
         BRANCH_CONCESSION = "STRATEGIC_CONCESSION"
@@ -1068,7 +1082,7 @@ class Simulator:
 
         sigma_trace = sum(sigma_cov[a][a] for a in actions)
 
-        # Marginalize pi(a | s, x) over P(s | x) and accumulate exact quenched joint thermodynamics
+        # Marginalize pi(a | s, x) over P(s | x) and accumulate the softmax summary statistics
         marginal_probs = {a: 0.0 for a in actions}
         joint_p_sa: List[Dict[str, float]] = []
         beta_raw_in = float(beta)
@@ -1109,8 +1123,8 @@ class Simulator:
         p_sum = sum(marginal_probs.values()) or 1.0
         marginal_probs = {a: marginal_probs[a] / p_sum for a in actions}
 
-        # True Joint Gibbs Free Energy, Log-Partition, and Quenched Joint Specific Heat
-        bg_base = compute_boltzmann_gibbs_distribution(base_utilities, beta=beta)
+        # Softmax summary statistics of the marginal action distribution (legacy key names)
+        bg_base = compute_softmax_action_distribution(base_utilities, beta=beta)
         if is_zero_beta:
             joint_free_energy_f: Optional[float] = None
             joint_smoothed_max_u: Optional[float] = None
@@ -1122,7 +1136,7 @@ class Simulator:
             joint_free_energy_f = -joint_smoothed_max_u
             joint_partition_z = round(math.exp(expected_log_z_joint), 4) if -700.0 <= expected_log_z_joint <= 700.0 else None
             joint_specific_heat_c = (beta_eff ** 2) * expected_cond_var_u
-            # Action-conditioned Helmholtz free energies F_a(x) = -(1/beta) * ln P(a | x) + F_joint
+            # Action-conditioned negative log-scores F_a(x) = -(1/beta) * ln P(a | x) + F_joint
             # so that ln(P(a|x) / P(b|x)) = -beta * (F_a(x) - F_b(x)) holds identically
             action_free_energies = {
                 a: round(-(1.0 / beta_eff) * math.log(max(marginal_probs[a], 1e-12)) + joint_free_energy_f, 4)
@@ -1195,7 +1209,7 @@ class Simulator:
         Evaluate Observational Equivalence & Mechanism Divergence across 4 competing behavioral mechanisms:
         - M1_TRAIT_LOGIT: Baseline psychometric trait logit
         - M2_CAPS_CONTEXTUAL: Mischel context-conditional parameter shift
-        - M3_JOINT_GIBBS_ISING: External field h_i(x) + centered spin-glass coupling kappa * g_hat_a(s)
+        - M3_JOINT_GIBBS_ISING (legacy label): concept-graph adjustment h_i(x) + kappa * g_hat_a(s) (heuristic)
         - M4_LEXICOGRAPHIC_COMMITMENT: Sacred-value red-line & conditional commitment guard
         Computes pairwise JSD across mechanisms, identifies the Split Conformal Prediction Set C_alpha(x),
         and recommends the highest-value missing empirical observation to resolve mechanism ambiguity.
@@ -1284,7 +1298,7 @@ class Simulator:
         """
         Simulate plausible target reaction, decision heuristics, and potential counter-moves (Single-Pass),
         conditioned on observed corpus features, knowledge graph topology, CAPS context, Stated vs. Revealed
-        preference, Boltzmann-Gibbs temperature, and Brier-calibrated confidence.
+        preference, a softmax temperature, and Brier-calibrated confidence.
         """
         logger.info(f"Simulating reaction for {self.target_name} on scenario: '{scenario[:60]}...'")
         mindset_text, skill_data, features_data, graph_metrics = self._load_profile_context()
@@ -1385,7 +1399,7 @@ class Simulator:
         user_prompt = (
             f"SCENARIO PROPOSITION:\n\"{scenario}\"\n\n"
             f"ACTIVE SITUATIONAL CONTEXT (CAPS): {caps_context['active_context']}\n"
-            f"BOLTZMANN INVERSE COGNITIVE TEMPERATURE (β=1/T): {beta}\n"
+            f"SOFTMAX CHOICE SHARPNESS (heuristic β): {beta}\n"
             f"MATCHED KNOWLEDGE GRAPH ANCHORS: {anchors_str}\n"
             f"STATED VS REVEALED PREFERENCE VERDICT: {dual_layer['divergence_verdict']} "
             f"(Divergence Index: {dual_layer['preference_divergence_index']})\n"
@@ -1461,7 +1475,7 @@ class Simulator:
             "evidence_ledger": referee_audit.get("evidence_ledger", []),
             "epistemic_qualification": (
                 "Corpus-conditioned scenario model (not a trained empirical behavioral predictor), evaluated "
-                "under explicit CAPS situational assumptions, Boltzmann-Gibbs temperature calibration, and out-of-sample "
+                "under explicit CAPS situational assumptions, a heuristic softmax temperature, and out-of-sample "
                 "Brier verification."
             ),
         }
@@ -1474,10 +1488,11 @@ class Simulator:
         random_seed: Optional[int] = 42,
     ) -> Dict[str, Any]:
         """
-        Multi-iteration Monte Carlo negotiation & scenario simulator (Boltzmann-Gibbs Quantal Response Equilibrium).
-        Stochastically perturbs counterparty leverage, deadline pressure, information asymmetry,
-        and reputation risk, mapping utility vectors through the Boltzmann-Gibbs partition function Z(beta)
-        (Quantal Response Equilibrium) and computing Shannon Decision Entropy (S) and Helmholtz Free Energy (F).
+        Multi-iteration Monte Carlo negotiation & scenario simulator.
+        With an LLM provider this delegates to the evidence-bootstrap ensemble. Offline, it runs a
+        heuristic sensitivity sweep: it perturbs counterparty leverage, deadline pressure, information
+        asymmetry and reputation risk, scores each action with hand-set heuristic weights, and maps the
+        scores to probabilities with a temperature-scaled softmax (reporting its entropy S and normalizer).
         """
         if not isinstance(iterations, int) or isinstance(iterations, bool) or iterations < 1:
             raise ValueError(f"iterations must be a positive integer >= 1, got {iterations!r}")
@@ -1576,11 +1591,11 @@ class Simulator:
         kg_align_bias = float(field_analysis.get("kg_alignment_bias", 0.0))
         kg_tens_bias = float(field_analysis.get("kg_tension_bias", 0.0))
 
-        # Extract Ising Spin-Glass frustration from concept graph if available
+        # Extract signed concept-graph frustration index if available
         ising_data = graph_metrics.get("cognitive_dissonance", {}).get("ising_spin_glass_physics", {})
         frustration_phi = float(ising_data.get("structural_frustration_index", 0.0))
 
-        # Compute Boltzmann-Gibbs Inverse Cognitive Temperature beta = 1 / T
+        # Compute heuristic softmax sharpness beta (= 1 / T)
         beta = self._compute_inverse_temperature_beta(
             need_for_closure=need_for_closure,
             affective_volatility=volatility,
@@ -1588,7 +1603,7 @@ class Simulator:
             frustration_index=frustration_phi,
         )
 
-        # Single-parameter Joint Gibbs spin-to-action coupling strength kappa
+        # Single hand-set weight kappa for the concept-graph adjustment
         kappa_couple = round(0.35 + (0.45 * frustration_phi), 4)
 
         ranges = {
@@ -1636,14 +1651,14 @@ class Simulator:
             asym = min(0.98, max(0.02, asym_raw + cov_shifts["asymmetry_shift"]))
             rep = min(0.98, max(0.02, rep_raw + cov_shifts["reputation_risk_shift"]))
 
-            # M1: Baseline Trait Logit Utilities (no CAPS shift, no clause polarity, no spin-glass or red-line guard)
+            # M1: Baseline trait scores (no CAPS shift, no clause polarity, no concept-graph or red-line adjustment)
             u_m1 = {
                 BRANCH_ACCEPT: (1.0 - lev_raw) * (1.0 - rep_raw) - (loss_aversion_base * asym_raw) + (machiavellianism_base * 0.20),
                 BRANCH_COUNTER: (0.60 * (1.0 - lev_raw)) + (0.35 * (1.0 - asym_raw)) + (0.25 * machiavellianism_base) - (0.15 / max(deadline, 1.0)),
                 BRANCH_CONCESSION: (0.45 * lev_raw * machiavellianism_base) + (0.30 * (1.0 / max(deadline, 1.0)) * need_for_closure_base) - (0.25 * loss_aversion_base * rep_raw),
                 BRANCH_DEADLOCK: 0.20 + (0.45 * loss_aversion_base * asym_raw) + (0.40 * rep_raw) - (0.35 * need_for_closure_base),
             }
-            bg_m1 = compute_boltzmann_gibbs_distribution(u_m1, beta=beta)
+            bg_m1 = compute_softmax_action_distribution(u_m1, beta=beta)
 
             # M2: CAPS Context-Conditional + Scenario Clause Polarity Utilities
             u_m2 = {
@@ -1652,9 +1667,9 @@ class Simulator:
                 BRANCH_CONCESSION: (0.45 * lev * machiavellianism) + (0.30 * (1.0 / max(deadline, 1.0)) * need_for_closure) - (0.25 * loss_aversion * rep) + (0.20 * clause_pol),
                 BRANCH_DEADLOCK: 0.20 + (0.45 * loss_aversion * asym) + (0.40 * rep) - (0.35 * need_for_closure) - (0.40 * clause_pol),
             }
-            bg_m2 = compute_boltzmann_gibbs_distribution(u_m2, beta=beta)
+            bg_m2 = compute_softmax_action_distribution(u_m2, beta=beta)
 
-            # M3: Centered Joint Gibbs Spin-Glass Coupling (with external field h_corpus + h(x))
+            # M3: Heuristic concept-graph adjustment (corpus field h_corpus + scenario field h(x))
             gibbs_m3 = self._compute_centered_joint_gibbs_coupling(
                 base_utilities=u_m2,
                 beta=beta,
@@ -1662,7 +1677,7 @@ class Simulator:
                 field_analysis=field_analysis,
             )
 
-            # M4 (Full Canonical Model): Joint Gibbs + Conditional Commitment & Lexicographic Red-Line Guard + KG Anchors
+            # M4 (full heuristic model): concept-graph adjustment + conditional commitment & red-line guard + KG anchors
             u_m4 = {
                 BRANCH_ACCEPT: u_m2[BRANCH_ACCEPT] + (0.45 * comm_align) - (0.85 * loss_aversion * red_line_viol) + kg_align_bias - (0.65 * kg_tens_bias),
                 BRANCH_COUNTER: u_m2[BRANCH_COUNTER] + (0.40 * red_line_viol) - (0.15 * comm_align) + (0.55 * kg_tens_bias) - (0.20 * kg_align_bias),
@@ -1689,7 +1704,7 @@ class Simulator:
             specific_heats.append(bg_state["specific_heat_capacity_C"])
             partition_zs.append(bg_state["partition_function_Z"])
 
-            # Expected QRE payoff under the marginalized Boltzmann-Gibbs distribution P(a | x)
+            # Expected heuristic payoff under the marginalized softmax distribution P(a | x)
             qre_expected_payoff_i = round(
                 sum(bg_state["probabilities"][b_k] * u_m4[b_k] for b_k in all_branches),
                 4,
@@ -1715,7 +1730,8 @@ class Simulator:
         total_runs = float(max(1, iterations))
         argmax_frequencies = {k: round(v / total_runs, 4) for k, v in branch_counts.items()}
         boltzmann_distribution = {k: round(v / total_runs, 4) for k, v in boltzmann_prob_sums.items()}
-        # Unify user-facing branch_probabilities, boltzmann_branch_probabilities, and dominant_branch on the QRE distribution
+        # Unify user-facing branch_probabilities, boltzmann_branch_probabilities (legacy key), and dominant_branch
+        # on the same softmax distribution
         distribution = dict(boltzmann_distribution)
         dominant_branch = max(boltzmann_distribution, key=boltzmann_distribution.get)
 
@@ -1797,7 +1813,7 @@ class Simulator:
 
         system_prompt = (
             f"You are the Game Theory and Behavioral Strategy Analyst for {self.target_name}.\n"
-            "Summarize the Monte Carlo simulation results using game-theoretic and statistical decision reasoning, "
+            "Summarize the heuristic Monte Carlo sweep results using strategic and statistical decision reasoning, "
             "explicitly distinguishing Stated Public Reaction from Revealed Strategic Action.\n"
             "Respond in the same language as the SCENARIO."
         )
@@ -1805,16 +1821,16 @@ class Simulator:
             f"SCENARIO: \"{scenario}\"\n\n"
             f"ACTIVE CAPS CONTEXT: {active_ctx} ({caps_context['if_then_signature']})\n"
             f"MATCHED KNOWLEDGE GRAPH ANCHORS: {anchors_str}\n"
-            f"MONTE CARLO & BOLTZMANN-GIBBS RESULTS ({iterations} stochastic iterations):\n"
+            f"MONTE CARLO HEURISTIC SWEEP RESULTS ({iterations} stochastic iterations):\n"
             f"- Outcome Distribution: {distribution}\n"
-            f"- Boltzmann-Gibbs (QRE) Action Distribution: {boltzmann_distribution}\n"
-            f"- Inverse Temperature (β=1/T): {beta} | Shannon Entropy (S): {mean_entropy_s} ({phase_regime})\n"
-            f"- Dominant Nash Equilibrium Branch: {dominant_branch} ({int(distribution[dominant_branch]*100)}%)\n"
+            f"- Softmax Action Distribution (heuristic scores): {boltzmann_distribution}\n"
+            f"- Softmax Sharpness (β=1/T): {beta} | Shannon Entropy (S): {mean_entropy_s} ({phase_regime})\n"
+            f"- Most Likely Branch: {dominant_branch} ({int(distribution[dominant_branch]*100)}%)\n"
             f"- Expected Payoff (E[U]): {expected_nash_payoff} [P10: {p10}, Median: {p50}, P90: {p90}]\n"
             f"- Sensitivity Finding: {tipping_statement}\n"
             f"- Stated vs. Revealed Divergence: {dual_layer['divergence_verdict']} (Δ={dual_layer['preference_divergence_index']})\n\n"
             "Provide:\n"
-            "1. Game-Theoretic & Quantal Response Equilibrium Assessment\n"
+            "1. Strategic Assessment of the Heuristic Action Distribution\n"
             "2. Stated Public Posture vs. Revealed Operational Counter-Move\n"
             "3. Actionable Negotiation Advice to align with target's subgame incentives."
         )
@@ -1937,7 +1953,7 @@ class Simulator:
             "sample_iterations": iteration_records[:5],
             "epistemic_qualification": (
                 f"Corpus-conditioned scenario model (not a trained empirical behavioral predictor) across {iterations} "
-                f"Monte Carlo & Joint Gibbs Boltzmann-QRE perturbations conditioned on CAPS context [{active_ctx}], "
-                f"inverse temperature β={beta}, external field h_i(x), and out-of-sample Brier verification."
+                f"Monte Carlo perturbations of hand-weighted heuristic action scores (softmax choice rule) conditioned on CAPS context [{active_ctx}], "
+                f"softmax sharpness β={beta}, concept-graph field h_i(x), and out-of-sample Brier verification."
             ),
         }

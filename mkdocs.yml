@@ -1,5 +1,5 @@
-site_name: who?? — Cognitive Digital Twin & OSINT Framework
-site_description: Enterprise-grade cognitive modeling, behavioral psychometrics, and Model Context Protocol framework.
+site_name: who?? — Evidence-grounded Cognitive Digital Twins
+site_description: Research prototype for building evidence-grounded digital twins from a person's own texts, with an SDK, CLI and Model Context Protocol server.
 site_author: Mucteba Özdemir
 site_url: https://github.com/tilkiii/the-project-who
 repo_url: https://github.com/tilkiii/the-project-who

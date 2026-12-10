@@ -70,7 +70,7 @@ class ScientificReferee:
                 self.profiles_dir.mkdir(parents=True, exist_ok=True)
                 initial_data = {
                     "schema_version": "1.0",
-                    "description": "Enterprise OSINT & Psychometric Scientific Knowledge Bank. Curated peer-reviewed empirical papers, consensus effect sizes, and operational rules.",
+                    "description": "Psychometric Scientific Knowledge Bank (research prototype). Curated peer-reviewed empirical papers, consensus effect sizes, and operational rules.",
                     "created_at": datetime.datetime.now(timezone.utc).isoformat(),
                     "total_studies_indexed": 0,
                     "metrics": {},

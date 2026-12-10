@@ -1,11 +1,13 @@
 """
-05_monte_carlo_negotiation.py - Monte Carlo Negotiation Simulator (Boltzmann-Gibbs QRE)
-===================================================================================
+05_monte_carlo_negotiation.py - Monte Carlo Negotiation Simulator
+===================================================================
 Executes a multi-iteration stochastic simulation perturbing counterparty leverage,
 deadline pressure, information asymmetry, and reputation risk against Target X's
 cognitive psychometrics (Loss Aversion, Machiavellianism, Need for Closure).
 
-Maps the resulting decision space into 4 canonical game-theoretic branches:
+Without an AI provider this runs the experimental heuristic sweep: each branch gets a score from
+hand-set heuristic weights and a softmax turns the scores into probabilities.
+The 4 negotiation branches:
 1. REJECT_AND_COUNTER (Normative counter-offer)
 2. STRATEGIC_CONCESSION (Guarded conditional acceptance)
 3. SUBGAME_EQUILIBRIUM_ACCEPT (Pareto-aligned convergence)
@@ -28,7 +30,7 @@ def main():
         "and unilateral board veto, threatening aggressive public litigation and media campaign if not accepted within 48 hours."
     )
 
-    print(f"=== Monte Carlo Game-Theoretic Simulation for {target_name} ===")
+    print(f"=== Monte Carlo Negotiation Simulation for {target_name} ===")
     print(f"Scenario: \"{scenario}\"\n")
 
     # Run 30 stochastic iterations
@@ -40,12 +42,12 @@ def main():
     for branch, pct in sorted(probs.items(), key=lambda x: x[1], reverse=True):
         bar_len = int(pct * 20)
         bar = "█" * bar_len + "░" * (20 - bar_len)
-        star = " ★ [DOMINANT EQUILIBRIUM]" if branch == dom else ""
+        star = " ★ [MOST LIKELY]" if branch == dom else ""
         print(f"  {branch:<28} [{bar}] {pct*100:>5.1f}%{star}")
 
-    print("\n--- 📊 Payoff Metrics & Game Theory Bounds ---")
+    print("\n--- 📊 Heuristic Payoff Metrics ---")
     bounds = result.get("payoff_bounds", {})
-    print(f"  Expected Nash Payoff (E[U]): {result.get('expected_nash_payoff')}")
+    print(f"  Expected Heuristic Payoff (E[U]): {result.get('expected_nash_payoff')}")
     print(f"  Payoff Range: P10={bounds.get('p10')} | Median={bounds.get('median')} | P90={bounds.get('p90')}")
 
     sens = result.get("critical_sensitivity", {})

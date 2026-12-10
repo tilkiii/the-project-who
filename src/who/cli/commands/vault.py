@@ -415,7 +415,7 @@ def build_vault(
     gs.store_graph(graph_elements.get("entities", []), graph_elements.get("relationships", []), replace=True)
 
     # 3. Graph Data Science (GDS) Analytics
-    console.print("[*] Running PageRank, centrality, community detection, and Ising analytics...")
+    console.print("[*] Running PageRank, centrality, community detection, and signed-graph balance analytics...")
     ga = GraphAnalytics(gs, vault_dir=dirs.vault_dir)
     graph_metrics = ga.run_analytics()
 
@@ -543,13 +543,13 @@ def graph(
         ising = net_phys.get("ising_spin_glass", {})
         spec = net_phys.get("spectral_laplacian", {})
         console.print(Panel(
-            f"[bold white]Ising Spin-Glass Ground Energy (H):[/bold white] [cyan]{ising.get('hamiltonian_ground_energy_H', 0.0)}[/cyan] • "
+            f"[bold white]Signed-Graph Balance Energy (Ising-style, H):[/bold white] [cyan]{ising.get('hamiltonian_ground_energy_H', 0.0)}[/cyan] • "
             f"[bold white]Frustrated Bonds:[/bold white] [red]{ising.get('frustrated_bonds_count', 0)}[/red] • "
             f"[bold white]Structural Frustration (Φ):[/bold white] [yellow]{ising.get('structural_frustration_index', 0.0)}[/yellow]\n"
             f"[bold white]Spectral Algebraic Connectivity (Fiedler λ₂):[/bold white] [green]{spec.get('algebraic_connectivity_lambda2', 0.0)}[/green] • "
             f"[bold white]Spectral Radius (λ_max):[/bold white] {spec.get('spectral_radius_lambda_max', 0.0)} "
             f"[dim]({spec.get('topology_regime', 'MODULAR')})[/dim]",
-            title="[bold cyan]⚛️ Complex Network Physics (Ising Spin-Glass & Spectral Laplacian)[/bold cyan]",
+            title="[bold cyan]🔗 Signed-Graph Structural Balance (Ising-style energy & Spectral Laplacian)[/bold cyan]",
             border_style="cyan",
         ))
     console.print()

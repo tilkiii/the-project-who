@@ -149,7 +149,7 @@ class CognitiveTwin:
         Ensemble scenario simulation. With an LLM provider this runs `simulate_ensemble`
         (samples = min(iterations, 20)); offline it runs the experimental heuristic sensitivity sweep.
         Returns outcome probability distributions (Counter, Concession, Deadlock, Accept),
-        Nash equilibrium payoffs, CAPS situational shifts, dual-layer stated vs. revealed moves,
+        heuristic expected payoffs (softmax over hand-weighted action scores), CAPS situational shifts, dual-layer stated vs. revealed moves,
         and strategic negotiation synthesis.
         """
         return self.simulator.simulate_monte_carlo(

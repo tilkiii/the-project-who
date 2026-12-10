@@ -1,5 +1,8 @@
 """
-Graph Data Science (GDS), Complex Network Physics, and Ising Spin-Glass Frustration analytics for who??.
+Graph Data Science (GDS) and signed-graph structural-balance analytics for who??.
+Structural balance (Heider/Harary) is measured with Ising-style notation: the "energy" is the
+standard frustration count/weight of a signed graph, not a physical quantity. Keys such as
+``ising_spin_glass`` are legacy names kept for backward compatibility.
 Computes centrality, PageRank, community detection, shortest paths,
 Unsigned Spectral Laplacian Algebraic Connectivity (Fiedler Value lambda_2),
 Signed Graph Laplacian Spectral Frustration (Harary lambda_min & Rayleigh Bound),
@@ -166,7 +169,7 @@ class GraphAnalytics:
         sweeps_per_temp: int = 4,
     ) -> Dict[str, Any]:
         """
-        Model the concept graph as a signed Ising Spin-Glass system (Toulouse, 1977; Heider Structural Balance):
+        Measure structural balance of the signed concept graph using Ising-style notation (Heider/Harary balance):
         - Hamiltonian: H(s) = - sum_{(i,j)} J_{ij} * s_i * s_j, where s_i in {-1, +1}
         - Enforces Z2 Gauge Fixing (s_0 = +1, or s -> s_0 * s) so global spin-flip twins (s and -s)
           are mapped to the same canonical gauge representative.

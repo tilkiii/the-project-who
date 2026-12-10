@@ -1,18 +1,20 @@
-# who?? — Cognitive Digital Twin & OSINT Framework
+# who?? — Evidence-grounded cognitive digital twins
 
-**who??** is an open-source framework for building probabilistic cognitive digital twins, behavioral psychometric models, and autonomous OSINT research pipelines.
+**who??** is an open-source research prototype for building a "digital twin" of a person from texts they wrote or said. Every answer it gives points back to the passages it came from.
 
-Designed for AI agent orchestration, executive simulations, and academic literature meta-analysis, `who??` models how target entities make decisions, negotiate, and respond to strategic dilemmas.
+You give it articles, transcripts, captions, documents or chat exports. It builds a local profile, and you can ask questions about the person, check a claim against the corpus, chat with the twin, or simulate a reaction to a scenario, each with the sources it relied on.
+
+**What it is not:** it is not a mind reader, a clinical assessment, or a surveillance tool. It only knows what is in the texts you give it. Its outputs are probabilistic summaries of those texts, not predictions about a real person, and several scores (for example the offline simulation and the Arena agreement metrics) are hand-tuned heuristics.
 
 ---
 
 ## Key Capabilities
 
-- **Strict Zero-Substitution & Epistemic Honesty:** Grounded in primary quotes and graph nodes. Rejects deterministic psychological speculation.
-- **Python Agent SDK:** Idiomatic `from who import CognitiveTwin, AcademicResearcher, list_targets` library for agentic workflows.
-- **Model Context Protocol (MCP) Server:** Native JSON-RPC 2.0 stdio server providing 7 tools for Claude Desktop, Cursor, LangChain, and AutoGen.
-- **5-Dimension Lexical & Behavioral Indicators:** Quantifies non-clinical lexical indicators for Strategic Pragmatism, Need for Closure, Prospect Risk Calibration, Affective Volatility, and Moral Foundations with short-corpus `INSUFFICIENT_DATA` guards.
-- **Autonomous Academic Referee:** Searches arXiv, PubMed, Semantic Scholar, and Crossref with 3-tier evidence separation (`QUANTITATIVE_EXTRACTED`, `QUALITATIVE_ABSTRACT_MATCH`, `REFERENCE_BASELINE_PRIOR`).
+- **Grounded in primary quotes:** Answers cite passages from the subject's own texts. Similar names found elsewhere are never merged into a profile.
+- **Python Agent SDK:** `from who import CognitiveTwin, AcademicResearcher, list_targets` for agent workflows.
+- **Model Context Protocol (MCP) Server:** JSON-RPC 2.0 stdio server with 7 tools for Claude Desktop, Claude Code, Cursor and other MCP clients.
+- **5 lexical indicators:** Non-clinical lexical indicators for Strategic Pragmatism, Need for Closure, Prospect Risk Calibration, Affective Volatility and Moral Foundations, with `INSUFFICIENT_DATA` guards on short corpora.
+- **Literature lookup:** Searches arXiv, PubMed, Semantic Scholar and Crossref and keeps evidence tiers apart (`QUANTITATIVE_EXTRACTED`, `QUALITATIVE_ABSTRACT_MATCH`, `REFERENCE_BASELINE_PRIOR`).
 
 ---
 
@@ -21,11 +23,11 @@ Designed for AI agent orchestration, executive simulations, and academic literat
 ```python
 from who import CognitiveTwin
 
-# Connect to target's cognitive twin
+# Load the twin built from the (fictional) Target X demo corpus
 twin = CognitiveTwin("Target X", mode="formal")
 
-# Execute calibrated in-character query
-reply = twin.chat("What is your equilibrium strategy when negotiating with an asymmetric counterpart?")
+# Ask an in-character question; the answer is grounded in the corpus
+reply = twin.chat("How do you approach negotiating with a counterpart who has more leverage?")
 print(reply)
 ```
 
@@ -35,7 +37,7 @@ print(reply)
 
 ```mermaid
 flowchart LR
-    A[Public Footprint / Transcripts] --> B[OSINT Harvester]
+    A[Texts the user provides] --> B[Source adapters & ingestion]
     B --> C[Vector Vault & Knowledge Graph]
     C --> D[Cognitive Twin Engine]
     D --> E[Python SDK]

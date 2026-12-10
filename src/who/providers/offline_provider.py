@@ -96,7 +96,7 @@ class OfflineProvider(BaseLLMProvider):
         if "correlation_coefficient_r" in p_lower and "return only a json array" in p_lower:
             return "[]"
         if "consensus_divergence_pct" in p_lower and "full debate transcript" in p_lower:
-            # Allow SwarmArena to compute Coupled Ising analytical synthesis cleanly
+            # Allow SwarmArena to compute its heuristic agreement-score synthesis cleanly
             return "{}"
 
         # 2. Longitudinal Cognitive Drift Synthesis (who-twin monitor --drift)
@@ -238,9 +238,9 @@ class OfflineProvider(BaseLLMProvider):
             )
 
         # 7. Monte Carlo Game-Theoretic synthesis fallback
-        if "monte carlo & boltzmann-gibbs results" in p_lower:
+        if "monte carlo heuristic sweep results" in p_lower or "monte carlo & boltzmann-gibbs results" in p_lower:
             mc_scenario = re.search(r'SCENARIO:\s*"?(.+?)"?\s*(?:\n|$)', prompt)
-            dom_match = re.search(r"Dominant Nash Equilibrium Branch:\s*(.+?)(?:\n|$)", prompt)
+            dom_match = re.search(r"(?:Most Likely|Dominant Nash Equilibrium) Branch:\s*(.+?)(?:\n|$)", prompt)
             payoff_match = re.search(r"Expected Payoff \(E\[U\]\):\s*(.+?)(?:\n|$)", prompt)
             anchors_match = re.search(r"MATCHED KNOWLEDGE GRAPH ANCHORS:\s*(.+?)(?:\n|$)", prompt)
             caps_match = re.search(r"ACTIVE CAPS CONTEXT:\s*(.+?)(?:\n|$)", prompt)

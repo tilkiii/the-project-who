@@ -1,8 +1,11 @@
 """
-Multi-agent debate, negotiation, and Coupled Ising Spin-Glass interaction engine.
-Convenes multiple digital twins into structured rounds to track consensus,
-Cross-Agent Ising Hamiltonian interaction energy (H_AB), Edwards-Anderson overlap (q_AB),
-round-by-round Jensen-Shannon Divergence (JSD) convergence, and emergent insights.
+Multi-agent debate and negotiation engine.
+Convenes multiple digital twins into structured rounds to track consensus with heuristic
+agreement scores: a weighted disagreement score (H_AB, hand-set axis weights), a mean
+agreement score (q_AB), round-by-round Jensen-Shannon Divergence (JSD), and emergent insights.
+
+JSON keys such as ``coupled_ising_physics`` or ``final_hamiltonian_H_AB`` are legacy names kept
+for backward compatibility; the values are heuristic scores, not physical energies.
 """
 
 from __future__ import annotations
@@ -24,7 +27,7 @@ logger = get_logger("who.engine.arena")
 
 
 class SwarmArena:
-    """Orchestrates structured multi-agent debates between probabilistic digital twins with Coupled Ising Physics."""
+    """Orchestrates structured multi-agent debates between digital twins, scored with heuristic agreement metrics."""
 
     def __init__(
         self,
@@ -106,7 +109,7 @@ class SwarmArena:
     ) -> Tuple[Dict[str, float], List[float]]:
         """
         Map an agent's cognitive & psychometric state (blended with live round discourse)
-        into a 6-dimensional continuous Ising Spin vector s_i in [-1.0, +1.0]:
+        into a 6-dimensional stance vector s_i in [-1.0, +1.0] (keys keep the legacy '_spin' suffix):
         1. epistemic_calibration_spin (+1 probabilistic vs -1 dogmatic)
         2. cooperative_utility_spin (+1 cooperative vs -1 Machiavellian)
         3. cognitive_openness_spin (+1 open/exploratory vs -1 rigid closure)
@@ -179,17 +182,19 @@ class SwarmArena:
 
         return spin_map, norm_prob_vec
 
-    def _compute_coupled_ising_arena_physics(
+    def _compute_pairwise_agreement_scores(
         self,
         transcript: List[Dict[str, Any]],
     ) -> Dict[str, Any]:
         """
-        Model multi-agent debate as a Coupled Ising Spin-Glass Interaction Network:
-        - Cross-Agent Hamiltonian between agents A and B at round t:
-          H_AB(t) = - (1 / M) * sum_{k=1}^M J_k * s_{k,t}^{(A)} * s_{k,t}^{(B)}
-        - Edwards-Anderson Magnetization Overlap Order Parameter:
+        Score pairwise agreement between debate participants with hand-set heuristic axis weights:
+        - Weighted disagreement score between agents A and B at round t (legacy key '..._hamiltonian_H_AB'):
+          H_AB(t) = - (sum_k J_k * s_{k,t}^{(A)} * s_{k,t}^{(B)}) / sum_k J_k   (J_k = hand-set axis weights)
+        - Mean agreement score (legacy key 'edwards_anderson_overlap_q_AB'):
           q_AB(t) = (1 / M) * sum_{k=1}^M s_{k,t}^{(A)} * s_{k,t}^{(B)} in [-1, +1]
-        - Tracks round-by-round energy relaxation Delta_H and discourse JSD convergence.
+        - Tracks the round-by-round change Delta_H and discourse JSD convergence.
+        Verdict labels (e.g. FERROMAGNETIC_CONSENSUS_ATTRACTOR) are legacy names for simple
+        thresholds on H_AB, kept for output compatibility.
         """
         coupling_weights = {
             "epistemic_calibration": 1.15,
@@ -263,7 +268,7 @@ class SwarmArena:
         final_q = final_state["edwards_anderson_overlap_q_AB"]
         final_jsd = final_state["inter_agent_discourse_jsd"]
 
-        # Partition axes into Ferromagnetic Consensus vs Antiferromagnetic Friction
+        # Partition axes into agreeing (positive product) vs disagreeing (negative product) axes
         final_axes = final_state["axis_spin_correlations"]
         aligned_axes = [k for k, v in sorted(final_axes.items(), key=lambda x: x[1], reverse=True) if v >= 0.0]
         frustrated_axes = [k for k, v in sorted(final_axes.items(), key=lambda x: x[1]) if v < 0.0]
@@ -271,7 +276,7 @@ class SwarmArena:
         if final_state["interaction_hamiltonian_H_AB"] <= -0.15:
             phase_verdict = "FERROMAGNETIC_CONSENSUS_ATTRACTOR"
         elif final_state["interaction_hamiltonian_H_AB"] >= 0.15:
-            phase_verdict = "ANTIFERROMAGNETIC_SPIN_GLASS_DEADLOCK"
+            phase_verdict = "ANTIFERROMAGNETIC_SPIN_GLASS_DEADLOCK"  # legacy label: high weighted disagreement
         else:
             phase_verdict = "METASTABLE_NEGOTIATION_COEXISTENCE"
 
@@ -295,8 +300,11 @@ class SwarmArena:
             "round_trajectories": round_trajectories,
         }
 
+    # Backward-compatible alias for the previous method name.
+    _compute_coupled_ising_arena_physics = _compute_pairwise_agreement_scores
+
     def run_debate(self) -> Dict[str, Any]:
-        """Execute multi-round debate turns, compute Coupled Ising Interaction Physics, and synthesize consensus divergence."""
+        """Execute multi-round debate turns, compute heuristic agreement scores, and synthesize consensus divergence."""
         if not self.participants_data:
             self.load_participants()
 
@@ -317,17 +325,17 @@ class SwarmArena:
                     live_ising_state=live_ising_state,
                 )
                 debate_transcript.append(speaker_turn)
-            # Compute in-loop Coupled Ising Hamiltonian after round_idx so round_idx+1 reacts to frustrated axes
-            live_ising_state = self._compute_coupled_ising_arena_physics(debate_transcript)
+            # Compute agreement scores after round_idx so round_idx+1 reacts to disagreeing axes
+            live_ising_state = self._compute_pairwise_agreement_scores(debate_transcript)
             for t_rec in debate_transcript:
                 if t_rec["round"] == round_idx and "round_ising_hamiltonian_H_AB" not in t_rec:
                     t_rec["round_ising_hamiltonian_H_AB"] = live_ising_state["final_hamiltonian_H_AB"]
                     t_rec["active_frustrated_axes"] = live_ising_state["antiferromagnetic_frustrated_axes"]
 
-        # Final Coupled Multi-Agent Ising Interaction Physics across full trajectory
-        coupled_ising_physics = live_ising_state or self._compute_coupled_ising_arena_physics(debate_transcript)
+        # Final agreement scores across the full trajectory (legacy key: coupled_ising_physics)
+        coupled_ising_physics = live_ising_state or self._compute_pairwise_agreement_scores(debate_transcript)
 
-        # Meta-analysis and synthesis grounded in Coupled Ising Physics
+        # Meta-analysis and synthesis grounded in the agreement scores
         synthesis = self._synthesize_debate(debate_transcript, coupled_ising_physics)
         synthesis["coupled_ising_physics"] = coupled_ising_physics
 
@@ -351,7 +359,7 @@ class SwarmArena:
         transcript: List[Dict[str, Any]],
         live_ising_state: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        """Generate a single debate turn reflecting speaker's calibrated cognitive style and in-loop Ising feedback."""
+        """Generate a single debate turn reflecting speaker's calibrated cognitive style and in-loop agreement feedback."""
         speaker_name = speaker["name"]
         quotes_json = json.dumps(speaker["quotes"], ensure_ascii=False)
         topics_str = ", ".join(speaker["topics"])
@@ -367,11 +375,11 @@ class SwarmArena:
             frust_axes = ", ".join(live_ising_state.get("antiferromagnetic_frustrated_axes", [])) or "none"
             aligned_axes = ", ".join(live_ising_state.get("ferromagnetic_aligned_axes", [])) or "none"
             ising_feedback_block = (
-                f"PREVIOUS ROUND COUPLED ISING INTERACTION FEEDBACK:\n"
-                f"- H_AB(t-1) = {live_ising_state.get('final_hamiltonian_H_AB', 0.0)} | "
-                f"q_AB(t-1) = {live_ising_state.get('edwards_anderson_overlap_q_AB', 0.0)}\n"
-                f"- Antiferromagnetic Frustrated Axes (address directly this round): [{frust_axes}]\n"
-                f"- Ferromagnetic Aligned Axes: [{aligned_axes}]\n\n"
+                f"PREVIOUS ROUND AGREEMENT FEEDBACK (heuristic scores):\n"
+                f"- Weighted disagreement H_AB(t-1) = {live_ising_state.get('final_hamiltonian_H_AB', 0.0)} | "
+                f"Mean agreement q_AB(t-1) = {live_ising_state.get('edwards_anderson_overlap_q_AB', 0.0)}\n"
+                f"- Disagreeing Axes (address directly this round): [{frust_axes}]\n"
+                f"- Agreeing Axes: [{aligned_axes}]\n\n"
             )
 
         system_prompt = (
@@ -419,14 +427,14 @@ class SwarmArena:
         transcript: List[Dict[str, Any]],
         ising_physics: Dict[str, Any],
     ) -> Dict[str, Any]:
-        """Evaluate consensus divergence, key friction axes, and emergent synthesis grounded in Coupled Ising metrics."""
+        """Evaluate consensus divergence, key friction axes, and emergent synthesis grounded in the agreement scores."""
         all_text = "\n\n".join(f"[{t['speaker']}]: {t['statement']}" for t in transcript)
 
         prompt = (
             f"You are the Chief Epistemic Moderator analyzing an intellectual debate arena on topic: '{self.topic}'.\n"
             f"PARTICIPANTS: {', '.join(self.participant_names)}\n"
-            f"COUPLED ISING HAMILTONIAN (H_AB): {ising_physics['final_hamiltonian_H_AB']} "
-            f"(Overlap q_AB={ising_physics['edwards_anderson_overlap_q_AB']}, Discourse JSD={ising_physics['inter_agent_discourse_jsd']})\n\n"
+            f"WEIGHTED DISAGREEMENT SCORE (H_AB, heuristic): {ising_physics['final_hamiltonian_H_AB']} "
+            f"(Mean agreement q_AB={ising_physics['edwards_anderson_overlap_q_AB']}, Discourse JSD={ising_physics['inter_agent_discourse_jsd']})\n\n"
             f"FULL DEBATE TRANSCRIPT:\n{all_text}\n\n"
             "Analyze the debate and return ONLY valid JSON with this schema (write string values in the same language as the debate topic while keeping JSON keys in English):\n"
             "{\n"
@@ -447,7 +455,7 @@ class SwarmArena:
                 if "consensus_score_pct" in parsed and "consensus_divergence_pct" in parsed:
                     return parsed
         except Exception as e:
-            logger.warning(f"Debate synthesis LLM parsing failed ({e}), using Coupled Ising analytical synthesis.")
+            logger.warning(f"Debate synthesis LLM parsing failed ({e}), using heuristic agreement-score synthesis.")
 
         c_score = ising_physics["calibrated_consensus_score_pct"]
         d_score = ising_physics["calibrated_divergence_pct"]
@@ -464,7 +472,7 @@ class SwarmArena:
             ],
             "emergent_synthesis": (
                 f"Debate on '{self.topic}' converged toward a [{ising_physics['phase_equilibrium_verdict']}] regime "
-                f"with Coupled Ising Interaction Energy H_AB={ising_physics['final_hamiltonian_H_AB']} "
+                f"with weighted disagreement score H_AB={ising_physics['final_hamiltonian_H_AB']} "
                 f"(q_AB={ising_physics['edwards_anderson_overlap_q_AB']}, JSD={ising_physics['inter_agent_discourse_jsd']})."
             ),
             "most_persuasive_pivot": "Appeals anchored in empirical evidence and institutional legitimacy framing.",
@@ -476,7 +484,7 @@ class SwarmArena:
         synthesis: Dict[str, Any],
         ising_physics: Dict[str, Any],
     ) -> str:
-        """Format arena debate into a comprehensive markdown report including Coupled Ising Spin-Glass metrics."""
+        """Format arena debate into a comprehensive markdown report including heuristic agreement scores."""
         now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
         participants_str = " vs ".join(self.participant_names)
 
@@ -486,16 +494,16 @@ class SwarmArena:
             f"*Generated on {now_str} by who?? Swarm Engine v{__version__}*\n",
             "> [!NOTE]",
             "> All statements are generated by probabilistic digital twins grounded in observed corpus footprints.",
-            "> Coupled Ising Spin-Glass Hamiltonian ($H_{AB}$) and Jensen-Shannon Divergence ($\\text{JSD}$) quantify multi-agent phase alignment.\n",
+            "> A weighted disagreement score ($H_{AB}$, hand-set axis weights) and Jensen-Shannon Divergence ($\\text{JSD}$) summarize multi-agent alignment. These are heuristic scores, not physical quantities.\n",
             "---",
-            "## 1. 📊 Epistemic Consensus & Coupled Ising Interaction Physics",
+            "## 1. 📊 Epistemic Consensus & Heuristic Agreement Scores",
             f"- **Consensus Level:** `{synthesis.get('consensus_score_pct', 55)}%`",
             f"- **Divergence / Friction:** `{synthesis.get('consensus_divergence_pct', 45)}%`",
-            f"- **Coupled Ising Interaction Energy ($H_{{AB}}$):** `{ising_physics.get('final_hamiltonian_H_AB', 0.0)}` "
+            f"- **Weighted Disagreement Score ($H_{{AB}}$):** `{ising_physics.get('final_hamiltonian_H_AB', 0.0)}` "
             f"($\\Delta H_{{AB}} = {ising_physics.get('hamiltonian_energy_shift_delta_H', 0.0)}$)",
-            f"- **Edwards-Anderson Spin Overlap ($q_{{AB}}$):** `{ising_physics.get('edwards_anderson_overlap_q_AB', 0.0)}`",
+            f"- **Mean Agreement Score ($q_{{AB}}$):** `{ising_physics.get('edwards_anderson_overlap_q_AB', 0.0)}`",
             f"- **Discourse Divergence (JSD):** `{ising_physics.get('inter_agent_discourse_jsd', 0.0)}`",
-            f"- **Phase Equilibrium Regime:** `{ising_physics.get('phase_equilibrium_verdict', 'METASTABLE')}`",
+            f"- **Agreement Regime (threshold label):** `{ising_physics.get('phase_equilibrium_verdict', 'METASTABLE')}`",
             f"- **Most Persuasive Pivot:** {synthesis.get('most_persuasive_pivot', 'Not specified')}\n",
             "### 🤝 Common Ground:",
         ]

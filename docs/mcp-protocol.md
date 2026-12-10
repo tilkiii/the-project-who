@@ -9,7 +9,7 @@
 | `who_list_targets` | `{}` | Lists all profiled targets in the local vault. |
 | `who_get_profile` | `{"target": str}` | Returns target's psychometric dimensions, CAPS matrix, and operational rules. |
 | `who_chat` | `{"target": str, "message": str, "tone"?: str}` | Executes evidence-grounded in-character dialogue query. |
-| `who_simulate` | `{"target": str, "scenario": str, "monte_carlo"?: bool, "iterations"?: int}` | Simulates scenario reactions or runs Boltzmann-Gibbs Monte Carlo sweeps. |
+| `who_simulate` | `{"target": str, "scenario": str, "monte_carlo"?: bool, "iterations"?: int}` | Simulates scenario reactions or runs Monte Carlo simulation (evidence-bootstrap ensemble, or an offline heuristic sweep). |
 | `who_explain` | `{"target": str, "claim": str}` | Traces assertions to verified quotes and knowledge graph paths. |
 | `who_academic_research` | `{"topic": str, "target"?: str, "limit"?: int, "ingest"?: bool}` | Queries arXiv, PubMed, Semantic Scholar, and Crossref with 0–100 Scientific Rigor scoring. |
 | `who_compose_outreach` | `{"target": str, "goal": str, "context"?: str}` | Drafts communication tailored to the target's cognitive profile. |

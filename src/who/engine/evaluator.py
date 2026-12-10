@@ -659,7 +659,7 @@ class ProfileEvaluator:
            theta_true = [theta_loss=1.60, theta_mach=0.55, theta_closure=0.70].
         3. Reports Relative RMSE (||theta_hat - theta*||_2 / ||theta*||_2 < 0.25), per-parameter Bias,
            and empirical 95% Fisher CI coverage for theta across Monte Carlo trials.
-        4. Compares Joint Gibbs kappa > 0 against BOTH H0: kappa=0 (Self & Liang mixture) AND the global
+        4. Compares the heuristic concept-graph coupling kappa > 0 (legacy name: joint Gibbs kappa) against BOTH H0: kappa=0 (Self & Liang mixture) AND the global
            scalar temperature baseline M_T: softmax(U^0 / tau), plus T_b sensitivity grid.
         """
         import random
@@ -770,7 +770,7 @@ class ProfileEvaluator:
         misspec_rmse = math.sqrt(sum((th_misspec[d] - theta_true[d]) ** 2 for d in range(3)) / 3.0)
         misspec_rel_rmse = round(misspec_rmse / max(theta_norm, 1e-6), 4)
 
-        # Joint Gibbs Coupling kappa Identifiability, M_T Baseline, Joint (theta, kappa) FIM,
+        # Concept-graph coupling kappa identifiability (legacy name: joint Gibbs kappa), M_T Baseline, Joint (theta, kappa) FIM,
         # Self & Liang (1987) Null Size Check (kappa*=0), and Random w-Permutation p_perm
         g_vec_true = [1.15, -1.05, 0.75, 0.0]  # reference branch 3 (DEADLOCK) ≡ 0
         kappa_true = 1.10
