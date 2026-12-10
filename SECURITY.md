@@ -4,12 +4,12 @@
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 1.0.x   | :white_check_mark: |
-| < 1.0   | :x:                |
+| 1.4.x   | :white_check_mark: |
+| < 1.4   | :x:                |
 
 ## Reporting a Vulnerability
 
-The security of OSINT processing, API credential storage, and cognitive twin vaults is taken seriously.
+The security of source ingestion, API credential storage, and local profile vaults is taken seriously.
 
 If you discover a security vulnerability within `who??`, please do **not** open a public issue. Instead, report it privately:
 
