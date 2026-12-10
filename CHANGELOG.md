@@ -4,6 +4,8 @@ All notable changes to **`who??` (`the-project-who`)** are documented in this fi
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-10
+
 ### Changed
 - **The CLI command is now `who-twin`.** The old `who` name clashes with the built-in `who` command on Linux and macOS (which lists logged-in users) and often lost on `PATH`. `who` still works as a deprecated alias that prints a notice to stderr and will be removed in a future release. `python -m who.cli` keeps working everywhere. The Docker image entrypoint and MCP config examples now use `who-twin`.
 - **Claude is the default provider.** `AnthropicProvider` now uses the official `anthropic` SDK, defaults to `claude-opus-5-5` (override with `ANTHROPIC_MODEL`), no longer sends `temperature` (rejected by current models), applies a 16k `max_tokens` floor for adaptive thinking, supports `ANTHROPIC_EFFORT`, enables server-side refusal fallbacks by default (`ANTHROPIC_FALLBACKS=off` to disable) and raises on refusals instead of returning empty text. Provider auto-detection now checks Anthropic first.
@@ -14,6 +16,24 @@ All notable changes to **`who??` (`the-project-who`)** are documented in this fi
 - `CognitiveTwin.simulate_ensemble()` and `who.engine.ensemble_simulator.EnsembleSimulator`.
 - Local multilingual embeddings for Claude users via the `[local-embeddings]` extra (`sentence-transformers`, default `paraphrase-multilingual-MiniLM-L12-v2`, override with `WHO_LOCAL_EMBEDDING_MODEL`).
 - `WHO_STRICT_PROVIDER=1` makes provider failures raise instead of silently falling back to offline synthesis.
+- `compute_softmax_action_distribution` in `who.engine.simulator` (the old `compute_boltzmann_gibbs_distribution` name remains as an alias).
+
+### Changed (honest terminology and documentation)
+- **Heuristic scoring is described as what it is.** The offline simulator scores actions with hand-set heuristic weights and turns the scores into probabilities with a temperature-scaled softmax; the Swarm Arena reports a weighted disagreement score and a mean agreement score. CLI panels, LLM prompts, Arena reports and docstrings no longer describe these as Boltzmann-Gibbs/QRE, Nash equilibria, Helmholtz free energy or Ising spin-glass physics. **JSON output keys are unchanged** (for example `expected_nash_payoff`, `helmholtz_free_energy_F`, `coupled_ising_physics`); they are documented as legacy names in `docs/architecture.md`.
+- README rewritten; `docs/index.md`, `docs/architecture.md`, `mkdocs.yml` and related docs aligned with it (research prototype, no OSINT/enterprise framing).
+- Package metadata: the `osint` keyword was removed and the development status is now `4 - Beta`.
+- `SECURITY.md` lists 1.5.x as the supported release line.
+
+### Internal
+- `engine/evaluator.py`, `engine/simulator.py` and `learn/autonomous_researcher.py` were split into the `who.engine.evaluation`, `who.engine.simulation` and `who.learn.research` packages. Every name importable from the original modules is still importable from them.
+- Version-named test modules (`tests/test_v1_*.py`) were renamed after the features they cover.
+- pytest config sets `asyncio_default_fixture_loop_scope = "function"` for pytest-asyncio.
+
+### Deprecated
+- The `who` console command (use `who-twin`); it prints a notice and will be removed in a future release.
+
+### Fixed
+- Source lifecycle: Windows backslashes are normalized in the POSIX path-traversal guard.
 
 ## [1.4.0] - 2026-12-07
 
