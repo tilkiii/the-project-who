@@ -141,7 +141,7 @@ def targets() -> None:
 
     if not target_entries:
         console.print("[dim]No digital twin profiles found in storage.[/dim]")
-        console.print("[cyan]Create your first profile with: [bold]who harvest --target \"Name\" --urls ...[/bold][/cyan]\n")
+        console.print("[cyan]Create your first profile with: [bold]who-twin harvest --target \"Name\" --urls ...[/bold][/cyan]\n")
         return
 
     table = Table(title="Digital Twin Profiles Registry", header_style="bold cyan")
@@ -283,7 +283,7 @@ def doctor() -> None:
     """Run comprehensive system diagnostics, verify API keys, storage, profiles, graph, and MCP readiness."""
     import sys
     print_banner()
-    console.print("[bold green]🩺 who?? System Integrity Diagnostic (who doctor)[/bold green]\n")
+    console.print("[bold green]🩺 who?? System Integrity Diagnostic (who-twin doctor)[/bold green]\n")
 
     table = Table(title="Diagnostic System Health Matrix", show_header=True, header_style="bold cyan")
     table.add_column("Subsystem / Component", style="bold white", width=28)

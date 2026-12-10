@@ -99,7 +99,7 @@ class OfflineProvider(BaseLLMProvider):
             # Allow SwarmArena to compute Coupled Ising analytical synthesis cleanly
             return "{}"
 
-        # 2. Longitudinal Cognitive Drift Synthesis (who monitor --drift)
+        # 2. Longitudinal Cognitive Drift Synthesis (who-twin monitor --drift)
         if "longitudinal drift audit:" in p_lower:
             phase_m = re.search(r"Epistemic Phase Shift:\s*(.+?)(?:\n|$)", prompt)
             ou_m = re.search(r"Ornstein-Uhlenbeck Dynamical Regime:\s*(.+?)(?:\n|$)", prompt)
@@ -118,7 +118,7 @@ class OfflineProvider(BaseLLMProvider):
             surge_val = surge_m.group(1).strip() if surge_m else "[]"
 
             retrain = (
-                "Recommended: re-run 'who learn' and 'who build-vault' as new primary records accumulate."
+                "Recommended: re-run 'who-twin learn' and 'who-twin build-vault' as new primary records accumulate."
                 if not phase_val.startswith("STABLE_EQUILIBRIUM")
                 else "No urgent boundary retraining required; continue periodic corpus monitoring."
             )
@@ -280,7 +280,7 @@ class OfflineProvider(BaseLLMProvider):
                 "## Status\n"
                 "Offline fallback active: no live LLM call or primary corpus synthesis was executed for this freeform request.\n\n"
                 "Confidence Score: N/A — Configure a live LLM provider in .env or run the full "
-                "`who harvest -> who learn -> who build-vault` pipeline for corpus-grounded synthesis."
+                "`who-twin harvest -> who-twin learn -> who-twin build-vault` pipeline for corpus-grounded synthesis."
             )
 
         # 9. Oracle Q&A or Scenario simulation fallback

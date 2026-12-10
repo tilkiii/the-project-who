@@ -35,48 +35,48 @@ GEMINI_API_KEY=...      # Google Gemini
 Verify detected providers and system health at any time:
 
 ```bash
-who --version
-who doctor
-who providers
+who-twin --version
+who-twin doctor
+who-twin providers
 ```
 
 ## Quick CLI Usage
 
-Once installed, the `who` command (or `python -m who.cli` on Windows) is available in your shell:
+Once installed, the `who-twin` command (or `python -m who.cli`) is available in your shell. The old `who` command still works for now but is deprecated, because it clashes with the system `who` command on Linux and macOS:
 
 ### 1. List Available Profiles
 ```bash
-who targets
+who-twin targets
 ```
 
 ### 2. Interactive Twin Chat
 ```bash
-who chat --target "Target X"
+who-twin chat --target "Target X"
 ```
 
 ### 3. Ask Analytical Evidence Questions
 ```bash
-who ask --target "Target X" --prompt "What principles guide institutional decisions?"
+who-twin ask --target "Target X" --prompt "What principles guide institutional decisions?"
 ```
 
 ### 4. Scenario & Monte Carlo Simulation
 ```bash
-who simulate --target "Target X" --scenario "Proposal demands unilateral control without audit transparency." --monte-carlo --iterations 25
+who-twin simulate --target "Target X" --scenario "Proposal demands unilateral control without audit transparency." --monte-carlo --iterations 25
 ```
 
 ### 5. Autonomous Academic Literature Search
 ```bash
-who research --topic "Bayesian mechanism design equilibrium" --source arxiv
+who-twin research --topic "Bayesian mechanism design equilibrium" --source arxiv
 ```
 
 ### 6. Verified Account Linking, Multi-Platform Sync & Rollback (`v1.4.0`)
 ```bash
-who link-account --target "Subject A" --url "https://subject-a.substack.com"
-who link-account --target "Subject A" --url "https://open.spotify.com/playlist/..."
-who accounts --target "Subject A"
-who sync-accounts --target "Subject A" --export-path ./social_exports --rebuild
-who sources --target "Subject A"
-who revoke-source --target "Subject A" --account-id acc_twitter_...
+who-twin link-account --target "Subject A" --url "https://subject-a.substack.com"
+who-twin link-account --target "Subject A" --url "https://open.spotify.com/playlist/..."
+who-twin accounts --target "Subject A"
+who-twin sync-accounts --target "Subject A" --export-path ./social_exports --rebuild
+who-twin sources --target "Subject A"
+who-twin revoke-source --target "Subject A" --account-id acc_twitter_...
 ```
 
 ## Running the MCP Server (Claude Desktop, Claude Code, Cursor)
@@ -84,7 +84,7 @@ who revoke-source --target "Subject A" --account-id acc_twitter_...
 To expose `who??` as a Model Context Protocol tool provider to Claude Desktop, Claude Code, Cursor, or any MCP client:
 
 ```bash
-who mcp
+who-twin mcp
 ```
 
 Add the following to your `claude_desktop_config.json` (or `.mcp.json` / Cursor MCP config):
@@ -93,7 +93,7 @@ Add the following to your `claude_desktop_config.json` (or `.mcp.json` / Cursor 
 {
   "mcpServers": {
     "who": {
-      "command": "who",
+      "command": "who-twin",
       "args": ["mcp"]
     }
   }

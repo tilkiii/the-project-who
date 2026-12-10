@@ -24,7 +24,7 @@ Add this block to `claude_desktop_config.json` (or `.mcp.json` / Cursor MCP conf
 {
   "mcpServers": {
     "who": {
-      "command": "who",
+      "command": "who-twin",
       "args": ["mcp"]
     }
   }

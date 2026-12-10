@@ -354,8 +354,8 @@ def harvest(
         )
         if legacy_inv.get("rebuild_recommended"):
             console.print(
-                f"[dim]Previously compiled profile artifacts detected; run [cyan]who learn --target \"{target}\"[/cyan] "
-                f"and [cyan]who build-vault --target \"{target}\"[/cyan] to rebuild without legacy contamination.[/dim]"
+                f"[dim]Previously compiled profile artifacts detected; run [cyan]who-twin learn --target \"{target}\"[/cyan] "
+                f"and [cyan]who-twin build-vault --target \"{target}\"[/cyan] to rebuild without legacy contamination.[/dim]"
             )
 
     if harvested_records and ingested_count == 0:
@@ -384,18 +384,18 @@ def harvest(
             )
 
     if has_speech_corpus:
-        console.print(f"Next step: [cyan]who learn --target \"{target}\"[/cyan]\n")
+        console.print(f"Next step: [cyan]who-twin learn --target \"{target}\"[/cyan]\n")
     elif (dirs.vault_dir / "cultural_signals.json").exists():
         console.print(
             f"[yellow]Only cultural signals are present (no speech corpus in raw_data/). "
             f"Add --chat-logs, --docs-dir, --urls, or social text before running[/yellow] "
-            f"[cyan]who learn --target \"{target}\"[/cyan].\n"
+            f"[cyan]who-twin learn --target \"{target}\"[/cyan].\n"
         )
     else:
         console.print(
             f"[yellow]0 TARGET_PRIMARY passages in raw_data/ (context/bibliography stored cleanly). "
             f"Add --chat-logs or --authorship self|interview sources before running[/yellow] "
-            f"[cyan]who learn --target \"{target}\"[/cyan].\n"
+            f"[cyan]who-twin learn --target \"{target}\"[/cyan].\n"
         )
 
 
@@ -445,7 +445,7 @@ def monitor(
     dirs = settings.get_target_dirs(target, create=False)
     url_list = [u.strip() for u in sources.split(",") if u.strip()] if sources else []
     if drift and not dirs.base_dir.exists() and not url_list:
-        console.print(f"[bold red]Error:[/bold red] Target profile '{target}' not found. Run [cyan]who harvest[/cyan] or provide --sources.")
+        console.print(f"[bold red]Error:[/bold red] Target profile '{target}' not found. Run [cyan]who-twin harvest[/cyan] or provide --sources.")
         raise typer.Exit(1)
     if url_list or simulate_feed:
         dirs.ensure_exists()
@@ -575,7 +575,7 @@ def link_account(
     platform: str = typer.Option("auto", "--platform", "-p", help="Platform identifier (auto-detected from URL when 'auto')"),
     authorship: str = typer.Option("self", "--authorship", help="Authorship mode for linked account: self, interview, or third_party"),
     display_name: Optional[str] = typer.Option(None, "--display-name", help="Optional public display name on platform (checked via Zero-Substitution gate)"),
-    promote_candidate: bool = typer.Option(False, "--promote-candidate", help="Promote a matching candidate from who hunt (osint_candidates.json)"),
+    promote_candidate: bool = typer.Option(False, "--promote-candidate", help="Promote a matching candidate from who-twin hunt (osint_candidates.json)"),
     notes: str = typer.Option("", "--notes", help="Optional provenance or verification note"),
 ) -> None:
     """Register a verified digital account for a target under the Zero-Substitution identity gate."""
@@ -625,7 +625,7 @@ def accounts(
 
     items = AccountRegistry(target, dirs).list_accounts(include_revoked=include_revoked) if dirs.base_dir.exists() else []
     if not items:
-        console.print(f"[yellow]No linked accounts found for '{target}'. Add one with:[/yellow] [cyan]who link-account --target \"{target}\" --url <url>[/cyan]\n")
+        console.print(f"[yellow]No linked accounts found for '{target}'. Add one with:[/yellow] [cyan]who-twin link-account --target \"{target}\" --url <url>[/cyan]\n")
         return
 
     table = Table(title=f"Verified Linked Accounts: {target}", header_style="bold cyan")

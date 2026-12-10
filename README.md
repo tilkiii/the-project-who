@@ -3,281 +3,213 @@
 <img src="assets/logo.svg" alt="who?? logo" width="120" height="120" />
 
 # who??
-### Evidence-Grounded Cognitive Digital Twin, Psycholinguistic & Behavioral Modeling Toolkit
+
+**Build a "digital twin" of a person from their own words, and every answer it gives points back to the exact passage it came from.**
 
 [![PyPI version](https://img.shields.io/pypi/v/the-project-who.svg)](https://pypi.org/project/the-project-who/)
 [![CI](https://github.com/tilkiii/the-project-who/actions/workflows/ci.yml/badge.svg)](https://github.com/tilkiii/the-project-who/actions/workflows/ci.yml)
-[![Storage Contracts](https://github.com/tilkiii/the-project-who/actions/workflows/storage-contracts.yml/badge.svg)](https://github.com/tilkiii/the-project-who/actions/workflows/storage-contracts.yml)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13+-blue.svg)](https://www.python.org/downloads/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![MCP Server](https://img.shields.io/badge/MCP-Server%20Ready-purple.svg)](https://modelcontextprotocol.io)
-[![M8ven Score](https://m8ven.ai/badge/mcp/tilkiii/the-project-who?variant=verified)](https://m8ven.ai/mcp/tilkiii/the-project-who?s=readme)
-[![Code Style: Ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
-
-<p align="center">
-  <b>Build evidence-grounded cognitive digital twins from public corpora, transcripts, and documents — analyze linguistic markers, knowledge graphs, conceptual contradictions, and counterfactual scenarios across Claude, ChatGPT (OpenAI), Google Gemini, local Ollama, or 100% Offline execution.</b>
-</p>
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![MCP Server](https://img.shields.io/badge/MCP-server-purple.svg)](https://modelcontextprotocol.io)
 
 </div>
 
 ---
 
-## Overview
+## What it does
 
-**`who??`** is an open-source framework for **evidence-grounded cognitive digital twins and psycholinguistic behavioral analysis**. Instead of prompting a generic role-play chatbot that fabricates opinions, `who??` extracts structured signals directly from a subject's writings, speeches, documents, and dialogue logs:
+You give `who??` texts a person wrote or said: articles, interview transcripts, video captions, documents, chat exports. It builds a local profile from them, and then you can:
 
-- **Evidence & Citation First:** Claims, twin chat replies, and simulated reactions are linked back to uninterrupted primary corpus quotes (`#L10-L15`) and concept-graph relationships, paired with explicit probabilistic framing rather than deterministic claims.
-- **Universal AI Stack & MCP Ready:** Works out of the box with **Anthropic Claude**, **OpenAI / ChatGPT**, **Google Gemini**, **Groq**, **DeepSeek**, **OpenRouter**, **Mistral**, local **Ollama / vLLM**, and **100% zero-API offline mode**, plus native **MCP (`who mcp`)** with multi-turn session memory and multi-provider JSON tool schemas (`get_tool_schemas`).
-- **Strict Zero-Substitution Identity Gate & Full Source Rollback (`v1.4.0`):** Registers verified target accounts (`linked_accounts.json`), rejects third-party name conflation or splices across interlocutor turns, and supports one-command source/account revocation (`who revoke-source`) that purges derived vectors, graph nodes, quotes, and cultural signals and recompiles the twin cleanly with zero ghost traces.
+- **Ask questions about the person** and get answers tied to quotes from their own texts.
+- **Check a claim** ("this person prioritizes empirical evidence") against the corpus and see which passages support it.
+- **Chat with the twin** or **simulate a reaction** to a scenario, with the sources it relied on.
 
-```
-   Verified Accounts & Sources          Psycholinguistic & Graph Core         Any LLM, Agent, or Offline CLI
- [YouTube / Blogs / RSS / PDFs ] ──► [Feature Extractor + Cognitive Vault] ──► [Claude / ChatGPT / Gemini / Ollama]
- [WhatsApp / Social / Spotify  ] ──► [Vector Memory + Concept Graph      ] ──► [MCP Tools / SDK / CLI + Rollback  ]
-```
+Everything is stored on your machine in `profiles/<name>/`. You can use it from the command line, from Python, or as an MCP server for Claude Desktop, Claude Code, Cursor and other agents.
 
-> [!TIP]
-> **⚡ Instant MCP Setup (Claude Desktop, Claude Code, Cursor):**
-> Add `who??` to `claude_desktop_config.json` or your MCP client config:
-> ```json
-> {
->   "mcpServers": {
->     "who": {
->       "command": "who",
->       "args": ["mcp"]
->     }
->   }
-> }
-> ```
-> *Exposes 7 read/research tools (`who_list_targets`, `who_get_profile`, `who_chat`, `who_simulate`, `who_explain`, `who_academic_research`, `who_compose_outreach`) over JSON-RPC 2.0 stdio.*
+**What it is not:** it is not a mind reader, a clinical assessment, or a surveillance tool. It only knows what is in the texts you give it, and its outputs are probabilistic summaries of those texts, not predictions about a real person.
 
----
+## A real example
 
-## Supported Data Sources & Epistemic Isolation
+The repository ships with **Target X**, a fictional demo profile built from a single short document ([`profiles/target_x/raw_data/systems_doctrine.md`](profiles/target_x/raw_data/systems_doctrine.md)). Target X is not a real person.
 
-| Source Family | Supported Formats & Platforms | Provenance & Isolation Layer |
-|---|---|---|
-| **Messaging & Transcripts** | WhatsApp (`.txt`), Telegram (`.json`), Zoom / Teams / WebVTT (`.vtt`), Email threads | `visibility: private_dialogue` — strict `[TARGET_PRIMARY]` vs. `[INTERLOCUTOR_CONTEXT]` speaker diarization + automatic PII redaction |
-| **YouTube** | Channel Atom feeds (`feeds/videos.xml`), WebVTT / SRT / `json3` captions, oEmbed metadata | `visibility: public_persona` — rolling-caption deduplication without FFmpeg/MP3 downloads; unlinked third-party uploaders downgraded to `ATTRIBUTION_UNKNOWN` |
-| **Blogs, Substack & Medium** | Personal blogs, Substack, Medium, WordPress, RSS / Atom XML feeds | `visibility: public_persona` — automatic `<link rel="alternate">` feed discovery and multi-author Zero-Substitution verification |
-| **Social Media Exports & Feeds** | Official X/Twitter (`tweets.js`), Instagram (`posts_1.json` + Vision/OCR screenshots), LinkedIn (`Shares.csv`), TikTok (`user_data.json`), public Reddit (`.rss` / `.json`) | `visibility: public_persona` — filters retweets/reposts (`RT @`), repairs Unicode mojibake, and redacts PII |
-| **Spotify & Showcase Signals** | Public Spotify playlist URLs, `StreamingHistory*.json` / `endsong_*.json` (`<30s` skip filter), Exportify CSV/JSON | Isolated strictly in `vault/cultural_signals.json` (`SUPPORTING_CULTURAL_CONTEXT_ONLY`) — song titles never enter the speech corpus |
-| **Documents & Bibliography** | PDF, DOCX, PPTX, Markdown, TXT, local OCR images, arXiv / PubMed / Semantic Scholar / Crossref, `who hunt` JSON APIs | Authorship-tagged primary documents (`self` / `interview` / `third_party`), bibliographic context, and quarantined OSINT candidates |
+The output below is a real run of the tool on that demo profile, in offline mode (no API key):
 
----
+```console
+$ who-twin explain --target "Target X" --claim "Prioritizes empirical verification"
 
-## Scientific & Mathematical Foundations
-
-| Capability | Methodology & Implemented Engine | What It Does |
-|---|---|---|
-| **Negation-Aware Bayesian Psychometrics** | Clause-scoped syntactic negation guards (English & Turkish) + Beta-Binomial **95% Credible Intervals** across lexical markers (*Machiavellianism, Need for Closure, Prospect Loss Framing β, Affective Volatility, Moral Foundations, Epistemic Calibration*) | Prevents false keyword hits (e.g., *"no risk"*, *"not only fair"*, *"-mam gerekiyor"* vs *"kabul etmem"*) and scales credible intervals with corpus size |
-| **CAPS Context Matrix & Stated vs. Revealed Framing** | Context-conditional keyword bucketing (`IF [Context] -> THEN [Signature]`) + separation of stated ideals vs. conditional red-line commitments (`[NECESSARY_CONDITION_RED_LINE]`) | Maps how a subject's framing shifts across Academic, Crisis, Strategic, and Interpersonal contexts |
-| **Knowledge Graph & Structural Balance** | Local JSON/NetworkX + optional Neo4j concept graph extraction (`ADVOCATES`, `CRITIQUES`, `CONTRADICTS`), Signed Graph Laplacian spectrum (`λ_min`), and simulated-annealing Ising frustration metrics | Identifies central concepts, recurring tensions, and structural contradictions across a subject's own corpus |
-| **Boltzmann-Gibbs Scenario Simulation & Swarms** | Corpus- and knowledge-graph-conditioned Softmax/Boltzmann-Gibbs scenario models, Monte Carlo sensitivity sweeps, and multi-twin `SwarmArena` debates | Models plausible scenario reactions with explicit provenance, entropy, and free-energy diagnostics (non-predictive scenario modeling) |
-| **Temporal Drift, Chronomics & Verification** | Circadian timestamp bucketing (`CognitiveChronomics`), Ornstein-Uhlenbeck longitudinal drift analysis (`TemporalDriftDetector`), Temporal Holdout Backtesting (`ProfileEvaluator`), and stylometric Jensen-Shannon Divergence (`JSD`) | Tracks day/night rhetorical shifts, longitudinal vocabulary changes, citation validity, and candidate-response style fidelity |
-| **Provenance Rollback & Bilingual TR/EN Benchmark** | Source manifest tracking (`SourceLifecycleManager`), speaker-contiguous `quote_verifier` (blocks spliced cross-speaker quotes), and reproducible Turkish/English evaluation suite (`python -m benchmarks.run`) | Guarantees zero ghost vectors/concepts/quotes after source revocation and audits speaker attribution & negation reversal |
-
----
-
-## Quickstart
-
-### 1. Installation
-
-**Core Installation (Python 3.10+):**
-```bash
-pip install the-project-who
+                                  Probabilistic Behavioral Finding
+┌────────────────────┬─────────────────────────────────────────────────────────────────────────────┐
+│ Observed Pattern   │ The data suggests a plausible alignment with: Prioritizes empirical         │
+│                    │ verification                                                                │
+│ Confidence Score   │ 50% (Derived from 3 primary quotes and 1 verified sources)                  │
+│ Evidence Sources   │ • Based on observed evidence from systems_doctrine.md                       │
+│ Primary Quotes     │   "Strategic trust is never granted on rhetoric or goodwill; I require      │
+│                    │ empirical verification, transparent audit checkpoints, and symmetric        │
+│                    │ skin-in-the-game commitments before endorsing any institutional or          │
+│                    │ technical proposal. Theoretical assertions without empirical grounding or   │
+│                    │ probabilistic bounds are rejected until expected utility and failure modes  │
+│                    │ are quantified."                                                            │
+│                    │   "Uncertainty is not an excuse for speculation; it is an obligation to     │
+│                    │ apply Bayesian updating to our priors."                                     │
+│                    │   "Systems and negotiations must align incentives so that dominant          │
+│                    │ strategies converge toward verifiable cooperation rather than opaque        │
+│                    │ rent-seeking."                                                              │
+└────────────────────┴─────────────────────────────────────────────────────────────────────────────┘
 ```
 
-Or install from source (includes the bundled read-only `Target X` demo profile):
+The quotes are copied word for word from the source document. The 50% is deliberately modest: the demo corpus is one page long, and in offline mode the matcher can confirm that the passages are on topic but not how strongly they agree. With an AI provider and a larger corpus, the tool can say more, and it says how much evidence it had.
+
+## Install
+
+Python 3.10 or newer.
+
 ```bash
 git clone https://github.com/tilkiii/the-project-who.git
 cd the-project-who
 pip install -e .
 ```
 
-**Optional Extras:**
+Installing from source includes the Target X demo profile. `pip install the-project-who` also works, but starts with an empty `profiles/` folder.
+
+This installs the `who-twin` command. If it is not found on your `PATH` (common on Windows), `python -m who.cli` does the same thing.
+
+> [!NOTE]
+> Earlier versions used the command `who`. That name clashes with the built-in `who` command on Linux and macOS, so it was renamed to `who-twin`. `who` still works for now but prints a deprecation notice and will be removed in a future release.
+
+Optional extras:
+
 ```bash
-# Persistent ChromaDB HNSW, Neo4j driver, scholarly, yt-dlp:
-pip install -e ".[full]"
-
-# Heavy local multimodal ML (Docling, PaddleOCR, BERTopic, Crawl4AI):
-pip install -e ".[ml]"
-
-# Development & testing tools (pytest, ruff, mypy):
-pip install -e ".[dev]"
+pip install -e ".[gemini]"            # Google Gemini support
+pip install -e ".[local-embeddings]"  # better local semantic search (recommended with Claude)
+pip install -e ".[full]"              # ChromaDB, Neo4j, scholarly, yt-dlp
+pip install -e ".[ml]"                # heavy local ML: Docling, PaddleOCR, BERTopic, Crawl4AI
+pip install -e ".[dev]"               # pytest, ruff, mypy
 ```
 
-> **Note for Windows users:** If the `who` executable is not on your PATH after installation, invoke the CLI directly with `python -m who.cli`.
+## Choose an AI provider
 
-### 2. Provider Setup (Claude, ChatGPT, Gemini, Local Ollama, or Offline)
-
-All quantitative feature extraction, graph analytics, and offline corpus-grounded synthesis work **without any API key**. For full natural-language generation, copy `.env.example` to `.env` and set **whichever provider you already use**:
+`who??` runs without any API key, but then it is limited (see below). For natural-language answers, chat and the ensemble simulation, copy `.env.example` to `.env` and fill in **one** provider key.
 
 ```ini
-# Pick ONE provider (or omit all to use offline corpus-grounded fallback):
-
-# Anthropic Claude
-ANTHROPIC_API_KEY=your_anthropic_key_here
-# WHO_PROVIDER=anthropic
-
-# OpenAI / ChatGPT
-OPENAI_API_KEY=your_openai_key_here
-# WHO_PROVIDER=openai
-
-# Google Gemini
-GEMINI_API_KEY=your_gemini_key_here
+# Google Gemini (has a free tier). Needs: pip install -e ".[gemini]"
+GEMINI_API_KEY=your_key
 # WHO_PROVIDER=gemini
 
-# Fast Open-Weight / Local Providers (optional)
-# GROQ_API_KEY=...
-# DEEPSEEK_API_KEY=...
-# OPENROUTER_API_KEY=...
-# OLLAMA_API_BASE=http://localhost:11434
+# Anthropic Claude
+ANTHROPIC_API_KEY=your_key
+# WHO_PROVIDER=anthropic
 ```
 
----
+If several keys are set and `WHO_PROVIDER` is not, the tool picks the first one it finds in this order: **Claude, Gemini, OpenAI, Groq, DeepSeek, OpenRouter, Mistral, Ollama** (local). Set `WHO_PROVIDER` to choose explicitly. Run `who-twin providers` to see which one is active.
 
-## Usage: Python SDK, Multi-LLM Tool Calling, MCP & CLI
+A few practical notes:
 
-### Option A: Direct Python SDK
+- **Claude** has no embedding API. Install `.[local-embeddings]` for good semantic search, otherwise search falls back to a simple lexical method.
+- **Gemini** provides both text generation and embeddings.
+- **Ollama** runs fully locally with no key.
 
-> **Demo Profile Note:** The bundled read-only `Target X` demo profile (`profiles/target_x/`) is included in source/git installs (`git clone ...` + `pip install -e .` or `pip install "git+..."`) and is write-protected against accidental overwrites unless `WHO_ALLOW_DEMO_WRITE=1` is set. Minimal wheel installs start with an empty workspace — ingest your own target data first via `who harvest --target "..."`.
+**What works without any key:** text cleaning, speaker separation, lexical and statistical features, the concept graph, quote search, and `explain` (as in the example above). Chat, open questions and simulations still run, but they return short template answers built from the corpus instead of real generated text, and they say so.
 
-```python
-from who import CognitiveTwin, list_targets
-
-print(list_targets())
-
-twin = CognitiveTwin("Target X", mode="autodetect")
-
-# 1. Profile & active behavioral rules
-profile = twin.get_profile()
-rules = twin.get_operational_rules()
-
-# 2. In-character grounded dialogue & analytical Q&A
-reply = twin.chat("What standards do you require before endorsing an organizational proposal?")
-insight = twin.ask("What recurring principles appear in the subject's primary documents?")
-
-# 3. Claim verification & scenario simulation
-verification = twin.explain("Subject prefers empirical verification over centralized authority")
-sim = twin.simulate_monte_carlo(
-    "A counterparty requests exclusive IP transfer with no audit mechanism.",
-    iterations=25,
-)
-
-# 4. Longitudinal drift & stylometric fidelity check
-drift = twin.analyze_drift(["New public statement emphasizing transparency and verifiable audits."])
-check = twin.verify_response("Empirical bounds and reciprocal governance remain essential.")
-
-# 5. Verified account linking, multi-platform sync & full rollback recompilation (v1.4.0)
-# acc = twin.link_account("https://subject.substack.com")
-# twin.sync_accounts(export_path="./social_exports", rebuild=True)
-# twin.revoke_source(account_id=acc["account_id"], rebuild=True)
-```
-
-### Option B: Connect Directly to ChatGPT (OpenAI), Claude (Anthropic), Gemini, or Ollama Tool Calling
-
-Export native tool schemas for the 7 Cognitive Digital Twin tools (`get_tool_schemas`) and dispatch calls cleanly through `MCPServer().dispatch_tool_call`:
-
-```python
-from openai import OpenAI
-from who.mcp_server import MCPServer, get_tool_schemas
-
-mcp = MCPServer()
-
-# 1. ChatGPT / OpenAI Function Calling
-client = OpenAI()
-resp = client.chat.completions.create(
-    model="gpt-4o-mini",
-    messages=[{"role": "user", "content": "Inspect Target X's cognitive profile and summarize their red lines."}],
-    tools=get_tool_schemas("openai"),
-)
-tc = resp.choices[0].message.tool_calls[0]
-result = mcp.dispatch_tool_call(tc.function.name, tc.function.arguments)
-
-# 2. Anthropic Claude Tool Use
-# tools=get_tool_schemas("anthropic")
-# result = mcp.dispatch_tool_call(tool_use_block.name, tool_use_block.input)
-
-# 3. Google Gemini Function Calling
-# tools=get_tool_schemas("gemini")
-# result = mcp.dispatch_tool_call(function_call.name, dict(function_call.args))
-
-# 4. Local Ollama (OpenAI-Compatible Function Calling)
-# tools=get_tool_schemas("ollama")
-```
-
-### Option C: Model Context Protocol (MCP) — Claude Desktop, Claude Code, Cursor
-
-Run `who mcp` over JSON-RPC stdio. Available MCP tools (all annotated with safety hints):
-- `who_list_targets()`: List all profiled targets in the local vault.
-- `who_get_profile(target)`: Retrieve psychometric dimensions, CAPS matrix, stated vs. revealed framing, and operational rules.
-- `who_chat(target, message, tone)`: Direct in-character dialogue with the target's cognitive digital twin.
-- `who_simulate(target, scenario, monte_carlo, iterations)`: Simulate scenario reactions and Boltzmann-Gibbs Monte Carlo distributions.
-- `who_explain(target, claim)`: Verify a claim against primary corpus quotes and knowledge graph paths.
-- `who_academic_research(topic, target, limit, ingest)`: Search arXiv, PubMed, Semantic Scholar, and Crossref with 0–100 Scientific Rigor scoring.
-- `who_compose_outreach(target, goal, context)`: Draft communication tailored to the profiled subject's epistemic framing.
-
-### Option D: Full CLI Pipeline
+## Quick start
 
 ```bash
-# Diagnostics, configured AI providers & local profiles
-who doctor
-who providers
-who targets
+# See what is installed and which profiles exist
+who-twin doctor
+who-twin targets
 
-# Ingest -> Learn -> Build Vault -> Audit -> Interact
-who harvest --target "Subject A" --docs-dir ./path/to/texts --chat-logs ./whatsapp_chat.txt
-who link-account --target "Subject A" --url "https://subject-a.substack.com"
-who link-account --target "Subject A" --url "https://open.spotify.com/playlist/..."
-who sync-accounts --target "Subject A" --export-path ./social_exports --rebuild
-who sources --target "Subject A"
-who evaluate-profile --target "Subject A"
-who psych-insights --target "Subject A"
+# Try the demo profile
+who-twin explain  --target "Target X" --claim "Prioritizes empirical verification"
+who-twin ask      --target "Target X" --prompt "What does this person require before trusting a proposal?"
+who-twin chat     --target "Target X"
+who-twin simulate --target "Target X" --scenario "A partner wants to change the contract alone, with no audit." --monte-carlo
 
-# Revoke any source or unlinked account & automatically recompile vault without ghost traces
-who revoke-source --target "Subject A" --account-id acc_twitter_...
-
-# Query, chat, simulate, debate, & track drift (demo profile: Target X)
-who ask --target "Target X" --prompt "What criteria drive strategic trust?"
-who chat --target "Target X"
-who explain --target "Target X" --claim "Prioritizes empirical verification"
-who simulate --target "Target X" --scenario "Proposal demanding unilateral veto removal" --monte-carlo --iterations 25
-who compose --target "Target X" --goal "Invite to peer-reviewed workshop"
-who arena --targets "Target X, Subject A" --topic "Transparency vs institutional autonomy" --rounds 2
-who monitor --target "Subject A"
-python -m benchmarks.run
+# Build your own profile from documents you have the right to use
+who-twin harvest     --target "Subject A" --docs-dir ./texts
+who-twin learn       --target "Subject A"
+who-twin build-vault --target "Subject A"
+who-twin evaluate-profile --target "Subject A"
 ```
 
-Explore runnable scripts in [`examples/`](examples/):
-- [`01_quick_chat.py`](examples/01_quick_chat.py): Connect and chat with a cognitive twin.
-- [`02_simulate_scenario.py`](examples/02_simulate_scenario.py): Run scenario simulations.
-- [`03_academic_research.py`](examples/03_academic_research.py): Search peer-reviewed literature across arXiv/PubMed.
-- [`04_mcp_agent_client.py`](examples/04_mcp_agent_client.py): Direct JSON-RPC MCP server client.
-- [`05_monte_carlo_negotiation.py`](examples/05_monte_carlo_negotiation.py): Multi-iteration Monte Carlo game-theoretic scenario simulation.
+`who-twin --help` lists every command.
 
----
+### From Python
 
-## Methodological Limitations & Ethical Scope
+```python
+from who import CognitiveTwin
 
-To maintain strict scientific transparency, users and researchers should account for the following boundaries:
+twin = CognitiveTwin("Target X")
 
-1. **Non-Clinical Scope (Goldwater Rule Alignment):** `who??` models observable linguistic, rhetorical, and decision-framing patterns from text corpora using transparent lexicon/statistical heuristics. It does **not** perform clinical psychological diagnosis, mental health assessment, or deterministic mind-reading.
-2. **Heuristic Lexical Indicators & Short-Corpus Thresholds:** Core indices combine curated English/Turkish lexicons, privative/syntactic negation guards, and Beta-Binomial uncertainty intervals. They emit explicit `INSUFFICIENT_DATA` states below 20 words and represent lexical behavioral indicators — not clinical psychometric diagnoses. Scenario simulations are explicitly labeled as corpus-conditioned scenario models rather than trained empirical predictors.
-3. **3-Tier Literature Grounding:** Retrieved literature is strictly separated into `QUANTITATIVE_EXTRACTED` (explicit `r` and `N`), `QUALITATIVE_ABSTRACT_MATCH` (excluded from Fisher-z Bayesian updates), and `REFERENCE_BASELINE_PRIOR`. Quantitative effect sizes serve strictly as **Bayesian population priors** and do not establish individual-level causality.
-4. **Corpus Quality & Consent:** Public texts reflect public personas; simulated outputs remain strictly bounded by input volume, source diversity, and selection bias. This toolkit is intended for computational social science, public-domain analysis, consented self-twinning, and research workflows — never covert surveillance or non-consensual private profiling (see [SECURITY.md](SECURITY.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)).
+finding = twin.explain("Prioritizes empirical verification")
+print(finding["confidence_rating_str"], finding["evidence_sources"])
 
----
+answer = twin.ask("What does this person require before trusting a proposal?")
+reply = twin.chat("Would you sign a contract with no audit clause?")
 
-## Documentation & Community
+# Needs an AI provider (returns status REQUIRES_LLM_PROVIDER offline)
+sim = twin.simulate_ensemble("A partner wants to change the contract alone, with no audit.")
+```
 
-- **Documentation**: Explore the [`docs/`](docs/) guides — [Overview](docs/index.md), [Getting Started](docs/getting-started.md), [Architecture](docs/architecture.md), [SDK Reference](docs/sdk-reference.md), [MCP Protocol](docs/mcp-protocol.md), [Academic Agent](docs/academic-agent.md), and [Changelog](CHANGELOG.md).
-- **Contributing**: Please read our [Contributing Guide](CONTRIBUTING.md) and [Code of Conduct](CODE_OF_CONDUCT.md).
-- **Security**: For reporting security vulnerabilities, refer to [SECURITY.md](SECURITY.md).
+More in [`examples/`](examples/) and the [SDK reference](docs/sdk-reference.md).
+
+### As an MCP server
+
+Add this to your MCP client config (Claude Desktop, Claude Code, Cursor):
+
+```json
+{
+  "mcpServers": {
+    "who": {
+      "command": "who-twin",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+If your MCP client cannot find `who-twin`, use the full path to it, or `"command": "python"` with `"args": ["-m", "who.cli", "mcp"]`. The server exposes seven tools: `who_list_targets`, `who_get_profile`, `who_chat`, `who_simulate`, `who_explain`, `who_academic_research` and `who_compose_outreach`. Details in [MCP protocol](docs/mcp-protocol.md).
+
+You can also export the same tools as function-calling schemas for OpenAI, Anthropic, Gemini or Ollama with `who.mcp_server.get_tool_schemas(...)`.
+
+## How the simulation works
+
+`simulate --monte-carlo` (or `twin.simulate_ensemble` in Python) does not invent a personality. With an AI provider it runs an **evidence-bootstrap ensemble**:
+
+1. It finds the person's own passages that relate to the scenario.
+2. It draws several random subsets of those passages.
+3. For each subset, the model reacts to the scenario using only those passages and picks a stance: accept, counter, concede, walk away, or "not enough evidence". It must cite the passages it used.
+4. The results are combined into a stance distribution, an agreement score, and the passages behind each stance.
+
+High agreement means the person's texts point one way. A spread means the texts are mixed or thin on that topic. **It is not a probability that the real person will act that way.**
+
+Without a provider, `--monte-carlo` falls back to an older heuristic sweep, which is experimental.
+
+## Supported sources
+
+| Source | Formats |
+|---|---|
+| Documents | PDF, DOCX, PPTX, Markdown, TXT, images (with local OCR) |
+| Transcripts and chats | WebVTT / SRT captions, Zoom and Teams transcripts, WhatsApp `.txt`, Telegram `.json`, email threads |
+| Public channels | YouTube captions and channel feeds, blogs, Substack, Medium, RSS / Atom |
+| Your own platform exports | X/Twitter, Instagram, LinkedIn, TikTok, Reddit, Spotify |
+| Literature | arXiv, PubMed, Semantic Scholar, Crossref |
+
+Each source keeps its provenance. In dialogues, the subject's lines are kept apart from the other speakers' lines, so the twin is not built from words someone else said. A source can be removed later with `revoke-source`, which also removes everything derived from it.
+
+## Limits and responsible use
+
+- **Only as good as the texts.** A short or one-sided corpus gives a thin, one-sided twin. Public texts show a public persona.
+- **Not clinical.** The scores are lexical and statistical indicators from text. They are not psychological diagnoses.
+- **Not predictions.** Simulations describe what the person's own texts support, not what they will do.
+- **Use texts you have the right to use:** public material, research corpora, your own writing, or data from people who agreed to it. Do not use `who??` for covert monitoring or to profile private individuals without consent. See [SECURITY.md](SECURITY.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+
+## Documentation
+
+[Getting started](docs/getting-started.md) · [Architecture](docs/architecture.md) · [SDK reference](docs/sdk-reference.md) · [MCP protocol](docs/mcp-protocol.md) · [Academic agent](docs/academic-agent.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
 ## License
 
-MIT License. Designed for evidence-grounded research, behavioral simulation, and personal agent tooling.
+MIT. See [LICENSE](LICENSE).
 
 ## Thanks
+
 We thank Sude Naz Akcabağ for her contributions.

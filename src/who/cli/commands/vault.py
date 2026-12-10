@@ -84,7 +84,7 @@ def learn(
         else []
     )
     if not doc_files:
-        console.print("[bold red]No raw data found in profile.[/bold red] Run [cyan]who harvest[/cyan] first.")
+        console.print("[bold red]No raw data found in profile.[/bold red] Run [cyan]who-twin harvest[/cyan] first.")
         raise typer.Exit(1)
     try:
         dirs.ensure_exists()
@@ -206,7 +206,7 @@ def learn(
     table.add_row("Academic Research Agent", f"{len(lit)} papers parsed • dynamic scientific_weights.json calibrated")
 
     console.print(table)
-    console.print(f"[bold green]Learning phase completed.[/bold green] Next step: [cyan]who build-vault --target \"{target}\"[/cyan]\n")
+    console.print(f"[bold green]Learning phase completed.[/bold green] Next step: [cyan]who-twin build-vault --target \"{target}\"[/cyan]\n")
 
 
 def topics(
@@ -219,7 +219,7 @@ def topics(
     evo_file = dirs.learned_skills_dir / "topic_evolution.json"
 
     if not topics_file.exists() or not evo_file.exists():
-        console.print("[bold red]Topic models not found.[/bold red] Run [cyan]who learn[/cyan] first.")
+        console.print("[bold red]Topic models not found.[/bold red] Run [cyan]who-twin learn[/cyan] first.")
         raise typer.Exit(1)
 
     with open(topics_file, "r", encoding="utf-8") as f:
@@ -329,7 +329,7 @@ def build_vault(
         else []
     )
     if not doc_files:
-        console.print("[bold red]No raw documents found.[/bold red] Run [cyan]who harvest[/cyan] first.")
+        console.print("[bold red]No raw documents found.[/bold red] Run [cyan]who-twin harvest[/cyan] first.")
         raise typer.Exit(1)
     try:
         dirs.ensure_exists()
@@ -475,7 +475,7 @@ def graph(
     metrics_file = dirs.vault_dir / "graph_metrics.json"
 
     if not metrics_file.exists():
-        console.print("[bold red]Graph metrics not found.[/bold red] Run [cyan]who build-vault[/cyan] first.")
+        console.print("[bold red]Graph metrics not found.[/bold red] Run [cyan]who-twin build-vault[/cyan] first.")
         raise typer.Exit(1)
 
     with open(metrics_file, "r", encoding="utf-8") as f:
@@ -564,7 +564,7 @@ def graph_export(
     gs = GraphStore(target, vault_dir=dirs.vault_dir)
     if not dirs.vault_dir.exists() and len(gs.get_all_nodes()) == 0:
         gs.close()
-        console.print(f"[bold red]Knowledge Graph not found for '{target}'.[/bold red] Run [cyan]who build-vault[/cyan] first.")
+        console.print(f"[bold red]Knowledge Graph not found for '{target}'.[/bold red] Run [cyan]who-twin build-vault[/cyan] first.")
         raise typer.Exit(1)
 
     data = gs.export_graph_json(write_to_vault=(output is None))
@@ -671,7 +671,7 @@ def research(
         console.print(Panel(
             f"[bold green]✔ Ingested {len(ingested)} scientific papers into target corpus:[/bold green]\n"
             f"[dim]Location: {target_dirs.raw_data_dir}[/dim]\n\n"
-            f"[cyan]Next step to integrate into Knowledge Graph: [bold]who build-vault --target \"{target}\"[/bold][/cyan]",
+            f"[cyan]Next step to integrate into Knowledge Graph: [bold]who-twin build-vault --target \"{target}\"[/bold][/cyan]",
             title="[bold green]Corpus Scientific Grounding Complete[/bold green]",
             border_style="green",
         ))

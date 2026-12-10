@@ -285,7 +285,7 @@ class MindsetProfiler:
         chron_decay = chron_drift.get("epistemic_filter_decay_pct", 0.0)
         chron_lex = chron_drift.get("lexical_diversity_decay_pct", 0.0)
         chron_stmt = chronomics.get("probabilistic_statement") or (
-            "Circadian Drift: No timestamped circadian feature data available yet (run 'who learn' with timestamped logs)."
+            "Circadian Drift: No timestamped circadian feature data available yet (run 'who-twin learn' with timestamped logs)."
         )
 
         # 2. Cognitive Dissonance
@@ -313,7 +313,7 @@ class MindsetProfiler:
         manip_dogmatic = manipulation.get("dogmatic_density_per_k", 0.0)
         manip_evidence = manipulation.get("evidence_density_per_k", 0.0)
         manip_stmt = manipulation.get("probabilistic_statement") or (
-            "Epistemic Manipulation Index: Not yet computed from corpus features (run 'who learn')."
+            "Epistemic Manipulation Index: Not yet computed from corpus features (run 'who-twin learn')."
         )
 
         # 4. Public vs. Private Persona Divergence & Supporting Cultural Context

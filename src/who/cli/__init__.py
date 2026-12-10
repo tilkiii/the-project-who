@@ -44,7 +44,7 @@ from who.cli.commands.vault import (
 from who.utils.logger import console, print_banner
 
 app = typer.Typer(
-    name="who",
+    name="who-twin",
     help="who - Evidence-grounded cognitive digital twin and behavioral modeling toolkit",
     add_completion=False,
 )
@@ -71,7 +71,7 @@ def main_callback(
     """Print banner if no subcommand given."""
     if ctx.invoked_subcommand is None:
         print_banner()
-        console.print("[dim]Use [bold cyan]who --help[/bold cyan] to view available commands.[/dim]\n")
+        console.print("[dim]Use [bold cyan]who-twin --help[/bold cyan] to view available commands.[/dim]\n")
 
 
 # Register Harvest & OSINT Commands
@@ -114,8 +114,23 @@ app.command(name="doctor")(doctor)
 
 
 def main() -> None:
-    """Entry point for who CLI."""
-    app()
+    """Entry point for the who-twin CLI."""
+    app(prog_name="who-twin")
 
 
-__all__ = ["app", "main"]
+LEGACY_COMMAND_NOTICE = (
+    "Note: the `who` command is deprecated and will be removed in a future release, because it "
+    "clashes with the built-in `who` command on Linux and macOS. Use `who-twin` instead "
+    "(or `python -m who.cli`)."
+)
+
+
+def legacy_main() -> None:
+    """Deprecated `who` entry point. Prints a notice to stderr (keeps MCP stdout clean), then runs the CLI."""
+    import sys
+
+    print(LEGACY_COMMAND_NOTICE, file=sys.stderr)
+    app(prog_name="who")
+
+
+__all__ = ["app", "main", "legacy_main", "LEGACY_COMMAND_NOTICE"]

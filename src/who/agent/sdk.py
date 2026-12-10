@@ -336,11 +336,11 @@ class CognitiveTwin:
         # 5. Compute explicit lifecycle status & actionable next step
         if corrupt_artifacts:
             profile["status"] = "CORRUPT_ARTIFACT"
-            profile["next_action"] = f'who learn --target "{self.target_name}" && who build-vault --target "{self.target_name}"'
+            profile["next_action"] = f'who-twin learn --target "{self.target_name}" && who-twin build-vault --target "{self.target_name}"'
         elif not self.dirs.base_dir.exists():
             profile["status"] = "NOT_FOUND"
             warnings.append(f"Profile '{self.target_name}' does not exist in local workspace.")
-            profile["next_action"] = f'who harvest --target "{self.target_name}" --docs-dir <path>'
+            profile["next_action"] = f'who-twin harvest --target "{self.target_name}" --docs-dir <path>'
         elif "mindset_summary" in available_components and (
             "character" in available_components or "mapping_skill" in available_components
         ):
@@ -349,15 +349,15 @@ class CognitiveTwin:
         elif "mapping_skill" in available_components or "features" in available_components:
             profile["status"] = "PARTIAL_NO_VAULT"
             warnings.append("Learning features exist, but cognitive vault artifacts have not been built yet.")
-            profile["next_action"] = f'who build-vault --target "{self.target_name}"'
+            profile["next_action"] = f'who-twin build-vault --target "{self.target_name}"'
         elif "raw_data" in available_components:
             profile["status"] = "RAW_ONLY"
             warnings.append("Raw documents exist, but learning and vault synthesis have not been run yet.")
-            profile["next_action"] = f'who learn --target "{self.target_name}"'
+            profile["next_action"] = f'who-twin learn --target "{self.target_name}"'
         else:
             profile["status"] = "EMPTY"
             warnings.append("Target directory exists but contains no raw corpus or learned artifacts.")
-            profile["next_action"] = f'who harvest --target "{self.target_name}" --docs-dir <path>'
+            profile["next_action"] = f'who-twin harvest --target "{self.target_name}" --docs-dir <path>'
 
         return profile
 

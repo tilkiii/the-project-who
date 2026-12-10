@@ -83,7 +83,9 @@ Repository = "https://github.com/tilkiii/the-project-who"
 "Bug Tracker" = "https://github.com/tilkiii/the-project-who/issues"
 
 [project.scripts]
-who = "who.cli:main"
+who-twin = "who.cli:main"
+# Deprecated alias: clashes with the system `who` command on Linux/macOS. Prints a notice.
+who = "who.cli:legacy_main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

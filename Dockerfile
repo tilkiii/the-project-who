@@ -26,8 +26,8 @@ RUN pip install --no-cache-dir --upgrade pip wheel setuptools && \
 
 # Healthcheck to verify system integrity and diagnostic readiness
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD who doctor || exit 1
+    CMD who-twin doctor || exit 1
 
-# Default command: launch who MCP server over stdio for AI agents
-ENTRYPOINT ["who"]
+# Default command: launch who-twin MCP server over stdio for AI agents
+ENTRYPOINT ["who-twin"]
 CMD ["mcp"]

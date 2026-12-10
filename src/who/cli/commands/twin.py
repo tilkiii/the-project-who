@@ -30,7 +30,7 @@ def evaluate_profile(
     print_banner()
     dirs = settings.get_target_dirs(target, create=False)
     if not dirs.base_dir.exists():
-        console.print(f"[bold red]Error:[/bold red] Target profile '{target}' not found. Run [cyan]who harvest[/cyan] first.")
+        console.print(f"[bold red]Error:[/bold red] Target profile '{target}' not found. Run [cyan]who-twin harvest[/cyan] first.")
         raise typer.Exit(1)
 
     evaluator = ProfileEvaluator(target, dirs)

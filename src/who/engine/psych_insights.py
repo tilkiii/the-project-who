@@ -143,7 +143,7 @@ class PsychInsights:
         # 5. Extract Canonical Statements without fabricating default percentages when features are absent
         # a. Chronomics
         chronomics_stmt = chronomics.get("probabilistic_statement") or (
-            "Circadian Drift: No timestamped circadian feature data available yet (run 'who learn' with timestamped logs)."
+            "Circadian Drift: No timestamped circadian feature data available yet (run 'who-twin learn' with timestamped logs)."
         )
 
         # b. Cognitive Dissonance (never claim 0% coherence when knowledge graph was never built)
@@ -154,7 +154,7 @@ class PsychInsights:
             dissonance_pct = int(first_c.get("mean_dissonance_score", 0.75) * 100)
             dissonance_stmt = f"Cognitive Dissonance Cluster: Conflicting belief pattern detected between [{concepts_str}] at {dissonance_pct}% likelihood."
         elif not graph_metrics_file.exists() or not dissonance:
-            dissonance_stmt = "Cognitive Dissonance Cluster: Not yet computed (run 'who build-vault' to build knowledge graph)."
+            dissonance_stmt = "Cognitive Dissonance Cluster: Not yet computed (run 'who-twin build-vault' to build knowledge graph)."
         else:
             dissonance_stmt = dissonance.get(
                 "probabilistic_statement",
@@ -163,7 +163,7 @@ class PsychInsights:
 
         # c. Epistemic Manipulation Index
         manipulation_stmt = manipulation.get("probabilistic_statement") or (
-            "Epistemic Manipulation Index: Not yet computed from corpus features (run 'who learn')."
+            "Epistemic Manipulation Index: Not yet computed from corpus features (run 'who-twin learn')."
         )
 
         # d. Public vs. Private Persona Divergence
