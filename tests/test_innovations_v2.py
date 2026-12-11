@@ -49,8 +49,18 @@ def test_live_monitor_anomaly_detection(tmp_path: Path):
     assert monitor.alerts_file.exists()
 
 
+def _seed_profile(name: str) -> None:
+    d = settings.get_target_dirs(name)
+    (d.raw_data_dir / "doc.md").write_text(
+        f"{name}: we require empirical verification and transparent audit checkpoints before any agreement.",
+        encoding="utf-8",
+    )
+
+
 def test_swarm_arena_execution(tmp_path: Path):
     targets = ["Target X", "Test Target"]
+    for t in targets:
+        _seed_profile(t)
     topic = "Akademik otonomi ile merkezi kurumsal yönetim arasındaki denge"
 
     arena = SwarmArena(participant_names=targets, topic=topic, rounds=1, output_dir=tmp_path)
@@ -82,6 +92,8 @@ def test_swarm_arena_execution(tmp_path: Path):
 
 
 def test_cli_monitor_and_arena_commands():
+    _seed_profile("Target X")
+    _seed_profile("Test Target")
     # 1. Test CLI monitor
     res_monitor = runner.invoke(app, ["monitor", "--target", "Test Target", "--simulate-feed"])
     assert res_monitor.exit_code == 0

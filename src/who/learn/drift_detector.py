@@ -87,6 +87,9 @@ class TemporalDriftDetector:
             graph_concepts = set(top_terms[:15])
 
         return {
+            # False when features.json is missing: the numeric baseline below is then generic
+            # placeholder priors, not anything learned from this person.
+            "baseline_from_profile": bool(baseline_features),
             "calibration_ratio": float(epistemic.get("epistemic_calibration_ratio", 1.10)),
             "dogmatic_density": float(manip.get("dogmatic_density_per_k", manip.get("dogmatic_density", 0.45))),
             "type_token_ratio": float(stats.get("type_token_ratio", 0.65)),
@@ -245,7 +248,14 @@ class TemporalDriftDetector:
             concept_stability_pct = 85.0
 
         # Classify Epistemic Phase Shift
-        if d_cal <= -0.40 or d_dogma >= 0.45:
+        if not baseline.get("baseline_from_profile", True):
+            verdict = "INSUFFICIENT_BASELINE"
+            verdict_desc = (
+                "No learned feature baseline (learned_skills/features.json) exists for this profile, so the deltas "
+                "are measured against generic placeholder values and no drift verdict can be drawn. Run who-twin learn first."
+            )
+        elif d_dogma >= 0.45 or (d_cal <= -0.40 and d_dogma > 0):
+            # Hardening requires dogmatic density to actually rise; a calibration drop alone is not enough.
             verdict = "DOGMATIC_HARDENING"
             verdict_desc = "Significant surge in absolutist/unhedged assertions; target exhibiting increased cognitive rigidity or ideological defensiveness."
         elif d_cal >= 0.40:
@@ -294,7 +304,9 @@ class TemporalDriftDetector:
 
         system_prompt = (
             f"You are the Longitudinal Cognitive Drift Analyst for {self.target_name}.\n"
-            "Assess cognitive drift scientifically without sensationalism or deterministic overclaims."
+            "Assess cognitive drift scientifically without sensationalism or deterministic overclaims. "
+            "Use only the metrics listed in the audit; do not invent additional metrics, numbers, studies or citations. "
+            "If the verdict is INSUFFICIENT_BASELINE, say that no drift conclusion is possible and why."
         )
         user_prompt = (
             f"TARGET: {self.target_name}\n"
@@ -318,6 +330,7 @@ class TemporalDriftDetector:
             "target_name": self.target_name,
             "verdict": verdict,
             "verdict_description": verdict_desc,
+            "baseline_from_profile": baseline.get("baseline_from_profile", True),
             "concept_stability_pct": concept_stability_pct,
             "metrics_delta": metrics_delta,
             "stochastic_drift_physics": ou_dynamics,

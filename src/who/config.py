@@ -51,6 +51,10 @@ class ProfileSlugCollisionError(ValueError):
     """Raised when two distinct target spellings map to the same filesystem slug."""
 
 
+class ProviderCallError(RuntimeError):
+    """Raised when the configured AI provider fails and WHO_STRICT_PROVIDER forbids the offline fallback."""
+
+
 def _normalize_identity_key(name: str) -> str:
     """Normalize display name for identity check while preserving Turkish diacritic distinctions."""
     norm = unicodedata.normalize("NFC", re.sub(r"\s+", " ", str(name or "").strip()))
@@ -316,7 +320,7 @@ def call_llm(
         )
     except Exception as e:
         if provider.provider_id != "offline" and os.getenv("WHO_STRICT_PROVIDER", "").strip().lower() in ("1", "true", "yes"):
-            raise RuntimeError(
+            raise ProviderCallError(
                 f"Provider '{provider.display_name}' call failed and WHO_STRICT_PROVIDER is set: {e}"
             ) from e
         logger.warning(
@@ -324,13 +328,24 @@ def call_llm(
             "Falling back to local corpus-grounded synthesis (set WHO_STRICT_PROVIDER=1 to fail instead)."
         )
         fallback = provider_manager.get_provider("offline")
-        return fallback.generate(
+        text = fallback.generate(
             prompt=prompt,
             system_prompt=system_prompt,
             model=model,
             temperature=temperature,
             max_tokens=max_tokens,
         )
+        # The offline template says "configure an API key", which is misleading when a key is
+        # configured but the call failed (e.g. invalid key, quota, model error).
+        reason = " ".join(str(e).split())[:160]
+        notice = (
+            f"(Offline fallback: the configured provider '{provider.display_name}' failed: {reason}. "
+            "Check the API key and model; set WHO_STRICT_PROVIDER=1 to fail instead.)"
+        )
+        return str(text).replace(_OFFLINE_NOTICE, notice) if isinstance(text, str) else text
+
+
+_OFFLINE_NOTICE = "(Offline mode: Configure an API key in .env for full model generation.)"
 
 
 def call_llm_vision(

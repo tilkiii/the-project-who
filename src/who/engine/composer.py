@@ -65,13 +65,34 @@ class Composer:
             else ""
         )
 
+        mindset_excerpt = self._load_mindset_excerpt()
+        evidence = self._load_evidence_quotes(goal if not context else f"{goal} {context}")
+        quotes_block = (
+            "\n".join(f"  [Q{i}] \"{q['text'][:300]}\"" for i, q in enumerate(evidence, 1))
+            if evidence
+            else "  (no relevant primary passages found)"
+        )
+        grounding_block = (
+            "WHO THE RECIPIENT IS:\n"
+            f"- {self.target_name} is an individual person, not a company or organization. "
+            "Address them as a person; never write as if they were a firm or as if you worked there.\n"
+            f"MINDSET SUMMARY (derived from their own texts):\n{mindset_excerpt or '(no mindset summary available)'}\n\n"
+            f"THEIR OWN WORDS (primary passages relevant to the goal):\n{quotes_block}\n\n"
+            "GROUNDING RULES:\n"
+            "- Base every claim about the recipient's priorities on the mindset summary or the passages above; "
+            "do not attribute views to them that these do not support, and never contradict them.\n"
+            "- Do not invent statistics, percentages, studies, citations, names or past events. "
+            "If a number or source is not in the GOAL or CONTEXT, leave it out.\n"
+        )
+
         # Step 1: Initial Draft Generation
         draft_prompt = (
             f"Write an outreach message/email to {self.target_name}.\n"
             f"GOAL: {goal}\n"
             f"ADDITIONAL CONTEXT: {context or 'Direct professional engagement'}\n"
+            f"{grounding_block}\n"
             f"TARGET RHETORIC PROFILE:\n"
-            f"- Characteristic terms to resonate with: {', '.join(terms[:5])}\n"
+            f"- Characteristic terms to resonate with: {', '.join(terms[:5]) or '(none extracted)'}\n"
             f"- Epistemic style: {'High uncertainty calibration and empirical rigor' if cal_ratio > 1.0 else 'Direct, decisive and focused'}\n"
             f"{cultural_cue_line}\n"
             "Produce a compelling, concise outreach letter in the same language as the GOAL."
@@ -81,12 +102,13 @@ class Composer:
 
         # Step 2: Adversarial Rejection Stress-Test
         adversarial_prompt = (
-            f"You are simulating the critical internal perspective of {self.target_name}.\n"
+            f"You are simulating the critical internal perspective of {self.target_name}, an individual person.\n"
+            f"Judge only from this profile and their own words:\n{grounding_block}\n"
             "Review this incoming outreach proposal:\n"
             f"\"\"\"\n{initial_draft}\n\"\"\"\n\n"
             "Critically analyze:\n"
-            "1. Why would you immediately delete or reject this?\n"
-            "2. What buzzwords, assumptions, or friction points trigger skepticism?\n"
+            "1. Why would you immediately delete or reject this? Point to the passage [Qn] or mindset trait behind each reason.\n"
+            "2. What buzzwords, assumptions, unsupported numbers or friction points trigger skepticism?\n"
             "3. What exact adjustment would make it compelling?\n"
             "Respond in the same language as the outreach proposal."
         )
@@ -96,9 +118,11 @@ class Composer:
         # Step 3: Hardened Final Optimization
         refine_prompt = (
             f"You are finalizing the outreach message for {self.target_name}.\n"
+            f"{grounding_block}\n"
             f"INITIAL DRAFT:\n{initial_draft}\n\n"
             f"ADVERSARIAL CRITIQUE / REJECTION RISKS:\n{adversarial_critique}\n\n"
-            "Rewrite and produce the hardened, optimized final version in the same language as the INITIAL DRAFT that neutralizes every identified friction point."
+            "Rewrite and produce the hardened, optimized final version in the same language as the INITIAL DRAFT that neutralizes every identified friction point. "
+            "Remove any statistic, citation or claim about the recipient that the grounding above does not support."
         )
 
         final_outreach = call_llm(refine_prompt, temperature=0.2)
@@ -111,4 +135,32 @@ class Composer:
             "optimized_final_pitch": final_outreach,
             "calibrated_terms_used": terms[:5],
             "cultural_hooks_used": cultural_hooks,
+            "grounding": {
+                "mindset_summary_used": bool(mindset_excerpt),
+                "evidence_passages": evidence,
+            },
         }
+
+    def _load_mindset_excerpt(self, max_chars: int = 1800) -> str:
+        path = self.dirs.vault_dir / "mindset_summary.md"
+        if not path.exists():
+            return ""
+        try:
+            text = path.read_text(encoding="utf-8").strip()
+        except Exception:
+            return ""
+        if len(text) <= max_chars:
+            return text
+        cut = text[:max_chars].rsplit("\n", 1)[0]
+        return cut + "\n…"
+
+    def _load_evidence_quotes(self, query: str, limit: int = 5) -> List[Dict[str, Any]]:
+        """Primary (TARGET_PRIMARY) passages relevant to the goal; empty when none are found."""
+        try:
+            from who.engine.ensemble_simulator import EnsembleSimulator
+
+            pool = EnsembleSimulator(self.target_name, self.dirs).retrieve_evidence_pool(query, pool_size=limit)
+        except Exception as e:
+            logger.debug(f"Could not retrieve evidence passages for compose: {e}")
+            return []
+        return [{"text": p["text"], "source_id": p.get("source_id", "corpus")} for p in pool[:limit]]

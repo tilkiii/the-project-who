@@ -121,8 +121,9 @@ def test_torture_zero_corpus_ghost_target_all_engines(tmp_path: Path):
         rounds=1,
         output_dir=tmp_path / "arena",
     )
-    ar_res = arena.run_debate()
-    assert "coupled_ising_physics" in ar_res
+    # 1.5.1 Zero-Substitution: the arena refuses participants without a profile instead of inventing voices
+    with pytest.raises(ValueError, match="not found"):
+        arena.run_debate()
 
     mcp = MCPServer()
     err_resp = mcp.handle_request(

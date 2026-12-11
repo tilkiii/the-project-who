@@ -66,7 +66,7 @@ who-twin simulate --target "Target X" --scenario "Proposal demands unilateral co
 
 ### 5. Autonomous Academic Literature Search
 ```bash
-who-twin research --topic "Bayesian mechanism design equilibrium" --source arxiv
+who-twin research --topic "Bayesian mechanism design equilibrium" --sources arxiv
 ```
 
 ### 6. Verified Account Linking, Multi-Platform Sync & Rollback (`v1.4.0`)

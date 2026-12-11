@@ -22,6 +22,17 @@ from who.vault.vector_embedder import VectorEmbedder
 logger = get_logger("who.engine.twin_chat")
 
 
+
+def _excerpt_at_word_boundary(text: str, limit: int) -> str:
+    """Shorten a quote to at most `limit` chars without cutting a word in half (adds an ellipsis)."""
+    text = str(text or "").strip()
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    if " " in cut:
+        cut = cut[: cut.rfind(" ")]
+    return cut.rstrip(" ,;:") + "…"
+
 class TwinChat:
     """Simulates real-time interactive dialogue with the digital twin with dynamic tone modes and Stylometric Referee Gate."""
 
@@ -419,10 +430,11 @@ class TwinChat:
                 gate_passed = True
 
         if not is_pure_social and not gate_passed and valid_quotes:
+            quote_excerpt = _excerpt_at_word_boundary(valid_quotes[0], 220)
             grounded_candidate = (
-                f'Kayıtlardaki kendi ifadelerime göre: "{valid_quotes[0][:220]}"'
+                f'Kayıtlardaki kendi ifadelerime göre: "{quote_excerpt}"'
                 if is_turkish
-                else f'Based on my documented statements: "{valid_quotes[0][:220]}"'
+                else f'Based on my documented statements: "{quote_excerpt}"'
             )
             retry_audit = self.evaluator.verify_stylometric_and_epistemic_fidelity(grounded_candidate)
             if retry_audit.get("referee_gate_passed", False):

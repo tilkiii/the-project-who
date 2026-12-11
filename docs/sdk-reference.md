@@ -31,6 +31,10 @@ for t in targets:
     print(t["slug"], t["is_ready"], t["raw_documents_count"])
 ```
 
+## `get_target(target_name: str) -> CognitiveTwin`
+
+Convenience factory, equivalent to `CognitiveTwin(target_name)`.
+
 ---
 
 ## `CognitiveTwin`
@@ -55,6 +59,13 @@ Simulates how the target would plausibly react to a hypothetical scenario propos
 
 #### `simulate_monte_carlo(scenario: str, iterations: int = 25, ...) -> Dict[str, Any]`
 Runs a multi-iteration scenario simulation. With an AI provider it delegates to the evidence-bootstrap ensemble; offline it runs an experimental heuristic sweep (softmax over hand-weighted action scores) returning branch probabilities, payoff bounds, CAPS context shifts, and sensitivity findings.
+
+The two modes return **different schemas**; check `result.get("method")`:
+- `"evidence_bootstrap_ensemble"` (AI provider; `samples = min(iterations, 20)`, one LLM call each): same result as `simulate_ensemble` — `status`, `stance_distribution`, `dominant_stance`, `agreement`, `normalized_entropy`, `citation_validity`, `stance_support`, `runs`.
+- otherwise (offline, or `WHO_SIMULATION_MODE=heuristic`): `branch_probabilities`, `dominant_branch`, `expected_nash_payoff`, `payoff_bounds`, `critical_sensitivity`, `strategic_synthesis`, `model_transparency`.
+
+#### `simulate_ensemble(scenario: str, samples: int = 12, subset_size: int = 5, random_seed: Optional[int] = 42) -> Dict[str, Any]`
+Evidence-bootstrap ensemble: the twin reacts to the scenario `samples` times, each time grounded in a different bootstrap slice of the subject's own passages. Returns the stance distribution, agreement, citation validity and the passages behind each stance. The shares measure evidence agreement, not a calibrated probability of real behaviour. Offline it returns `status: REQUIRES_LLM_PROVIDER`.
 
 #### `explain(claim: str) -> Dict[str, Any]`
 Traces any claim or behavioral assertion back to primary quotes, graph paths, and epistemic confidence.
@@ -109,7 +120,12 @@ from who import AcademicResearcher
 
 researcher = AcademicResearcher()
 res = researcher.research_topic("cognitive rigidity under stress", limit=5)
+print(res["status"], res["total_papers_found"], res["source_errors"])
 ```
+
+`status` is `COMPLETED`, `PARTIAL` (some repositories failed; see `source_errors`), `NO_RESULTS` or `FAILED`. When nothing is found, `papers` is empty: no placeholder or baseline papers are substituted.
+
+With `AcademicResearcher(target_name=...)` and `research_topic(..., ingest=True)`, retrieved papers are saved in the profile's `raw_data/` as third-party bibliographic context (`authorship_mode: third_party`, `speaker: BIBLIOGRAPHIC_CONTEXT`) and registered in `vault/source_manifest.json`, so `who-twin sources` lists them and `who-twin revoke-source` can remove them. They never count as the target's own words.
 
 ---
 

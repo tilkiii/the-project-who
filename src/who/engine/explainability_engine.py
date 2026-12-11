@@ -10,6 +10,9 @@ import json
 import re
 from typing import Any, Dict, List
 
+from who.engine.stance import agrees as stance_agrees
+from who.engine.stance import analyze_stance
+from who.engine.stance import contradicts as stance_contradicts
 from who.utils.logger import get_logger
 from who.utils.text_cleaner import search_raw_corpus_paragraphs
 from who.vault.graph_store import GraphStore
@@ -46,14 +49,10 @@ class ExplainabilityEngine:
                 top_k=5,
                 target_name=self.target_name,
             )
-        supporting_quotes = []
-        sources = []
+        candidate_quotes = []
         for m in vector_matches:
             if m.get("similarity_score", 0.0) >= 0.40:
-                supporting_quotes.append(m.get("text", ""))
-                src = m.get("metadata", {}).get("source_id", "corpus")
-                if src not in sources:
-                    sources.append(src)
+                candidate_quotes.append((m.get("text", ""), m.get("metadata", {}).get("source_id", "corpus")))
 
         # 3. Knowledge Graph Path Tracing
         graph_trace_paths = self._find_graph_paths(claim)
@@ -64,25 +63,37 @@ class ExplainabilityEngine:
         # 5. Check Cognitive Dissonance Tensions (Capability #2)
         dissonance_info = self._check_cognitive_dissonance(claim)
 
-        # 6. Quantify Stance-Aware Alignment & Confidence Score
+        # 6. Stance-aware alignment: only quotes that are lexically about the claim count as evidence.
+        #    Vector similarity alone (dense embeddings rank *something* first for any query) is not evidence.
+        alignment = self._assess_evidence_alignment(claim, [q for q, _ in candidate_quotes], dissonance_info)
+        status = alignment["status"]
+        relevant_idx = set(alignment.get("relevant_quote_indices", []))
+        supporting_quotes = [q for i, (q, _) in enumerate(candidate_quotes) if i in relevant_idx]
+        sources: List[str] = []
+        for i, (_, src) in enumerate(candidate_quotes):
+            if i in relevant_idx and src not in sources:
+                sources.append(src)
+        if status in ("UNSUPPORTED", "CONTESTED") and not supporting_quotes:
+            # Graph/topic hits without any on-topic primary quote are not evidence for the claim.
+            graph_trace_paths = graph_trace_paths if dissonance_info.get("has_dissonance_tension") else []
+            bertopic_themes = []
+
         quote_weight = min(1.0, len(supporting_quotes) / 3.0) * 0.5
         graph_weight = min(1.0, len(graph_trace_paths) / 2.0) * 0.3
         topic_weight = min(1.0, len(bertopic_themes) / 1.0) * 0.2
         base_score = quote_weight + graph_weight + topic_weight
 
-        alignment = self._assess_evidence_alignment(claim, supporting_quotes, dissonance_info)
-        status = alignment["status"]
-        if status == "UNSUPPORTED" and not graph_trace_paths and not bertopic_themes:
+        if status == "UNSUPPORTED":
             confidence_score = 0.0
         elif status == "CONTRADICTED_BY_CORPUS":
-            confidence_score = round(min(0.25, base_score * 0.30), 2)
+            confidence_score = round(min(0.15, base_score * 0.20), 2)
         elif status == "CONTESTED":
-            confidence_score = round(base_score * 0.55, 2)
+            confidence_score = round(min(0.45, base_score * 0.55), 2)
         elif status == "SUPPORTED":
             confidence_score = round(base_score, 2)
         else:
-            # TOPICAL_OVERLAP_ONLY: shared topic without clear directional polarity agreement
-            confidence_score = round(min(0.55, base_score), 2)
+            # TOPICAL_OVERLAP_ONLY: passages touch the topic but take no clear direction on the claim
+            confidence_score = round(min(0.30, base_score * 0.5), 2)
 
         src_label = ", ".join(sources) if sources else "analyzed corpus"
         if status == "CONTRADICTED_BY_CORPUS":
@@ -169,28 +180,52 @@ class ExplainabilityEngine:
                 "status": "CONTESTED" if dissonance_info.get("has_dissonance_tension") else "UNSUPPORTED",
                 "aligned_quotes_count": 0,
                 "contradicting_quotes_count": 0,
+                "relevant_quote_indices": [],
             }
 
-        claim_pol = self._detect_stance_polarity(claim)
-        claim_topics = {
-            w for w in re.findall(r"\b[a-zA-ZçğıöşüÇĞİÖŞÜ]{4,}\b", claim.lower())
-            if w not in {"target", "about", "never", "reject", "rejects", "support", "supports", "accept", "accepts"}
-        }
+        target_words = re.findall(r"[^\W_]{3,}", (self.target_name or "").replace("İ", "i").lower())
+        claim_prof = analyze_stance(claim, ignore_terms=target_words)
+        if not claim_prof.content:
+            return {
+                "status": "UNSUPPORTED",
+                "aligned_quotes_count": 0,
+                "contradicting_quotes_count": 0,
+                "relevant_quote_indices": [],
+            }
+        min_shared = 1 if len(claim_prof.content) <= 2 else 2
 
         aligned = 0
         contradicting = 0
-        for q in supporting_quotes:
-            q_low = q.lower()
-            if claim_topics and not any(t in q_low for t in claim_topics):
+        topical = 0
+        relevant_idx: List[int] = []
+        for idx, q in enumerate(supporting_quotes):
+            verdict = None
+            for sent in re.split(r"(?<=[.!?;])\s+|\n+", q or ""):
+                if len(sent.strip()) < 8:
+                    continue
+                s_prof = analyze_stance(sent, ignore_terms=target_words)
+                if not (claim_prof.content & s_prof.content):
+                    continue
+                if stance_contradicts(claim_prof, s_prof, min_shared=min_shared, min_ratio=0.34):
+                    verdict = "contradicting"
+                    break
+                if stance_agrees(claim_prof, s_prof, min_shared=min_shared, min_ratio=0.34):
+                    verdict = "aligned"
+                elif verdict is None:
+                    verdict = "topical"
+            if verdict is None:
                 continue
-            q_pol = self._detect_stance_polarity(q)
-            if claim_pol != 0 and q_pol != 0:
-                if claim_pol == q_pol:
-                    aligned += 1
-                else:
-                    contradicting += 1
+            relevant_idx.append(idx)
+            if verdict == "contradicting":
+                contradicting += 1
+            elif verdict == "aligned":
+                aligned += 1
+            else:
+                topical += 1
 
-        if contradicting > aligned:
+        if not relevant_idx:
+            status = "CONTESTED" if dissonance_info.get("has_dissonance_tension") else "UNSUPPORTED"
+        elif contradicting > aligned:
             status = "CONTRADICTED_BY_CORPUS"
         elif dissonance_info.get("has_dissonance_tension") or (contradicting > 0 and aligned > 0):
             status = "CONTESTED"
@@ -203,6 +238,7 @@ class ExplainabilityEngine:
             "status": status,
             "aligned_quotes_count": aligned,
             "contradicting_quotes_count": contradicting,
+            "relevant_quote_indices": relevant_idx,
         }
 
     def _check_cognitive_dissonance(self, claim: str) -> Dict[str, Any]:

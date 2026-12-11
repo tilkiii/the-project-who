@@ -169,9 +169,18 @@ def test_academic_researcher_canonical_exports():
     assert callable(inv_fisher_z)
 
 
-def test_research_topic_and_literature_review(tmp_path: Path):
-    """Test topic-based academic literature retrieval and review synthesis."""
+def test_research_topic_and_literature_review(tmp_path: Path, monkeypatch):
+    """Test topic-based academic literature retrieval and review synthesis (network mocked)."""
     agent = AutonomousAcademicResearcher(output_dir=tmp_path, profiles_dir=tmp_path / "profiles")
+    monkeypatch.setattr(agent, "query_arxiv", lambda q, max_results=3: [{
+        "title": "Epistemic Calibration in Expert Forecasts",
+        "authors": ["A. Author"],
+        "year": "2024",
+        "doi": "arXiv:2401.00001",
+        "doi_or_url": "https://arxiv.org/abs/2401.00001",
+        "abstract": "We study epistemic calibration of expert forecasts.",
+        "repository": "arXiv",
+    }])
     res = agent.research_topic("epistemic calibration", sources=["arxiv"], limit=1)
 
     assert "papers" in res
@@ -201,12 +210,22 @@ def test_ingest_academic_corpus(tmp_path: Path):
     assert "Quantum Game Theory" in p.read_text(encoding="utf-8")
 
 
-def test_cli_research_command():
-    """Verify who research CLI subcommand execution."""
+def test_cli_research_command(monkeypatch):
+    """Verify who research CLI subcommand execution (network mocked)."""
     from typer.testing import CliRunner
 
     from who.cli import app
+    from who.learn.autonomous_researcher import AutonomousAcademicResearcher
 
+    monkeypatch.setattr(AutonomousAcademicResearcher, "query_arxiv", lambda self, q, max_results=3: [{
+        "title": "Epistemic Humility and Belief Revision",
+        "authors": ["B. Author"],
+        "year": "2023",
+        "doi": "arXiv:2301.00002",
+        "doi_or_url": "https://arxiv.org/abs/2301.00002",
+        "abstract": "Epistemic humility predicts belief revision.",
+        "repository": "arXiv",
+    }])
     runner = CliRunner()
     result = runner.invoke(app, ["research", "--topic", "epistemic humility", "--limit", "1", "--sources", "arxiv"])
     assert result.exit_code == 0

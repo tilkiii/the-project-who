@@ -8,6 +8,7 @@ import typer
 from rich.panel import Panel
 from rich.table import Table
 
+from who.cli.commands.common import resolve_existing_target
 from who.utils.logger import console, print_banner
 from who.vault.social_graph import SocialGraphAnalyzer
 
@@ -18,10 +19,12 @@ def network(
 ) -> None:
     """Perform multi-target entity resolution, detect bridge broker nodes, and build social graphs."""
     print_banner()
-    t_list = [t.strip() for t in targets.split(",") if t.strip()]
+    t_list = list(dict.fromkeys(t.strip() for t in targets.split(",") if t.strip()))
     if len(t_list) < 2:
-        console.print("[bold red]Error:[/bold red] Social network analysis requires at least 2 targets to map shared ties.")
+        console.print("[bold red]Error:[/bold red] Social network analysis requires at least 2 distinct targets to map shared ties.")
         raise typer.Exit(1)
+    for t_name in t_list:
+        resolve_existing_target(t_name)
 
     console.print(f"[bold green]Constructing Unified Social Network Graph for:[/bold green] [bold cyan]{' & '.join(t_list)}[/bold cyan]\n")
 

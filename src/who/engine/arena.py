@@ -47,6 +47,12 @@ class SwarmArena:
         """Load character.json, mindset summary, features.json, and graph physics for all participants."""
         for name in self.participant_names:
             dirs = settings.get_target_dirs(name, create=False)
+            has_profile = dirs.base_dir.exists() and any(
+                p.is_file() for sub in (dirs.raw_data_dir, dirs.vault_dir) if sub.exists() for p in sub.rglob("*")
+            )
+            if not has_profile:
+                # Zero-Substitution: never invent a debate voice for a participant without a profile.
+                raise ValueError(f"Target profile '{name}' not found; cannot add it to the arena.")
             char_file = dirs.vault_dir / "character.json"
             mindset_file = dirs.vault_dir / "mindset_summary.md"
             features_file = dirs.learned_skills_dir / "features.json"

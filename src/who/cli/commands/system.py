@@ -12,7 +12,7 @@ import typer
 from rich.panel import Panel
 from rich.table import Table
 
-from who.config import ProfileSlugCollisionError, settings
+from who.config import ProfileSlugCollisionError, _is_tracked_demo_profile, settings
 from who.providers.manager import provider_manager
 from who.utils.logger import console, print_banner
 from who.utils.text_cleaner import sanitize_slug
@@ -211,6 +211,13 @@ def purge(
         console.print(f"[bold red]Error:[/bold red] {exc}")
         raise typer.Exit(1)
 
+    if _is_tracked_demo_profile(resolved_target.name, resolved_target / "raw_data"):
+        console.print(
+            "[bold red]Error:[/bold red] Refusing to purge the tracked read-only 'Target X' demo profile. "
+            "Set WHO_ALLOW_DEMO_WRITE=1 if you really want to delete it."
+        )
+        raise typer.Exit(1)
+
     if not force:
         confirm = typer.confirm(f"Are you sure you want to PERMANENTLY purge profile '{resolved_target.name}'? This cannot be undone.")
         if not confirm:
@@ -303,7 +310,7 @@ def doctor() -> None:
     # 2. AI Provider & Credentials
     active_prov = provider_manager.detect_active_provider()
     if active_prov.is_available() and active_prov.provider_id != "offline":
-        table.add_row("LLM Inference Provider", "[bold green]✔ ACTIVE[/bold green]", f"{active_prov.display_name} (API key verified)")
+        table.add_row("LLM Inference Provider", "[bold green]✔ ACTIVE[/bold green]", f"{active_prov.display_name} (API key configured; not verified by doctor, a failing key falls back to offline mode)")
     elif active_prov.provider_id == "offline":
         table.add_row(
             "LLM Inference Provider",

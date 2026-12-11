@@ -60,6 +60,8 @@ def print_probabilistic_claim(
     sources: List[str],
     quotes: List[str],
     graph_path: Optional[List[str]] = None,
+    status: Optional[str] = None,
+    statement: Optional[str] = None,
 ) -> None:
     """
     Format and display a behavioral finding with strict epistemological rigor:
@@ -75,11 +77,28 @@ def print_probabilistic_claim(
     table.add_column("Field", style="bold white", width=18)
     table.add_column("Details", style="white")
 
-    table.add_row("Observed Pattern", f"The data suggests a plausible alignment with: [italic]{claim}[/italic]")
+    status_labels = {
+        "SUPPORTED": ("[green]SUPPORTED[/green]", "The data suggests a plausible alignment with"),
+        "TOPICAL_OVERLAP_ONLY": (
+            "[yellow]TOPICAL OVERLAP ONLY[/yellow]",
+            "Passages touch the topic but take no clear stance on",
+        ),
+        "CONTESTED": ("[yellow]CONTESTED[/yellow]", "The evidence is mixed regarding"),
+        "CONTRADICTED_BY_CORPUS": ("[red]CONTRADICTED BY CORPUS[/red]", "The subject's own statements conflict with"),
+        "UNSUPPORTED": ("[red]UNSUPPORTED[/red]", "No supporting evidence in the analyzed corpus for"),
+    }
+    if status is None:
+        table.add_row("Observed Pattern", f"The data suggests a plausible alignment with: [italic]{claim}[/italic]")
+    else:
+        label, lead = status_labels.get(status, (status, "Evidence assessment for"))
+        table.add_row("Evidence Status", label)
+        table.add_row("Observed Pattern", f"{lead}: [italic]{claim}[/italic]")
     table.add_row(
         "Confidence Score",
         f"[{color}]{score_pct}%[/{color}] (Derived from {len(quotes)} primary quotes and {len(sources)} verified sources)",
     )
+    if statement:
+        table.add_row("Assessment", statement)
 
     if sources:
         table.add_row("Evidence Sources", "\n".join(f"• Based on observed evidence from {s}" for s in sources))

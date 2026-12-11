@@ -26,7 +26,7 @@ You give `who??` texts a person wrote or said: articles, interview transcripts, 
 
 Everything is stored on your machine in `profiles/<name>/`. You can use it from the command line, from Python, or as an MCP server for Claude Desktop, Claude Code, Cursor and other agents.
 
-**What it is not:** it is not a mind reader, a clinical assessment, or a surveillance tool. It only knows what is in the texts you give it, and its outputs are probabilistic summaries of those texts, not predictions about a real person.
+**What it is not:** who?? builds a character analysis from a person's own texts and from cognitive-science literature, and uses it to predict how they would respond. Every prediction is grounded in their own words, but none is certain. It is not a mind reader, not a clinical diagnosis tool, and not a surveillance tool.
 
 ## A real example
 
@@ -37,27 +37,25 @@ The output below is a real run of the tool on that demo profile, in offline mode
 ```console
 $ who-twin explain --target "Target X" --claim "Prioritizes empirical verification"
 
-                                  Probabilistic Behavioral Finding
-┌────────────────────┬─────────────────────────────────────────────────────────────────────────────┐
-│ Observed Pattern   │ The data suggests a plausible alignment with: Prioritizes empirical         │
-│                    │ verification                                                                │
-│ Confidence Score   │ 50% (Derived from 3 primary quotes and 1 verified sources)                  │
-│ Evidence Sources   │ • Based on observed evidence from systems_doctrine.md                       │
-│ Primary Quotes     │   "Strategic trust is never granted on rhetoric or goodwill; I require      │
-│                    │ empirical verification, transparent audit checkpoints, and symmetric        │
-│                    │ skin-in-the-game commitments before endorsing any institutional or          │
-│                    │ technical proposal. Theoretical assertions without empirical grounding or   │
-│                    │ probabilistic bounds are rejected until expected utility and failure modes  │
-│                    │ are quantified."                                                            │
-│                    │   "Uncertainty is not an excuse for speculation; it is an obligation to     │
-│                    │ apply Bayesian updating to our priors."                                     │
-│                    │   "Systems and negotiations must align incentives so that dominant          │
-│                    │ strategies converge toward verifiable cooperation rather than opaque        │
-│                    │ rent-seeking."                                                              │
-└────────────────────┴─────────────────────────────────────────────────────────────────────────────┘
+                                   Probabilistic Behavioral Finding
+┌────────────────────┬────────────────────────────────────────────────────────────────────────────────┐
+│ Evidence Status    │ SUPPORTED                                                                      │
+│ Observed Pattern   │ The data suggests a plausible alignment with: Prioritizes empirical            │
+│                    │ verification                                                                   │
+│ Confidence Score   │ 17% (Derived from 1 primary quotes and 1 verified sources)                     │
+│ Assessment         │ Based on observed evidence from systems_doctrine.md, the data suggests a       │
+│                    │ plausible alignment with Prioritizes empirical verification. Confidence Score: │
+│                    │ 17% (Derived from 1 supporting primary quotes).                                │
+│ Evidence Sources   │ • Based on observed evidence from systems_doctrine.md                          │
+│ Primary Quotes     │   "Strategic trust is never granted on rhetoric or goodwill; I require         │
+│                    │ empirical verification, transparent audit checkpoints, and symmetric           │
+│                    │ skin-in-the-game commitments before endorsing any institutional or technical   │
+│                    │ proposal. Theoretical assertions without empirical grounding or probabilistic  │
+│                    │ bounds are rejected until expected utility and failure modes are quantified."  │
+└────────────────────┴────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-The quotes are copied word for word from the source document. The 50% is deliberately modest: the demo corpus is one page long, and in offline mode the matcher can confirm that the passages are on topic but not how strongly they agree. With an AI provider and a larger corpus, the tool can say more, and it says how much evidence it had.
+The quote is copied word for word from the source document. *Evidence Status* says whether the subject's own words support the claim, contradict it, or do not address it; only sentences that actually support the claim count as evidence, so on-topic passages that merely share vocabulary are not listed. The 17% is deliberately modest: the demo corpus is one page long and offline mode uses a lexical matcher. A claim the corpus does not address (for example "Enjoys baking sourdough bread") is reported as UNSUPPORTED with 0%, and one it contradicts ("Trusts proposals based on goodwill and rhetoric alone") as CONTRADICTED BY CORPUS. With an AI provider and a larger corpus, the tool can say more, and it says how much evidence it had.
 
 ## Install
 

@@ -169,6 +169,9 @@ def test_default_output_dirs_respect_settings_profiles_dir(tmp_path: Path):
     assert sga.output_dir == settings.profiles_dir / "social_graphs"
     assert arena.output_dir == settings.profiles_dir / "arena_debates"
 
+    for name in ("Target A", "Target B"):
+        d = settings.get_target_dirs(name)
+        (d.raw_data_dir / "doc.md").write_text(f"{name} values transparent governance.", encoding="utf-8")
     res_net = runner.invoke(app, ["network", "--targets", "Target A, Target B", "--no-html"])
     assert res_net.exit_code == 0
     assert list((settings.profiles_dir / "social_graphs").glob("*.html")) == []
@@ -183,8 +186,10 @@ def test_no_placeholder_fabrication_across_harvest_and_mindset(tmp_path: Path, m
     assert not (empty_dirs.raw_data_dir / "baseline_overview.md").exists()
 
     # 2. monitor without --simulate-feed and without sources must not write alerts
+    # (1.5.1: a monitor run for a profile that does not exist now fails cleanly instead of inventing one)
     res_m = runner.invoke(app, ["monitor", "--target", "EmptyMonitorTarget"])
-    assert res_m.exit_code == 0
+    assert res_m.exit_code == 1
+    assert "not found" in res_m.output
     mon_dirs = settings.get_target_dirs("EmptyMonitorTarget", create=False)
     assert not (mon_dirs.vault_dir / "monitoring_alerts.json").exists()
 
@@ -275,12 +280,14 @@ def test_read_only_operations_do_not_create_empty_profile_dirs():
     _ = twin.get_knowledge_graph()
     assert not expected_dir.exists()
 
+    # 1.5.1: read commands on an unknown target fail cleanly (exit 1) instead of answering for an empty persona
     res_ask = runner.invoke(app, ["ask", "--target", ghost, "--prompt", "Any stance?"])
-    assert res_ask.exit_code == 0
+    assert res_ask.exit_code == 1
+    assert "not found" in res_ask.output
     assert not expected_dir.exists()
 
     res_exp = runner.invoke(app, ["explain", "--target", ghost, "--claim", "Any stance"])
-    assert res_exp.exit_code == 0
+    assert res_exp.exit_code == 1
     assert not expected_dir.exists()
 
 

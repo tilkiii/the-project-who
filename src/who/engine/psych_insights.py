@@ -7,8 +7,9 @@ Incorporates Cognitive Chronomics, Graph-Driven Cognitive Dissonance, and Episte
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List, Tuple
 
 from who.config import call_llm
 from who.harvest.social_context_ingestor import load_cultural_signals
@@ -153,8 +154,13 @@ class PsychInsights:
             concepts_str = " and ".join(first_c.get("concepts", [])[:2])
             dissonance_pct = int(first_c.get("mean_dissonance_score", 0.75) * 100)
             dissonance_stmt = f"Cognitive Dissonance Cluster: Conflicting belief pattern detected between [{concepts_str}] at {dissonance_pct}% likelihood."
-        elif not graph_metrics_file.exists() or not dissonance:
+        elif not graph_metrics_file.exists():
             dissonance_stmt = "Cognitive Dissonance Cluster: Not yet computed (run 'who-twin build-vault' to build knowledge graph)."
+        elif not dissonance:
+            dissonance_stmt = (
+                "Cognitive Dissonance Cluster: Not computed for this knowledge graph (legacy graph_metrics.json "
+                "without dissonance analysis; rebuild with 'who-twin build-vault' to compute it)."
+            )
         else:
             dissonance_stmt = dissonance.get(
                 "probabilistic_statement",
@@ -181,7 +187,10 @@ class PsychInsights:
         system_prompt = (
             f"You are the Scientific Behavioral Intelligence Engine for {self.target_name}.\n"
             "STRICT EPISTEMIC STANDARD:\n"
-            "- Ground every claim in: 1) Primary target quotes, and 2) Cited peer-reviewed literature.\n"
+            "- Ground every claim in: 1) Primary target quotes, and 2) ONLY the literature and weights listed in the prompt.\n"
+            "- NEVER cite a paper, author, year, journal, DOI or URL that is not listed verbatim in the prompt.\n"
+            "- NEVER state a statistic (correlation r, p-value, sample size N, effect size) unless that exact value is listed in the prompt.\n"
+            "- If no literature or weights are listed, write 'No retrieved literature is available for this profile.' instead of filling the gap from memory.\n"
             "- Never assert deterministic psychological profiles.\n"
             "- Use: 'Based on observed evidence...', 'The data suggests a plausible alignment with...'\n"
             "- Assign quantified confidence scores to each observed pattern.\n"
@@ -207,13 +216,13 @@ class PsychInsights:
             f"RETRIEVED SCIENTIFIC LITERATURE:\n{json.dumps(literature[:4])}\n\n"
             "Generate a structured Behavioral Science Report containing:\n"
             "1. Cognitive Architecture & Reasoning Stance (with primary quote citations)\n"
-            "2. Academic Literature Mapping & Autonomous Agent Calibration (cite explicit DOIs/URLs, correlation coefficients r, and include 'Agent Scientific Reasoning Note' verbatim)\n"
+            "2. Academic Literature Mapping & Autonomous Agent Calibration (cite only the DOIs/URLs listed above; report an r value only if it is listed above; include any 'Agent Scientific Reasoning Note' verbatim)\n"
             "3. Cognitive Chronomics & Circadian Epistemic Drift Analysis\n"
             "4. Graph-Driven Cognitive Dissonance Tensions\n"
             "5. Epistemic Manipulation & Rhetorical Dogmatism Assessment\n"
             "6. Stress & Decision Heuristics\n"
             "7. Epistemic Confidence Summary (%)\n\n"
-            "Include the canonical statements explicitly under sections 3, 4, and 5."
+            "Include the canonical statements verbatim under sections 3, 4, and 5 (they already start with their own label; do not repeat the label)."
         )
 
         try:
@@ -230,6 +239,10 @@ class PsychInsights:
                 f"## 4. Graph-Driven Cognitive Dissonance Tensions\n- {dissonance_stmt}\n\n"
                 f"## 5. Epistemic Manipulation & Rhetorical Dogmatism Assessment\n- {manipulation_stmt}\n"
             )
+
+        report_content, removed_items = _strip_unverified_scholarship(report_content, agent_reasoning_items, literature)
+        if removed_items:
+            logger.warning(f"Removed {removed_items} unverified statistic(s)/citation(s) from the generated report.")
 
         # Guarantee inclusion of canonical statements and academic agent notes in final markdown
         academic_segment = ""
@@ -322,4 +335,60 @@ class PsychInsights:
             },
             "evidence_status": evidence_status,
             "confidence_score": report_confidence,
+            "unverified_items_removed": removed_items,
         }
+
+
+_R_VALUE_RE = re.compile(r"\$?\s*\br\s*=\s*\$?\s*(-?\d*\.\d+)\s*\$?")
+_DOI_RE = re.compile(r"\b10\.\d{4,9}/[^\s\)\]\"'>,;]+", re.IGNORECASE)
+
+
+def _strip_unverified_scholarship(
+    text: str,
+    weight_items: List[Dict[str, Any]],
+    literature: List[Dict[str, Any]],
+) -> Tuple[str, int]:
+    """
+    Remove correlation coefficients and DOIs that do not come from retrieved literature / calibrated weights.
+    The report may only repeat statistics and citations the research pipeline actually retrieved.
+    """
+    allowed_r = set()
+    allowed_doi = set()
+    for it in weight_items:
+        if isinstance(it.get("r"), (int, float)):
+            allowed_r.add(round(float(it["r"]), 2))
+        for key in ("doi", "doi_url"):
+            for m in _DOI_RE.findall(str(it.get(key) or "")):
+                allowed_doi.add(m.lower().rstrip("."))
+    for lit in literature:
+        blob = json.dumps(lit, ensure_ascii=False)
+        for m in _DOI_RE.findall(blob):
+            allowed_doi.add(m.lower().rstrip("."))
+        for key in ("correlation_coefficient_r", "r", "effect_size_r"):
+            val = lit.get(key) if isinstance(lit, dict) else None
+            if isinstance(val, (int, float)):
+                allowed_r.add(round(float(val), 2))
+
+    removed = 0
+
+    def _r_sub(m: "re.Match[str]") -> str:
+        nonlocal removed
+        try:
+            val = round(float(m.group(1)), 2)
+        except ValueError:
+            return m.group(0)
+        if val in allowed_r:
+            return m.group(0)
+        removed += 1
+        return "[unverified statistic removed]"
+
+    def _doi_sub(m: "re.Match[str]") -> str:
+        nonlocal removed
+        if m.group(0).lower().rstrip(".") in allowed_doi:
+            return m.group(0)
+        removed += 1
+        return "[unverified citation removed]"
+
+    text = _R_VALUE_RE.sub(_r_sub, text)
+    text = _DOI_RE.sub(_doi_sub, text)
+    return text, removed

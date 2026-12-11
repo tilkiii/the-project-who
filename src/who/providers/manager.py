@@ -126,6 +126,15 @@ class ProviderManager:
     def register(self, provider: BaseLLMProvider) -> None:
         self.providers[provider.provider_id] = provider
 
+    _warned_messages: set = set()
+
+    def _warn_once(self, message: str) -> None:
+        """Log a provider configuration warning only once per process (it is looked up many times per command)."""
+        if message in ProviderManager._warned_messages:
+            return
+        ProviderManager._warned_messages.add(message)
+        logger.warning(message)
+
     def detect_active_provider(self) -> BaseLLMProvider:
         """
         Detect and return the active provider based on environment keys or explicit override.
@@ -148,7 +157,12 @@ class ProviderManager:
             provider = self.providers[override]
             if provider.is_available():
                 return provider
-            logger.warning(f"Requested provider '{override}' is not fully configured (missing API key).")
+            self._warn_once(f"Requested provider '{override}' is not fully configured (missing API key).")
+        elif override:
+            self._warn_once(
+                f"Unknown provider '{override}' in WHO_PROVIDER/LLM_PROVIDER (valid: {', '.join(sorted(self.providers))}). "
+                "Ignoring it and auto-detecting a provider."
+            )
 
         # Standard priority check
         priority_order = [

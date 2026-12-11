@@ -225,8 +225,9 @@ class Simulator(SimulatorContextMixin, SimulatorScoringMixin):
             "evidence_ledger": referee_audit.get("evidence_ledger", []),
             "epistemic_qualification": (
                 "Corpus-conditioned scenario model (not a trained empirical behavioral predictor), evaluated "
-                "under explicit CAPS situational assumptions, a heuristic softmax temperature, and out-of-sample "
-                "Brier verification."
+                "under explicit CAPS situational assumptions and a heuristic softmax temperature. The scenario "
+                "itself is not out-of-sample verified; the confidence figure reuses the profile-level temporal "
+                "holdout check (a property of the corpus, not of this prediction)."
             ),
         }
 
@@ -704,6 +705,6 @@ class Simulator(SimulatorContextMixin, SimulatorScoringMixin):
             "epistemic_qualification": (
                 f"Corpus-conditioned scenario model (not a trained empirical behavioral predictor) across {iterations} "
                 f"Monte Carlo perturbations of hand-weighted heuristic action scores (softmax choice rule) conditioned on CAPS context [{active_ctx}], "
-                f"softmax sharpness β={beta}, concept-graph field h_i(x), and out-of-sample Brier verification."
+                f"softmax sharpness β={beta} and concept-graph field h_i(x). No out-of-sample verification is run for this scenario."
             ),
         }

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import os
+import re
 from typing import Any, Dict, List, Optional
 
 import httpx
@@ -16,6 +17,8 @@ from who.providers.base import BaseLLMProvider
 from who.utils.logger import get_logger
 
 logger = get_logger("who.providers.gemini")
+
+_KEY_PARAM_RE = re.compile(r"key=[^&\s'\"]+")
 
 # Fast, verified model priority list for generation and embeddings
 CANDIDATE_GENERATION_MODELS = [
@@ -109,6 +112,8 @@ class GeminiProvider(BaseLLMProvider):
             if m not in trial_models:
                 trial_models.append(m)
 
+        last_error: Optional[Exception] = None
+
         # 1. Try google-genai SDK with trial models
         if self._client is not None:
             from google.genai import types
@@ -130,6 +135,7 @@ class GeminiProvider(BaseLLMProvider):
                     if response and hasattr(response, "text") and response.text:
                         return response.text
                 except Exception as e:
+                    last_error = e
                     logger.debug(f"Gemini SDK generation with model '{target_model}' error: {e}")
 
         # 2. REST fallback
@@ -146,9 +152,18 @@ class GeminiProvider(BaseLLMProvider):
                 if out:
                     return out
             except Exception as e:
-                logger.debug(f"Gemini REST fallback with model '{target_model}' error: {e}")
+                last_error = e
+                safe_err = _KEY_PARAM_RE.sub("key=REDACTED", str(e))
+                logger.debug(f"Gemini REST fallback with model '{target_model}' error: {safe_err}")
 
-        raise RuntimeError("All Gemini candidate models failed to generate content.")
+        detail = ""
+        if last_error is not None:
+            # REST errors embed the request URL, which carries ?key=...; never surface the key.
+            err_text = _KEY_PARAM_RE.sub("key=REDACTED", str(last_error))
+            if api_key:
+                err_text = err_text.replace(api_key, "REDACTED")
+            detail = f" Last error: {type(last_error).__name__}: {err_text[:200]}"
+        raise RuntimeError(f"All Gemini candidate models failed to generate content.{detail}")
 
     def generate_with_image(
         self,

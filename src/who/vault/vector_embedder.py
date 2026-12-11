@@ -38,6 +38,8 @@ def _is_valid_chunk_record(rec: Any) -> bool:
 class VectorEmbedder:
     """Manages ChromaDB vector collections and semantic similarity search."""
 
+    _incompatible_warned: set = set()
+
     def __init__(self, target_name: str, chroma_dir: Optional[Path] = None, strict_backend: bool = False):
         self.target_name = target_name
         self.chroma_dir = chroma_dir
@@ -388,11 +390,16 @@ class VectorEmbedder:
             q_model = str(q_space.get("embedding_model") or "")
             if (idx_dim and idx_dim != q_dim) or (idx_model and q_model and idx_model != q_model and "mock" not in q_model.lower()):
                 self.last_search_status = "INDEX_INCOMPATIBLE"
-                logger.warning(
-                    f"Vector index incompatible with active embedding space "
-                    f"(index={idx_model or '?'} dim={idx_dim} vs active={q_model or '?'} dim={q_dim}). "
-                    "Rebuild vault or switch provider; falling back to lexical search."
-                )
+                warn_key = (str(self.chroma_dir) if getattr(self, "chroma_dir", None) else "", idx_model, idx_dim, q_model, q_dim)
+                if warn_key not in VectorEmbedder._incompatible_warned:
+                    VectorEmbedder._incompatible_warned.add(warn_key)
+                    logger.warning(
+                        f"Vector index incompatible with active embedding space "
+                        f"(index={idx_model or '?'} dim={idx_dim} vs active={q_model or '?'} dim={q_dim}). "
+                        "Falling back to lexical search. Rebuild the vault with the active provider "
+                        "(who-twin build-vault; the bundled read-only demo needs WHO_ALLOW_DEMO_WRITE=1 or a copy "
+                        "under another name) or switch provider."
+                    )
                 return []
 
         # 1. Query ChromaDB if active

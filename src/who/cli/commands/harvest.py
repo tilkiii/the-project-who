@@ -14,6 +14,7 @@ import typer
 from rich.panel import Panel
 from rich.table import Table
 
+from who.cli.commands.common import resolve_existing_target
 from who.config import ProfileSlugCollisionError, settings
 from who.harvest.academic_harvester import AcademicHarvester
 from who.harvest.account_registry import AccountRegistry
@@ -442,11 +443,9 @@ def monitor(
 ) -> None:
     """Scan live external feeds and detect real-time circadian, dogmatic, or cognitive anomalies."""
     print_banner()
-    dirs = settings.get_target_dirs(target, create=False)
     url_list = [u.strip() for u in sources.split(",") if u.strip()] if sources else []
-    if drift and not dirs.base_dir.exists() and not url_list:
-        console.print(f"[bold red]Error:[/bold red] Target profile '{target}' not found. Run [cyan]who-twin harvest[/cyan] or provide --sources.")
-        raise typer.Exit(1)
+    # Without explicit --sources there is nothing to monitor unless the profile already exists.
+    dirs = settings.get_target_dirs(target, create=False) if url_list else resolve_existing_target(target)
     if url_list or simulate_feed:
         dirs.ensure_exists()
 
@@ -600,7 +599,8 @@ def link_account(
 
     console.print(
         Panel(
-            f"[bold green]✔ Linked Verified Account[/bold green]\n"
+            f"[bold green]✔ Account registered[/bold green] [dim](ownership is not verified automatically; "
+            f"link only accounts you know belong to {target})[/dim]\n"
             f"[bold white]Account ID:[/bold white] [cyan]{rec['account_id']}[/cyan]\n"
             f"[bold white]Platform:[/bold white]   {rec['platform']}\n"
             f"[bold white]URL/Handle:[/bold white] {rec['url']} ({rec.get('handle') or 'no handle'})\n"
@@ -618,7 +618,7 @@ def accounts(
     """List verified linked accounts registered for a target."""
     print_banner()
     try:
-        dirs = settings.get_target_dirs(target, create=False)
+        dirs = resolve_existing_target(target)
     except ProfileSlugCollisionError as exc:
         console.print(f"[bold red]Error:[/bold red] {exc}")
         raise typer.Exit(1)
@@ -682,7 +682,18 @@ def sync_accounts(
     ingested_records: List[dict] = []
     for acc in selected_accounts:
         recs = hub.sync_linked_account(acc, max_items=max_items)
-        ingested_records.extend(r for r in recs if r.get("status") in ("OK", "active"))
+        ok_recs = [r for r in recs if r.get("status") in ("OK", "active")]
+        ingested_records.extend(ok_recs)
+        if not ok_recs:
+            reasons = sorted({
+                str(r.get("error") or r.get("reason") or r.get("status"))
+                for r in recs
+                if r.get("status") not in ("OK", "active")
+            })
+            detail = f": {'; '.join(reasons)[:200]}" if reasons else " (no items returned; platform may be unsupported or the feed empty)"
+            console.print(
+                f"[yellow]⚠ {acc.get('account_id')} ({acc.get('platform')}, {acc.get('url')}): 0 items ingested{detail}[/yellow]"
+            )
 
     if export_path:
         e_path = Path(export_path)
@@ -719,7 +730,7 @@ def sources(
     """List all tracked corpus and cultural-signal sources in the target's provenance manifest."""
     print_banner()
     try:
-        dirs = settings.get_target_dirs(target, create=False)
+        dirs = resolve_existing_target(target)
     except ProfileSlugCollisionError as exc:
         console.print(f"[bold red]Error:[/bold red] {exc}")
         raise typer.Exit(1)
@@ -766,19 +777,36 @@ def revoke_source(
         if not dirs.base_dir.exists():
             console.print(f"[bold red]Error:[/bold red] Profile '{target}' does not exist.")
             raise typer.Exit(1)
+        account_unlinked = False
         if account_id:
             reg = AccountRegistry(target, dirs)
             acc = reg.get_account(account_id)
             if acc and acc.get("status") == "active":
                 reg.unlink_account(acc["account_id"], reason="revoked_via_cli")
                 account_id = acc["account_id"]
-        receipt = SourceLifecycleManager(target, dirs).revoke_and_rebuild(
-            source_id=source_id,
-            account_id=account_id,
-            file_name=file_name,
-            source_url=url,
-            rebuild=rebuild,
-        )
+                account_unlinked = True
+        try:
+            receipt = SourceLifecycleManager(target, dirs).revoke_and_rebuild(
+                source_id=source_id,
+                account_id=account_id,
+                file_name=file_name,
+                source_url=url,
+                rebuild=rebuild,
+            )
+        except ValueError as exc:
+            only_account_selector = account_id and not (source_id or file_name or url)
+            if account_unlinked and only_account_selector and "No active source matched" in str(exc):
+                # The account itself was revoked; it simply had no ingested sources to remove.
+                console.print(
+                    Panel(
+                        f"[bold green]✔ Linked account {account_id} revoked.[/bold green]\n"
+                        "It had no ingested sources, so no corpus files were deleted and no rebuild was needed.",
+                        title=f"Source Lifecycle: {target}",
+                        border_style="green",
+                    )
+                )
+                return
+            raise
     except (ProfileSlugCollisionError, ValueError) as exc:
         console.print(f"[bold red]Error:[/bold red] {exc}")
         raise typer.Exit(1)

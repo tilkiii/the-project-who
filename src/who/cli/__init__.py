@@ -9,6 +9,7 @@ from typing import Optional
 import typer
 
 from who import __version__
+from who.cli.commands.common import clean_errors
 
 # Subcommand implementations
 from who.cli.commands.harvest import (
@@ -75,42 +76,42 @@ def main_callback(
 
 
 # Register Harvest & OSINT Commands
-app.command(name="harvest")(harvest)
-app.command(name="hunt")(hunt)
-app.command(name="monitor")(monitor)
-app.command(name="link-account")(link_account)
-app.command(name="accounts")(accounts)
-app.command(name="sync-accounts")(sync_accounts)
-app.command(name="sources")(sources)
-app.command(name="revoke-source")(revoke_source)
+app.command(name="harvest")(clean_errors(harvest))
+app.command(name="hunt")(clean_errors(hunt))
+app.command(name="monitor")(clean_errors(monitor))
+app.command(name="link-account")(clean_errors(link_account))
+app.command(name="accounts")(clean_errors(accounts))
+app.command(name="sync-accounts")(clean_errors(sync_accounts))
+app.command(name="sources")(clean_errors(sources))
+app.command(name="revoke-source")(clean_errors(revoke_source))
 
 # Register Vault & Autonomous Learning Commands
-app.command(name="learn")(learn)
-app.command(name="topics")(topics)
-app.command(name="research")(research)
-app.command(name="build-vault")(build_vault)
-app.command(name="graph")(graph)
-app.command(name="graph-export")(graph_export)
+app.command(name="learn")(clean_errors(learn))
+app.command(name="topics")(clean_errors(topics))
+app.command(name="research")(clean_errors(research))
+app.command(name="build-vault")(clean_errors(build_vault))
+app.command(name="graph")(clean_errors(graph))
+app.command(name="graph-export")(clean_errors(graph_export))
 
 # Register Digital Twin & Reasoning Commands
-app.command(name="evaluate-profile")(evaluate_profile)
-app.command(name="explain")(explain)
-app.command(name="psych-insights")(psych_insights)
-app.command(name="ask")(ask)
-app.command(name="simulate")(simulate)
-app.command(name="compose")(compose)
-app.command(name="chat")(chat)
-app.command(name="arena")(arena)
+app.command(name="evaluate-profile")(clean_errors(evaluate_profile))
+app.command(name="explain")(clean_errors(explain))
+app.command(name="psych-insights")(clean_errors(psych_insights))
+app.command(name="ask")(clean_errors(ask))
+app.command(name="simulate")(clean_errors(simulate))
+app.command(name="compose")(clean_errors(compose))
+app.command(name="chat")(clean_errors(chat))
+app.command(name="arena")(clean_errors(arena))
 
 # Register Social Network Commands
-app.command(name="network")(network)
+app.command(name="network")(clean_errors(network))
 
 # Register System & MCP Server Commands
-app.command(name="providers")(providers)
-app.command(name="targets")(targets)
-app.command(name="purge")(purge)
-app.command(name="mcp")(mcp)
-app.command(name="doctor")(doctor)
+app.command(name="providers")(clean_errors(providers))
+app.command(name="targets")(clean_errors(targets))
+app.command(name="purge")(clean_errors(purge))
+app.command(name="mcp")(clean_errors(mcp))
+app.command(name="doctor")(clean_errors(doctor))
 
 
 def main() -> None:

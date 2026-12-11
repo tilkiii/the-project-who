@@ -26,15 +26,19 @@ def main():
         ingest=False,
     )
 
+    # Status is COMPLETED, PARTIAL (some repositories failed), NO_RESULTS or FAILED.
+    # Failed repositories are listed instead of being replaced by placeholder papers.
     print(f"\nStatus: {results.get('status')}")
     print(f"Papers Found: {results.get('total_papers_found', 0)}")
+    for err in results.get("source_errors", []):
+        print(f"  Repository error: {err}")
 
     for i, paper in enumerate(results.get("papers", []), 1):
         authors = ", ".join(paper.get("authors", [])[:3]) or "N/A"
         print(f"\n[{i}] {paper.get('title')}")
         print(f"    Authors: {authors}")
-        print(f"    Source: {paper.get('source')} | Evidence Tier: {paper.get('evidence_type', 'N/A')} | URL: {paper.get('url')}")
-        summary = paper.get('summary', '').strip().replace('\n', ' ')
+        print(f"    Source: {paper.get('repository')} | Evidence Tier: {paper.get('evidence_type', 'N/A')} | URL: {paper.get('doi_or_url')}")
+        summary = (paper.get('abstract') or '').strip().replace('\n', ' ')
         print(f"    Abstract: {summary[:200]}...")
 
 

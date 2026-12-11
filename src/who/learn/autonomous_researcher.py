@@ -451,6 +451,7 @@ class AutonomousAcademicResearcher(LiteratureSourcesMixin, MetricExtractionMixin
 
         sources_normalized = [s.strip().lower() for s in sources]
         discovered_papers: List[Dict[str, Any]] = []
+        self.source_errors = []
 
         repo_calls = []
         if "arxiv" in sources_normalized:
@@ -469,7 +470,7 @@ class AutonomousAcademicResearcher(LiteratureSourcesMixin, MetricExtractionMixin
                     try:
                         discovered_papers.extend(fut.result() or [])
                     except Exception as exc:
-                        logger.debug(f"Topic repository query failed: {exc}")
+                        self._note_source_error("repository", exc)
         elif repo_calls:
             discovered_papers.extend(repo_calls[0]() or [])
 
@@ -482,9 +483,28 @@ class AutonomousAcademicResearcher(LiteratureSourcesMixin, MetricExtractionMixin
                 seen_titles.add(clean_title)
                 deduped_papers.append(p)
 
-        # Fallback to benchmark literature if online queries yielded sparse results
+        source_errors = list(dict.fromkeys(getattr(self, "source_errors", []) or []))
         if not deduped_papers:
-            deduped_papers.extend(self._canonical_psychological_benchmarks())
+            # Never substitute hard-coded reference papers for a failed or empty search: report it honestly.
+            status = "FAILED" if source_errors else "NO_RESULTS"
+            return {
+                "status": status,
+                "topic": topic,
+                "total_papers": 0,
+                "total_papers_found": 0,
+                "papers": [],
+                "statistical_findings": [],
+                "source_errors": source_errors,
+                "literature_review_markdown": (
+                    f"# Literature search: {topic}\n\n"
+                    + (
+                        "No papers could be retrieved. Repository errors:\n" + "\n".join(f"- {e}" for e in source_errors)
+                        if source_errors
+                        else "The queried repositories returned no papers for this topic."
+                    )
+                    + "\n"
+                ),
+            }
 
         # Extract statistical metrics
         synthetic_anomalies = [{
@@ -513,12 +533,13 @@ class AutonomousAcademicResearcher(LiteratureSourcesMixin, MetricExtractionMixin
         review_md = self.generate_literature_review(topic, deduped_papers, findings)
 
         return {
-            "status": "COMPLETED",
+            "status": "COMPLETED" if not source_errors else "PARTIAL",
             "topic": topic,
             "total_papers": len(deduped_papers),
             "total_papers_found": len(deduped_papers),
             "papers": deduped_papers,
             "statistical_findings": findings,
+            "source_errors": source_errors,
             "literature_review_markdown": review_md,
         }
 
@@ -595,10 +616,15 @@ class AutonomousAcademicResearcher(LiteratureSourcesMixin, MetricExtractionMixin
         self,
         target_name: str,
         papers: List[Dict[str, Any]],
+        query: Optional[str] = None,
     ) -> List[str]:
         """
-        Ingest retrieved academic papers and abstracts into the target's raw_data corpus,
-        ensuring they become an integral part of the Knowledge Graph and Vector Memory.
+        Ingest retrieved academic papers into the target's raw_data folder as third-party
+        bibliographic context (never as the target's own speech).
+
+        Each file carries `who_provenance` front matter (authorship third_party,
+        speaker BIBLIOGRAPHIC_CONTEXT) and is registered in vault/source_manifest.json,
+        so `who-twin sources` lists it and `who-twin revoke-source` can remove it.
         """
         from who.config import settings
         from who.utils.text_cleaner import sanitize_slug
@@ -606,18 +632,39 @@ class AutonomousAcademicResearcher(LiteratureSourcesMixin, MetricExtractionMixin
         dirs = settings.get_target_dirs(target_name)
         dirs.raw_data_dir.mkdir(parents=True, exist_ok=True)
 
+        def _fm_value(val: Any) -> str:
+            return " ".join(str(val or "").split()).replace("---", "-")
+
         ingested_files: List[str] = []
+        manifest_records: List[Dict[str, Any]] = []
         for idx, p in enumerate(papers, 1):
+            if p.get("is_reference_prior"):
+                # Hard-coded reference priors are not retrieved literature; never ingest them.
+                continue
             clean_title = "".join(c for c in p.get("title", f"paper_{idx}") if c.isalnum() or c in (" ", "_", "-")).strip()
             slug_title = sanitize_slug(clean_title[:35]) or f"academic_paper_{idx}"
             file_name = f"academic_{slug_title}.md"
             file_path = dirs.raw_data_dir / file_name
 
             metrics = p.get("statistical_metrics", {})
-            content = (
+            source_url = str(p.get("doi_or_url") or p.get("url") or "")
+            front_matter = (
+                "---\n"
+                "who_provenance: trusted_v1\n"
+                f"file_name: {file_name}\n"
+                "source_type: academic_paper\n"
+                "authorship_mode: third_party\n"
+                "speaker: BIBLIOGRAPHIC_CONTEXT\n"
+                f"repository: {_fm_value(p.get('repository'))}\n"
+                f"doi: {_fm_value(p.get('doi'))}\n"
+                f"source_url: {_fm_value(source_url)}\n"
+                f"research_query: {_fm_value(query)}\n"
+                "---\n\n"
+            )
+            content = front_matter + (
                 f"# Academic Paper: {p.get('title')}\n\n"
                 f"**Repository:** {p.get('repository')} | **Year:** {p.get('year')} | **DOI:** {p.get('doi')}\n"
-                f"**Evidence Tier:** {p.get('evidence_type', 'QUALITATIVE_ABSTRACT_MATCH')} | **URL:** {p.get('doi_or_url')}\n\n"
+                f"**Evidence Tier:** {p.get('evidence_type', 'QUALITATIVE_ABSTRACT_MATCH')} | **URL:** {source_url}\n\n"
                 f"## Abstract\n{p.get('abstract', '')}\n\n"
                 f"## Empirical & Statistical Evaluation\n"
                 f"- **Correlation (r):** {metrics.get('correlation_coefficient_r', 'N/A')}\n"
@@ -629,8 +676,25 @@ class AutonomousAcademicResearcher(LiteratureSourcesMixin, MetricExtractionMixin
             try:
                 file_path.write_text(content, encoding="utf-8")
                 ingested_files.append(str(file_path))
+                manifest_records.append({
+                    "artifact_kind": "raw_document",
+                    "file_name": file_name,
+                    "source_url": source_url,
+                    "source_type": "academic_paper",
+                    "platform": str(p.get("repository") or "academic").lower(),
+                    "title": str(p.get("title") or file_name),
+                    "target_passages_count": 0,
+                })
             except Exception as e:
-                logger.debug(f"Could not write academic paper {file_path}: {e}")
+                logger.warning(f"Could not write academic paper {file_path}: {e}")
+
+        if manifest_records:
+            try:
+                from who.vault.source_lifecycle import SourceLifecycleManager
+
+                SourceLifecycleManager(target_name, dirs).record_ingested_sources(manifest_records)
+            except Exception as e:
+                logger.warning(f"Could not register academic papers in source manifest: {e}")
 
         logger.info(f"Ingested {len(ingested_files)} academic papers into raw corpus for {target_name}")
         return ingested_files

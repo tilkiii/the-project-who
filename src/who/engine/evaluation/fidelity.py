@@ -8,6 +8,8 @@ from typing import Any, Dict, List, Tuple
 
 from who.engine.evaluation.metrics import compute_jensen_shannon_divergence
 from who.engine.quote_verifier import verify_quote_in_document
+from who.engine.stance import analyze_stance, is_verbatim_in, normalize_text
+from who.engine.stance import contradicts as stance_contradicts
 from who.learn.feature_extractor import (
     CERTAINTY_MARKERS,
     FIRST_PERSON_PLURAL,
@@ -159,30 +161,33 @@ class StylometricFidelityMixin:
         # Sentence-level stance contradiction check (independent of stylometric similarity)
         contradicting_quotes: List[Dict[str, Any]] = []
         cand_sentences = [s.strip() for s in re.split(r"[.!?\n]+", candidate_text) if len(s.strip()) >= 8]
+        normalized_corpus = normalize_text(combined_corpus)
+        corpus_profiles: List[Tuple[str, str, Any]] = []
+        for source_id, body in cleaned_docs:
+            for line in re.split(r"\n|(?<=[.!?])\s+", body):
+                line_clean = line.strip()
+                if len(line_clean) < 15 or line_clean.startswith("#"):
+                    continue
+                corpus_profiles.append((source_id, line_clean, analyze_stance(line_clean)))
+        target_words = re.findall(r"[^\W_]{3,}", (getattr(self, "target_name", "") or "").replace("İ", "i").lower())
         all_cand_content: set[str] = set()
         for cs in cand_sentences:
-            c_content, c_neg, c_pol = self._sentence_stance_profile(cs)
-            all_cand_content |= c_content
-            if len(c_content) < 2:
+            c_prof = analyze_stance(cs, ignore_terms=target_words)
+            all_cand_content |= c_prof.content
+            # A sentence that repeats the corpus verbatim (incl. the twin's grounded-quote framing) cannot contradict it.
+            if is_verbatim_in(cs, normalized_corpus):
                 continue
-            for source_id, body in cleaned_docs:
-                for line in re.split(r"\n|(?<=[.!?])\s+", body):
-                    line_clean = line.strip()
-                    if len(line_clean) < 15 or line_clean.startswith("#"):
-                        continue
-                    d_content, d_neg, d_pol = self._sentence_stance_profile(line_clean)
-                    shared = c_content & d_content
-                    if len(shared) < 2:
-                        continue
-                    polarity_conflict = (c_neg != d_neg) or (c_pol != 0 and d_pol != 0 and c_pol != d_pol)
-                    if polarity_conflict:
-                        contradicting_quotes.append({
-                            "source_id": source_id,
-                            "candidate_sentence": cs[:220],
-                            "corpus_quote": line_clean[:220],
-                            "shared_terms": sorted(shared),
-                        })
-                        break
+            if len(c_prof.content) < 2:
+                continue
+            for source_id, line_clean, d_prof in corpus_profiles:
+                if stance_contradicts(c_prof, d_prof):
+                    contradicting_quotes.append({
+                        "source_id": source_id,
+                        "candidate_sentence": cs[:220],
+                        "corpus_quote": line_clean[:220],
+                        "shared_terms": sorted(c_prof.content & d_prof.content),
+                    })
+                    break
 
         # Exclude generic conversational filler and target name words from evidence overlap
         target_name_words = {

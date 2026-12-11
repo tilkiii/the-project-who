@@ -18,6 +18,26 @@ logger = get_logger("who.learn.autonomous_researcher")
 class LiteratureSourcesMixin:
     """HTTP queries against arXiv, PubMed, Semantic Scholar and Crossref."""
 
+    def _source_error_log(self) -> List[str]:
+        log = getattr(self, "source_errors", None)
+        if log is None:
+            log = []
+            self.source_errors = log
+        return log
+
+    def _note_source_error(self, repository: str, exc: Exception) -> None:
+        """Remember a failed repository query so callers can report it instead of hiding it."""
+        msg = f"{repository}: {type(exc).__name__}: {exc}"
+        self._source_error_log().append(msg)
+        logger.warning(f"Literature query failed - {msg}")
+
+    def _note_http_status(self, repository: str, resp: Any) -> None:
+        code = getattr(resp, "status_code", None)
+        if code is not None and code != 200:
+            msg = f"{repository}: HTTP {code}"
+            self._source_error_log().append(msg)
+            logger.warning(f"Literature query failed - {msg}")
+
     def query_arxiv(self, query: str, max_results: int = 3) -> List[Dict[str, Any]]:
         """Query arXiv API via HTTPS with automatic redirect handling."""
         papers: List[Dict[str, Any]] = []
@@ -25,6 +45,7 @@ class LiteratureSourcesMixin:
             url = f"https://export.arxiv.org/api/query?search_query=all:{quote_plus(query)}&start=0&max_results={max_results}"
             with httpx.Client(timeout=5.0, follow_redirects=True) as client:
                 resp = client.get(url)
+                self._note_http_status("arXiv", resp)
                 if resp.status_code == 200:
                     root = ET.fromstring(resp.text)
                     ns = {"atom": "http://www.w3.org/2005/Atom"}
@@ -60,6 +81,7 @@ class LiteratureSourcesMixin:
                         })
         except Exception as e:
             logger.debug(f"arXiv API query notice: {e}")
+            self._note_source_error("arXiv", e)
         return papers
 
     def query_pubmed(self, query: str, max_results: int = 3) -> List[Dict[str, Any]]:
@@ -70,12 +92,14 @@ class LiteratureSourcesMixin:
                 # 1. ESearch for PMIDs
                 esearch_url = f"https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&term={quote_plus(query)}&retmode=json&retmax={max_results}"
                 resp = client.get(esearch_url)
+                self._note_http_status("PubMed", resp)
                 if resp.status_code == 200:
                     id_list = resp.json().get("esearchresult", {}).get("idlist", [])
                     if id_list:
                         # 2. EFetch for XML abstract & metadata
                         efetch_url = f"https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pubmed&id={','.join(id_list)}&retmode=xml"
                         xml_resp = client.get(efetch_url)
+                        self._note_http_status("PubMed", xml_resp)
                         if xml_resp.status_code == 200:
                             root = ET.fromstring(xml_resp.text)
                             for article in root.findall(".//PubmedArticle"):
@@ -117,6 +141,7 @@ class LiteratureSourcesMixin:
                                 })
         except Exception as e:
             logger.debug(f"PubMed API query notice: {e}")
+            self._note_source_error("PubMed", e)
         return papers
 
     def query_semantic_scholar(self, query: str, max_results: int = 3) -> List[Dict[str, Any]]:
@@ -131,6 +156,7 @@ class LiteratureSourcesMixin:
 
             with httpx.Client(timeout=5.0, headers=headers) as client:
                 resp = client.get(url)
+                self._note_http_status("Semantic Scholar", resp)
                 if resp.status_code == 200:
                     data = resp.json().get("data", [])
                     for p in data:
@@ -157,6 +183,7 @@ class LiteratureSourcesMixin:
                         })
         except Exception as e:
             logger.debug(f"Semantic Scholar API query notice: {e}")
+            self._note_source_error("Semantic Scholar", e)
         return papers
 
     def query_crossref(self, query: str, max_results: int = 3) -> List[Dict[str, Any]]:
@@ -166,6 +193,7 @@ class LiteratureSourcesMixin:
             url = f"https://api.crossref.org/works?query={quote_plus(query)}&rows={max_results}&select=DOI,title,abstract,issued,is-referenced-by-count,URL,author"
             with httpx.Client(timeout=5.0, follow_redirects=True) as client:
                 resp = client.get(url)
+                self._note_http_status("Crossref", resp)
                 if resp.status_code == 200:
                     items = resp.json().get("message", {}).get("items", [])
                     for it in items:
@@ -194,4 +222,5 @@ class LiteratureSourcesMixin:
                         })
         except Exception as e:
             logger.debug(f"Crossref API query notice: {e}")
+            self._note_source_error("Crossref", e)
         return papers

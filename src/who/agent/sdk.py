@@ -553,7 +553,7 @@ class AcademicResearcher:
         res = self.researcher.research_topic(topic, sources=srcs, limit=limit)
 
         if ingest and self.target_name and res.get("papers"):
-            self.researcher.ingest_academic_corpus(self.target_name, res["papers"])
+            self.researcher.ingest_academic_corpus(self.target_name, res["papers"], query=topic)
 
         return res
 

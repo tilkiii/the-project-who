@@ -13,7 +13,8 @@ import typer
 from rich.panel import Panel
 from rich.table import Table
 
-from who.config import ProfileSlugCollisionError, settings
+from who.cli.commands.common import resolve_existing_target
+from who.config import ProfileSlugCollisionError, _is_tracked_demo_profile, settings
 from who.learn.academic_researcher import AcademicResearcher
 from who.learn.feature_extractor import FeatureExtractor
 from who.learn.prompt_optimizer import PromptOptimizer
@@ -132,10 +133,16 @@ def learn(
     features = fe.extract_features(texts, documents=docs)
 
     # 2. Topic Modeling & Evolution
-    console.print("[*] Modeling topic clusters and temporal trajectories (BERTopic)...")
+    console.print("[*] Modeling topic clusters and temporal trajectories...")
     tm = TopicMapper(output_dir=dirs.learned_skills_dir)
     topic_res = tm.extract_topics(docs, nr_topics=5)
     topics = topic_res.get("topics", [])
+    topic_method = topic_res.get("method", "unknown")
+    console.print(
+        "[dim]    Topic model: "
+        + ("BERTopic" if topic_method == "bertopic" else "TF-IDF co-occurrence fallback (BERTopic not installed or failed)")
+        + "[/dim]"
+    )
 
     # 3. Autonomous Academic Literature Research
     console.print("[*] Autonomously querying scientific repositories (arXiv, PubMed, Semantic Scholar)...")
@@ -214,12 +221,17 @@ def topics(
 ) -> None:
     """Display topic evolution, emergence, persistence, and abandonment trajectory."""
     print_banner()
-    dirs = settings.get_target_dirs(target, create=False)
+    dirs = resolve_existing_target(target)
     topics_file = dirs.learned_skills_dir / "topics.json"
     evo_file = dirs.learned_skills_dir / "topic_evolution.json"
 
     if not topics_file.exists() or not evo_file.exists():
         console.print("[bold red]Topic models not found.[/bold red] Run [cyan]who-twin learn[/cyan] first.")
+        if _is_tracked_demo_profile(dirs.target_slug, dirs.raw_data_dir):
+            console.print(
+                "[dim]The bundled Target X demo ships without a topic model and is read-only, so `learn` is refused. "
+                "Copy profiles/target_x under another name, or set WHO_ALLOW_DEMO_WRITE=1, then run learn.[/dim]"
+            )
         raise typer.Exit(1)
 
     with open(topics_file, "r", encoding="utf-8") as f:
@@ -228,7 +240,11 @@ def topics(
         e_data = json.load(f)
 
     # Table of Core Topics
-    table = Table(title=f"BERTopic Clusters & Evolution: {target}", header_style="bold cyan")
+    method_label = {
+        "bertopic": "BERTopic",
+        "tfidf_cooccurrence_fallback": "TF-IDF Fallback",
+    }.get(str(t_data.get("method", "")), "Topic")
+    table = Table(title=f"{method_label} Clusters & Evolution: {target}", header_style="bold cyan")
     table.add_column("Topic ID", width=10)
     table.add_column("Topic Theme", style="bold white")
     table.add_column("Keywords", style="dim")
@@ -471,7 +487,7 @@ def graph(
 ) -> None:
     """Inspect knowledge graph metrics, influential concepts, and community clusters."""
     print_banner()
-    dirs = settings.get_target_dirs(target, create=False)
+    dirs = resolve_existing_target(target)
     metrics_file = dirs.vault_dir / "graph_metrics.json"
 
     if not metrics_file.exists():
@@ -489,16 +505,38 @@ def graph(
     table.add_column("Betweenness", style="cyan")
     table.add_column("Degree Centrality", style="yellow")
 
-    for node in metrics.get("top_influential_concepts", [])[:8]:
+    top_nodes = metrics.get("top_influential_concepts") or []
+    legacy_schema = False
+    if not top_nodes and metrics.get("top_influencers"):
+        # Legacy graph_metrics.json (e.g. the bundled demo): [{"name", "score"}] instead of full GDS metrics
+        legacy_schema = True
+        top_nodes = [
+            {"node": n.get("name"), "type": n.get("type", "Concept"), "pagerank": n.get("score")}
+            for n in metrics.get("top_influencers", [])
+            if isinstance(n, dict)
+        ]
+
+    def _fmt(value: object) -> str:
+        return "–" if value is None else str(value)
+
+    for node in top_nodes[:8]:
         table.add_row(
-            node.get("node"),
-            node.get("type"),
-            str(node.get("pagerank")),
-            str(node.get("betweenness_centrality")),
-            str(node.get("degree_centrality")),
+            _fmt(node.get("node")),
+            _fmt(node.get("type")),
+            _fmt(node.get("pagerank")),
+            _fmt(node.get("betweenness_centrality")),
+            _fmt(node.get("degree_centrality")),
         )
 
     console.print(table)
+    if legacy_schema:
+        console.print(
+            f"[dim]Legacy graph metrics file: {metrics.get('total_nodes', '?')} nodes, "
+            f"{metrics.get('total_relationships', '?')} relationships, density {metrics.get('density', '?')}. "
+            "Only influence scores are stored; rebuild with who-twin build-vault for full centrality metrics.[/dim]"
+        )
+    elif not top_nodes:
+        console.print("[yellow]No concept metrics stored in graph_metrics.json.[/yellow] Run [cyan]who-twin build-vault[/cyan].")
 
     # Render community clusters
     clusters = metrics.get("community_clusters", [])
@@ -560,7 +598,7 @@ def graph_export(
     output: Optional[str] = typer.Option(None, "--output", "-o", help="Target JSON output path"),
 ) -> None:
     """Export the complete Knowledge Graph to a JSON file."""
-    dirs = settings.get_target_dirs(target, create=False)
+    dirs = resolve_existing_target(target)
     gs = GraphStore(target, vault_dir=dirs.vault_dir)
     if not dirs.vault_dir.exists() and len(gs.get_all_nodes()) == 0:
         gs.close()
@@ -594,11 +632,26 @@ def research(
         console.print("[bold red]Error:[/bold red] Please provide either --topic / -q or --target / -t.")
         raise typer.Exit(1)
 
-    query_topic = topic
+    if ingest and not target:
+        console.print("[bold red]Error:[/bold red] --ingest needs --target / -t (the profile to ingest the papers into).")
+        raise typer.Exit(2)
+    if ingest and not (topic and topic.strip()):
+        # Topic-model labels are not meaningful search queries; ingesting their results would
+        # pollute the target corpus with unrelated third-party papers.
+        console.print(
+            "[bold red]Error:[/bold red] --ingest requires an explicit --topic / -q. "
+            "Papers are only ingested for a query you chose."
+        )
+        raise typer.Exit(2)
+
+    query_topic = topic.strip() if topic else None
     output_dir = None
     target_dirs = None
 
     if target:
+        resolve_existing_target(target)
+        # Research results are saved into the profile, so the write guard applies
+        # (clean error for the read-only demo profile).
         target_dirs = settings.get_target_dirs(target)
         output_dir = target_dirs.learned_skills_dir
 
@@ -611,10 +664,18 @@ def research(
                     first_topic = t_data.get("topics", [{}])[0].get("name")
                     if first_topic:
                         query_topic = first_topic
+                        console.print(
+                            f"[dim]No --topic given: using the profile's first topic label '{first_topic}' as the query. "
+                            "Pass --topic for a precise search.[/dim]"
+                        )
                 except Exception:
                     pass
             if not query_topic:
-                query_topic = f"{target} academic theory and behavioral principles"
+                console.print(
+                    "[bold red]Error:[/bold red] No --topic given and the profile has no topic model to derive one from. "
+                    "Pass --topic / -q."
+                )
+                raise typer.Exit(2)
 
     console.print(f"[bold green]Initiating Autonomous Academic Research for:[/bold green] [bold cyan]{query_topic}[/bold cyan]")
     source_list = [s.strip() for s in sources.split(",") if s.strip()]
@@ -623,10 +684,26 @@ def research(
     ar = AcademicResearcher(output_dir=output_dir)
     res = ar.research_topic(query_topic, sources=source_list, limit=limit)
     papers = res.get("papers", [])
+    status = str(res.get("status") or ("COMPLETED" if papers else "NO_RESULTS"))
+    source_errors = res.get("source_errors") or []
+
+    if source_errors:
+        console.print("[bold yellow]Some repositories could not be searched:[/bold yellow]")
+        for err in source_errors:
+            if isinstance(err, dict):
+                console.print(f"  [yellow]- {err.get('repository', '?')}: {err.get('error', err)}[/yellow]")
+            else:
+                console.print(f"  [yellow]- {err}[/yellow]")
+        console.print()
 
     if not papers:
-        console.print("[yellow]No academic literature discovered matching query criteria.[/yellow]\n")
+        if status == "FAILED":
+            console.print(f"[bold red]Research FAILED:[/bold red] no repository returned results for '{query_topic}'. No papers were saved.\n")
+            raise typer.Exit(1)
+        console.print(f"[yellow]Status: {status}. No academic literature found for '{query_topic}'.[/yellow]\n")
         return
+
+    console.print(f"[dim]Status: {status} • {len(papers)} paper(s) retrieved[/dim]")
 
     # Render results table (responsive ratio widths so 80-col terminals never clip right columns)
     table = Table(title=f"📚 Peer-Reviewed Literature & Statistical Findings: {query_topic}", header_style="bold green")
@@ -667,9 +744,9 @@ def research(
     console.print()
 
     if target and ingest:
-        ingested = ar.ingest_academic_corpus(target, papers)
+        ingested = ar.ingest_academic_corpus(target, papers, query=query_topic)
         console.print(Panel(
-            f"[bold green]✔ Ingested {len(ingested)} scientific papers into target corpus:[/bold green]\n"
+            f"[bold green]✔ Ingested {len(ingested)} scientific papers as third-party bibliographic context (not the target's own words):[/bold green]\n"
             f"[dim]Location: {target_dirs.raw_data_dir}[/dim]\n\n"
             f"[cyan]Next step to integrate into Knowledge Graph: [bold]who-twin build-vault --target \"{target}\"[/bold][/cyan]",
             title="[bold green]Corpus Scientific Grounding Complete[/bold green]",

@@ -4,6 +4,44 @@ All notable changes to **`who??` (`the-project-who`)** are documented in this fi
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-11
+
+Bug-fix release from a full bug hunt on 1.5.0. The focus is evidence honesty (AGENTS.md §3) and failing cleanly.
+
+### Fixed — critical / high
+- **Contradiction check (C1).** The fidelity gate flagged any reply sharing two words with a corpus line and differing in sentence-level negation, so even a verbatim corpus quote was reported as `CONTRADICTED_BY_CORPUS`. A new `who.engine.stance` module scopes negation to the clause and to the claim it governs ("do not reject X" no longer negates X), requires the same topic and an opposite stance, and never flags a sentence that appears verbatim in the corpus.
+- **`explain` (H1, H2).** The CLI now shows an *Evidence Status* row (SUPPORTED / CONTESTED / CONTRADICTED BY CORPUS / TOPICAL OVERLAP ONLY / UNSUPPORTED) and an assessment line, and no longer phrases unsupported claims as observed patterns. Evidence is classified per sentence with the stance module: supported, contradicted and unrelated claims get different statuses, unrelated claims get confidence 0 and no borrowed quotes, contradicted claims get a low capped score.
+- **`graph` (H3)** reads the legacy `graph_metrics.json` schema shipped with the demo (`top_influencers`) instead of printing an empty table.
+- **Missing profiles (H4).** Every command that reads a profile (`ask`, `explain`, `simulate`, `compose`, `chat`, `psych-insights`, `evaluate-profile`, `topics`, `graph`, `graph-export`, `accounts`, `sources`, `monitor`, `arena`, `network`, `research -t`) exits non-zero with `Error: Target profile '…' not found` instead of producing plausible output for a person with no data. Empty target names are rejected. MCP tools return JSON-RPC `-32004 NOT_FOUND` for missing profiles and a clear error for missing required arguments.
+- **Academic research (H5).** Failed or empty repository queries no longer return hard-coded baseline psychology papers as results. `research_topic` returns `status` `COMPLETED` / `PARTIAL` / `NO_RESULTS` / `FAILED` and `source_errors` (HTTP status codes and exceptions are recorded and logged). `who-twin research` prints the errors and exits 1 on `FAILED`. Example 03 prints the status and uses the correct paper fields.
+- **Example 05 (H6)** prints the evidence-bootstrap ensemble result (stance distribution, agreement, citation validity, example reaction) when a provider is configured and the heuristic result offline, instead of a page of `None`. It now runs 8 samples. `docs/sdk-reference.md` documents both schemas.
+- **`compose` (H7)** grounds all three prompts in the profile's mindset summary and the subject's own relevant passages, states that the recipient is an individual person (not a company), and forbids invented statistics, citations and attributed views. The result includes the passages used.
+- **`psych-insights` (H8)** no longer lets the model supply literature: the prompt forbids statistics and citations not listed in it, and a post-filter removes any `r =` value or DOI that was not retrieved or calibrated (`[unverified statistic removed]`). The result reports `unverified_items_removed`.
+- **`research --ingest` (H9)** requires an explicit `--topic` (topic-model labels are not search queries). Ingested papers carry `who_provenance` front matter with `authorship_mode: third_party` and `speaker: BIBLIOGRAPHIC_CONTEXT`, and are registered in `vault/source_manifest.json`, so `sources` lists them and `revoke-source` can remove them. Without `--topic` and without a topic model, `research -t` asks for `--topic` instead of searching for the person's name.
+
+### Fixed — medium / low
+- Read-only demo errors (`ProfileSlugCollisionError`) and strict-provider failures (`WHO_STRICT_PROVIDER=1`, new `ProviderCallError`) print a one-line `Error:` and exit 1 instead of a traceback, for every command (M1, M4).
+- `doctor` says the API key is *configured, not verified* (M2).
+- An unknown `WHO_PROVIDER` / `LLM_PROVIDER` value logs a warning listing valid providers (M3). Provider configuration warnings are logged once per process (L6).
+- When a configured provider fails and the offline fallback is used, the answer says which provider failed and why instead of "Configure an API key" (M4). Gemini failures include the last underlying error, with the API key redacted.
+- The incompatible-vector-index warning is logged once per index and explains how to rebuild (including the read-only demo) (M5). `topics` on the demo explains why `learn` is refused (M6).
+- `monitor --drift` reports `INSUFFICIENT_BASELINE` when the profile has no learned feature baseline instead of comparing against placeholder values, and no longer labels a calibration drop with falling dogmatism as `DOGMATIC_HARDENING`. The write-up prompt forbids extra invented metrics (M7).
+- `revoke-source --account-id` on an account with no ingested sources reports success (M9).
+- `link-account` says *registered* (ownership is not verified automatically) instead of "Linked Verified Account"; `sync-accounts` prints a warning for each account that ingested nothing, with the reason (M10).
+- `purge` refuses the protected Target X demo unless `WHO_ALLOW_DEMO_WRITE=1` (M11).
+- Simulation footers no longer claim "out-of-sample Brier verification" for a scenario (M12).
+- `chat --mode` only accepts `autodetect`, `formal` or `informal` (M13). `arena` rejects duplicate participants and `--rounds` outside 1–5.
+- `docs/getting-started.md`: `--source` → `--sources` (L1). The graph build log explains why the node count can exceed the extracted entity count (L2).
+- Grounded chat quotes are cut at a word boundary (L4). `psych-insights` distinguishes a missing graph file from a legacy file without dissonance data (L3).
+- `learn` and `topics` say whether BERTopic or the TF-IDF fallback produced the topics (L5).
+- `docs/sdk-reference.md` documents `simulate_ensemble`, `get_target` and the research `status` values (L7). Classifiers list Python 3.14 and 3.15 (L10).
+
+### Changed
+- README "What it is not" now describes what the tool does: a character analysis from the person's own texts and cognitive-science literature, used to predict how they would respond; grounded in their own words but never certain; not a mind reader, clinical diagnosis tool or surveillance tool.
+
+### Tests
+- New `tests/test_evidence_honesty_fixes.py` (offline, mocked provider and repositories) covers C1, H1–H9 and the medium fixes. Tests that relied on live arXiv or on missing profiles being accepted were updated.
+
 ## [1.5.0] - 2026-12-10
 
 ### Changed

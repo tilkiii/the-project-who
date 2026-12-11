@@ -72,13 +72,14 @@ class TopicMapper:
                     "count": int(row.get("Count", 0)),
                     "keywords": words,
                 })
-            topics_data = {"topics": discovered}
+            topics_data = {"topics": discovered, "method": "bertopic"}
         except Exception as e:
             logger.debug(f"BERTopic not loaded or failed ({e}). Executing pure Python TF-IDF clustering fallback.")
 
         # 2. Algorithmic TF-IDF + Co-occurrence Fallback
         if not topics_data:
             topics_data = self._fallback_topic_modeling(docs_text, nr_topics=nr_topics)
+            topics_data["method"] = "tfidf_cooccurrence_fallback"
 
         # 3. Compute Temporal Evolution (Emergence, Persistence, Abandonment) over target-only cleaned docs
         evolution_data = self._calculate_topic_evolution(cleaned_docs or documents, topics_data["topics"])
@@ -95,6 +96,7 @@ class TopicMapper:
             logger.info("Saved topics.json and topic_evolution.json successfully.")
 
         return {
+            "method": topics_data.get("method", "unknown"),
             "topics": topics_data["topics"],
             "topic_evolution": evolution_data,
         }

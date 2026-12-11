@@ -477,37 +477,54 @@ class MCPServer:
             }
         return None
 
+    @staticmethod
+    def _require_arg(name: str, args: Dict[str, Any], key: str) -> Any:
+        value = args.get(key)
+        if value is None or (isinstance(value, str) and not value.strip()):
+            raise ValueError(f"Missing required argument '{key}' for tool '{name}'.")
+        return value
+
+    def _get_existing_twin(self, target: str, mode: str = "autodetect") -> CognitiveTwin:
+        """Like _get_twin, but refuses targets without a profile instead of answering for an empty persona."""
+        dirs = settings.get_target_dirs(target, create=False)
+        has_profile = dirs.base_dir.exists() and any(
+            p.is_file() for sub in (dirs.raw_data_dir, dirs.vault_dir) if sub.exists() for p in sub.rglob("*")
+        )
+        if not has_profile:
+            raise FileNotFoundError(f"Target profile '{target}' not found in local vault.")
+        return self._get_twin(target, mode=mode)
+
     def execute_tool(self, name: str, args: Dict[str, Any]) -> Any:
         if name == "who_chat":
-            target = args["target"]
-            message = args["message"]
+            target = self._require_arg(name, args, "target")
+            message = self._require_arg(name, args, "message")
             tone = args.get("tone", "autodetect")
-            twin = self._get_twin(target, mode=tone)
+            twin = self._get_existing_twin(target, mode=tone)
             return twin.chat(message, tone=tone)
 
         if name == "who_simulate":
-            target = args["target"]
-            scenario = args["scenario"]
+            target = self._require_arg(name, args, "target")
+            scenario = self._require_arg(name, args, "scenario")
             monte_carlo = bool(args.get("monte_carlo", False))
-            twin = self._get_twin(target)
+            twin = self._get_existing_twin(target)
             if monte_carlo:
                 iterations = int(args.get("iterations", 25))
                 return twin.simulate_monte_carlo(scenario, iterations=iterations)
             return twin.simulate_scenario(scenario)
 
         if name == "who_get_profile":
-            target = args["target"]
+            target = self._require_arg(name, args, "target")
             twin = self._get_twin(target)
             return twin.get_profile()
 
         if name == "who_explain":
-            target = args["target"]
-            claim = args["claim"]
-            twin = self._get_twin(target)
+            target = self._require_arg(name, args, "target")
+            claim = self._require_arg(name, args, "claim")
+            twin = self._get_existing_twin(target)
             return twin.explain(claim)
 
         if name == "who_academic_research":
-            topic = args["topic"]
+            topic = self._require_arg(name, args, "topic")
             target = args.get("target")
             limit = int(args.get("limit", 5))
             ingest = bool(args.get("ingest", False))
@@ -518,10 +535,10 @@ class MCPServer:
             return res
 
         if name == "who_compose_outreach":
-            target = args["target"]
-            goal = args["goal"]
+            target = self._require_arg(name, args, "target")
+            goal = self._require_arg(name, args, "goal")
             context = args.get("context")
-            twin = self._get_twin(target)
+            twin = self._get_existing_twin(target)
             return twin.compose_outreach(goal, context=context)
 
         if name == "who_list_targets":

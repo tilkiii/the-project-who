@@ -11,7 +11,7 @@ from rich.panel import Panel
 from rich.prompt import Prompt
 from rich.table import Table
 
-from who.config import settings
+from who.cli.commands.common import resolve_existing_target
 from who.engine.arena import SwarmArena
 from who.engine.composer import Composer
 from who.engine.evaluator import ProfileEvaluator
@@ -28,10 +28,7 @@ def evaluate_profile(
 ) -> None:
     """Run empirical evaluation of retrieval quality, profile consistency, and Temporal Holdout Brier Score."""
     print_banner()
-    dirs = settings.get_target_dirs(target, create=False)
-    if not dirs.base_dir.exists():
-        console.print(f"[bold red]Error:[/bold red] Target profile '{target}' not found. Run [cyan]who-twin harvest[/cyan] first.")
-        raise typer.Exit(1)
+    dirs = resolve_existing_target(target)
 
     evaluator = ProfileEvaluator(target, dirs)
     results = evaluator.evaluate_profile()
@@ -102,7 +99,7 @@ def explain(
     claim: str = typer.Option(..., "--claim", "-c", help="Claim to trace and verify"),
 ) -> None:
     """Trace any claim back to primary quotes, knowledge graph paths, and confidence scores."""
-    dirs = settings.get_target_dirs(target, create=False)
+    dirs = resolve_existing_target(target)
     engine = ExplainabilityEngine(target, dirs)
     res = engine.explain_claim(claim)
 
@@ -111,10 +108,12 @@ def explain(
 
     print_probabilistic_claim(
         claim=res.get("calibrated_probabilistic_statement", claim),
-        confidence_score=res.get("confidence_score", 0.70),
+        confidence_score=res.get("confidence_score", 0.0),
         sources=res.get("evidence_sources", []),
         quotes=res.get("primary_quotes", []),
         graph_path=first_path,
+        status=res.get("evidence_alignment_status", "UNSUPPORTED"),
+        statement=res.get("required_phrasing"),
     )
 
     dissonance = res.get("cognitive_dissonance_analysis", {})
@@ -131,7 +130,7 @@ def psych_insights(
 ) -> None:
     """Generate behavioral report citing both target quotes AND academic paper DOIs."""
     print_banner()
-    dirs = settings.get_target_dirs(target, create=False)
+    dirs = resolve_existing_target(target)
     reporter = PsychInsights(target, dirs)
     report = reporter.generate_report()
 
@@ -221,7 +220,7 @@ def ask(
     prompt: str = typer.Option(..., "--prompt", "-p", help="Question to ask about the target"),
 ) -> None:
     """Evidence-backed Q&A answering questions about the target using Graph + Vector memory."""
-    dirs = settings.get_target_dirs(target, create=False)
+    dirs = resolve_existing_target(target)
     oracle = Oracle(target, dirs)
     res = oracle.ask(prompt)
 
@@ -285,7 +284,7 @@ def simulate(
     if monte_carlo and iterations < 1:
         console.print(f"[bold red]Error:[/bold red] --iterations must be >= 1, got {iterations}.")
         raise typer.Exit(1)
-    dirs = settings.get_target_dirs(target, create=False)
+    dirs = resolve_existing_target(target)
     sim = Simulator(target, dirs)
 
     if monte_carlo:
@@ -396,7 +395,7 @@ def compose(
     context: Optional[str] = typer.Option(None, "--context", help="Additional context"),
 ) -> None:
     """Generate hyper-tailored outreach letters with adversarial rejection stress-testing."""
-    dirs = settings.get_target_dirs(target, create=False)
+    dirs = resolve_existing_target(target)
     composer = Composer(target, dirs)
     res = composer.compose_outreach(goal, context=context)
 
@@ -412,7 +411,11 @@ def chat(
 ) -> None:
     """Interactive CLI digital twin chat with tone toggling."""
     print_banner()
-    dirs = settings.get_target_dirs(target, create=False)
+    mode = (mode or "").strip().lower()
+    if mode not in ("autodetect", "formal", "informal"):
+        console.print(f"[bold red]Error:[/bold red] Invalid --mode '{mode}'. Use autodetect, formal or informal.")
+        raise typer.Exit(2)
+    dirs = resolve_existing_target(target)
     twin = TwinChat(target, dirs, mode=mode)
 
     console.print(f"[bold green]Starting Digital Twin Interactive Session for:[/bold green] [bold cyan]{target}[/bold cyan]")
@@ -450,10 +453,15 @@ def arena(
 ) -> None:
     """Convene multiple digital twins into an interactive debate arena tracking consensus divergence."""
     print_banner()
-    participant_list = [p.strip() for p in targets.split(",") if p.strip()]
+    participant_list = list(dict.fromkeys(p.strip() for p in targets.split(",") if p.strip()))
     if len(participant_list) < 2:
-        console.print("[bold red]Error:[/bold red] Swarm Arena requires at least 2 target participants.")
+        console.print("[bold red]Error:[/bold red] Swarm Arena requires at least 2 distinct target participants.")
         raise typer.Exit(1)
+    if not 1 <= rounds <= 5:
+        console.print("[bold red]Error:[/bold red] --rounds must be between 1 and 5.")
+        raise typer.Exit(2)
+    for participant in participant_list:
+        resolve_existing_target(participant)
 
     console.print(f"[bold magenta]⚔️ Initiating Swarm Arena Debate:[/bold magenta] [bold cyan]{' vs '.join(participant_list)}[/bold cyan]")
     console.print(f"[bold yellow]Proposition:[/bold yellow] [italic]{topic}[/italic]\n")

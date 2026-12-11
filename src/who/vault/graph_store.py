@@ -117,7 +117,10 @@ class GraphStore:
     ) -> None:
         """Persist entities and relationships into Neo4j and local store."""
         enforce_strict = self.strict_backend if strict_backend is None else bool(strict_backend)
-        logger.info(f"Storing {len(entities)} entities and {len(relationships)} relationships.")
+        logger.info(
+            f"Storing {len(entities)} extracted entities and {len(relationships)} relationships "
+            "(relationship endpoints missing from the entity list are added as extra nodes)."
+        )
         if replace:
             self.nx_graph.clear()
 

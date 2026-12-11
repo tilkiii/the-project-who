@@ -104,7 +104,9 @@ def test_cli_hunt_network_commands(monkeypatch: pytest.MonkeyPatch):
     assert res_hunt.exit_code == 0
     assert "Username Hunt" in res_hunt.output
 
-    # 2. Test CLI network
+    # 2. Test CLI network (both participants need an existing profile since 1.5.1)
+    tx = settings.get_target_dirs("Target X")
+    (tx.raw_data_dir / "doc.md").write_text("Target X values transparent audit protocols.", encoding="utf-8")
     res_net = runner.invoke(app, ["network", "--targets", "Target X, Test Target"])
     assert res_net.exit_code == 0
     assert "Social Network Link Analysis" in res_net.output
