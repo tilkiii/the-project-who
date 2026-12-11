@@ -275,7 +275,8 @@ def test_autonomous_researcher_cycle_integration(tmp_path: Path, monkeypatch):
     assert len(queries[0]["queries"]) == 3
 
     papers = researcher.research_markers(test_features, [], max_papers_per_query=1)
-    assert len(papers) > 0
+    # Every search is mocked empty: no reference-catalog entries may be padded in as "retrieved".
+    assert papers == []
 
     assert (target_dir / "retrieved_academic_literature.json").exists()
     assert (target_dir / "behavioral_boundaries.json").exists()

@@ -1,282 +1,218 @@
-"""Built-in reference benchmark catalog used as baseline priors."""
+"""
+Built-in reference catalog: verified theoretical background for the behavioral markers.
+
+Every reference below was checked against Crossref (authors, title, journal, year, DOI).
+Only one entry carries a numeric effect size, because only that one is reported in the
+cited paper exactly as stated here (Tackman et al., 2019). All other entries are
+theoretical background: they explain why a marker is measured, but they do not supply
+a correlation, sample size or confidence value, so those fields are None.
+
+The numeric thresholds who?? applies to marker scores are its own heuristics; they are
+not taken from these papers.
+"""
 
 from __future__ import annotations
 
 from typing import Any, Dict, List
 
+CATALOG_SCHEMA_VERSION = "2.0.0"
+
+#: evidence_type for references that justify a marker but report no usable effect size.
+THEORETICAL_BACKGROUND = "THEORETICAL_BACKGROUND_NO_EFFECT_SIZE"
+#: evidence_type for an effect size stated exactly as reported in the cited paper.
+VERIFIED_PUBLISHED_EFFECT = "VERIFIED_PUBLISHED_EFFECT"
+
+#: DOIs that earlier releases attached to statistics the cited papers do not contain,
+#: or that could not be verified at all. They must never be shown again.
+RETRACTED_CATALOG_DOIS = frozenset({
+    "10.1016/j.chb.2024.108123",
+    "10.1037/xge0000451",
+    "10.1016/j.smrv.2023.101824",
+    "10.1016/j.cogsys.2021.04.002",
+    "10.1016/j.jrp.2013.08.003",
+    "10.1037/0022-3514.89.5.795",
+})
+
+
+def _ref(
+    marker: str,
+    construct: str,
+    citation: str,
+    doi: str,
+    background: str,
+    *,
+    extra_sources: List[str] | None = None,
+    r: float | None = None,
+    n: int | None = None,
+    ci_95: List[float] | None = None,
+    reported_parameter: str | None = None,
+) -> Dict[str, Any]:
+    sources = [f"DOI:{doi}"] + [f"DOI:{d}" for d in (extra_sources or [])]
+    has_effect = r is not None
+    return {
+        "behavioral_marker": marker,
+        "correlated_psychometric": construct,
+        "correlation_coefficient_r": r,
+        "correlation_ci_95": ci_95,
+        "sample_size_total": n,
+        "confidence_score": None,
+        "evidence_source": f"DOI:{doi}",
+        "evidence_sources": sources,
+        "doi_url": f"https://doi.org/{doi}",
+        "citation": citation,
+        "reported_parameter": reported_parameter,
+        "evidence_type": VERIFIED_PUBLISHED_EFFECT if has_effect else THEORETICAL_BACKGROUND,
+        "is_reference_prior": True,
+        "bayesian_updates_count": 0,
+        "agent_reasoning_note": background,
+    }
+
+
+_CATALOG_ENTRIES: List[Dict[str, Any]] = [
+    _ref(
+        "high_pronoun_density_I",
+        "Depression (self-referential language)",
+        "Tackman, A. M., Sbarra, D. A., Carey, A. L., Donnellan, M. B., Horn, A. B., Holtzman, N. S., et al. (2019). "
+        "Depression, negative emotionality, and self-referential language: A multi-lab, multi-measure, and "
+        "multi-language-task research synthesis. Journal of Personality and Social Psychology, 116(5), 817-834.",
+        "10.1037/pspp0000187",
+        "First-person singular pronoun use (I-talk) showed a small positive association with depression "
+        "(r = .10, 95% CI [.07, .13], N = 4,754). Negative emotionality showed a similar small pattern. "
+        "The effect is small: I-talk alone says little about any one person.",
+        r=0.10,
+        n=4754,
+        ci_95=[0.07, 0.13],
+    ),
+    _ref(
+        "high_pronoun_density_we",
+        "Social focus (first-person plural language)",
+        "Tausczik, Y. R., & Pennebaker, J. W. (2010). The psychological meaning of words: LIWC and computerized "
+        "text analysis methods. Journal of Language and Social Psychology, 29(1), 24-54.",
+        "10.1177/0261927X09351676",
+        "Review of LIWC-based research on how function words such as pronouns relate to attention and social "
+        "processes. Theoretical background only; no single effect size is taken from it.",
+    ),
+    _ref(
+        "high_need_for_cognitive_closure",
+        "Need for cognitive closure",
+        "Webster, D. M., & Kruglanski, A. W. (1994). Individual differences in need for cognitive closure. "
+        "Journal of Personality and Social Psychology, 67(6), 1049-1062.",
+        "10.1037/0022-3514.67.6.1049",
+        "Introduces and validates the Need for Closure Scale (preference for order, predictability, "
+        "decisiveness, discomfort with ambiguity, closed-mindedness). Theoretical background only.",
+    ),
+    _ref(
+        "heightened_loss_aversion_threat_vigilance",
+        "Loss aversion (prospect theory)",
+        "Kahneman, D., & Tversky, A. (1979). Prospect theory: An analysis of decision under risk. Econometrica, "
+        "47(2), 263-291. Tversky, A., & Kahneman, D. (1992). Advances in prospect theory: Cumulative "
+        "representation of uncertainty. Journal of Risk and Uncertainty, 5(4), 297-323.",
+        "10.2307/1914185",
+        "Prospect theory: losses loom larger than gains. The 1979 paper reports no correlation; the median "
+        "loss-aversion coefficient (lambda about 2.25) comes from Tversky & Kahneman (1992). Neither paper "
+        "links loss-related vocabulary to loss aversion; who?? uses the theory as background only.",
+        extra_sources=["10.1007/BF00122574"],
+        reported_parameter="Median loss-aversion coefficient lambda ≈ 2.25 (Tversky & Kahneman, 1992)",
+    ),
+    _ref(
+        "machiavellian_strategic_orientation",
+        "Machiavellianism (Dark Triad)",
+        "Paulhus, D. L., & Williams, K. M. (2002). The Dark Triad of personality: Narcissism, Machiavellianism, and "
+        "psychopathy. Journal of Research in Personality, 36(6), 556-563. Jones, D. N., & Paulhus, D. L. (2014). "
+        "Introducing the Short Dark Triad (SD3). Assessment, 21(1), 28-41.",
+        "10.1016/S0092-6566(02)00505-6",
+        "Paulhus & Williams (2002) describe the Dark Triad (narcissism, Machiavellianism, psychopathy) as "
+        "overlapping but distinct traits; the Short Dark Triad (SD3) questionnaire was introduced later by "
+        "Jones & Paulhus (2014). Theoretical background only.",
+        extra_sources=["10.1177/1073191113514105"],
+    ),
+    _ref(
+        "moral_foundation_individual_fairness",
+        "Moral foundations (care/fairness)",
+        "Graham, J., Nosek, B. A., Haidt, J., Iyer, R., Koleva, S., & Ditto, P. H. (2011). Mapping the moral "
+        "domain. Journal of Personality and Social Psychology, 101(2), 366-385.",
+        "10.1037/a0021847",
+        "Develops the Moral Foundations Questionnaire and distinguishes individualizing foundations "
+        "(care, fairness) from binding foundations (loyalty, authority, sanctity). Theoretical background only; "
+        "who?? measures foundation vocabulary, which the paper does not validate.",
+    ),
+]
+
+
+def verified_catalog_weights() -> Dict[str, Dict[str, Any]]:
+    """The verified reference catalog keyed as in scientific_weights.json (fresh copies)."""
+    return {f"{e['behavioral_marker']}::{e['correlated_psychometric']}": dict(e) for e in _CATALOG_ENTRIES}
+
+
+def is_stale_weight_entry(entry: Any) -> bool:
+    """True for reference priors from stores before 2.0.0, or any entry citing a retracted catalog DOI."""
+    import json
+
+    if not isinstance(entry, dict):
+        return True
+    if entry.get("evidence_type") == "REFERENCE_BASELINE_PRIOR":
+        return True
+    blob = json.dumps(entry, ensure_ascii=False)
+    return any(doi in blob for doi in RETRACTED_CATALOG_DOIS)
+
+
+def upgrade_weights(calibrated_weights: Dict[str, Any], schema_version: Any) -> Dict[str, Any]:
+    """
+    Return weights with stale reference priors replaced by the verified catalog (no file is written).
+    Effect sizes extracted from retrieved papers are kept.
+    """
+    if schema_version == CATALOG_SCHEMA_VERSION and not any(
+        is_stale_weight_entry(v) for v in calibrated_weights.values()
+    ):
+        return dict(calibrated_weights)
+    legacy = schema_version != CATALOG_SCHEMA_VERSION
+    kept = {
+        k: v for k, v in calibrated_weights.items()
+        if not is_stale_weight_entry(v) and not (legacy and isinstance(v, dict) and v.get("is_reference_prior") is True)
+    }
+    for k, v in verified_catalog_weights().items():
+        kept.setdefault(k, v)
+    return kept
+
 
 class BenchmarkCatalogMixin:
-    """Canonical benchmark catalog and psychological baseline priors."""
+    """Verified reference catalog (theoretical background, at most one published effect size)."""
 
     def _get_canonical_benchmark_catalog(self) -> Dict[str, Any]:
-        """Pre-calibrated benchmark psycholinguistic weights from seminal peer-reviewed literature."""
+        """Return the verified reference catalog in the scientific_weights.json schema."""
         return {
             "meta": {
-                "schema_version": "1.3.1",
-                "total_calibrated_markers": 10,
-                "framework": "who?? Autonomous Academic Research Agent v4.0",
-                "epistemic_standard": "Bayesian Meta-Analytic Calibration (Pennebaker, Kahneman & Tversky)",
+                "schema_version": CATALOG_SCHEMA_VERSION,
+                "total_reference_markers": len(_CATALOG_ENTRIES),
+                "description": (
+                    "Verified references used as theoretical background. Entries with "
+                    f"evidence_type {THEORETICAL_BACKGROUND} carry no effect size; only values reported in the "
+                    "cited paper are stored."
+                ),
             },
             "calibrated_weights": {
-                "high_pronoun_density_I::Neuroticism": {
-                    "behavioral_marker": "high_pronoun_density_I",
-                    "correlated_psychometric": "Neuroticism",
-                    "correlation_coefficient_r": 0.42,
-                    "sample_size_total": 2450,
-                    "confidence_score": 0.88,
-                    "evidence_source": "DOI:10.1016/j.chb.2024.108123",
-                    "evidence_sources": ["DOI:10.1016/j.chb.2024.108123", "DOI:10.1177/0261927X09351676"],
-                    "doi_url": "https://doi.org/10.1016/j.chb.2024.108123",
-                    "evidence_type": "REFERENCE_BASELINE_PRIOR",
-                    "is_reference_prior": True,
-                    "bayesian_updates_count": 1,
-                    "agent_reasoning_note": "Agent Scientific Reasoning Note: Across a 2,450-participant cohort, self-referential pronoun usage (I-talk) showed a statistically significant positive correlation with neuroticism (r=0.42, p<0.001).",
-                    "extracted_at": "2026-01-15T12:00:00Z",
-                },
-                "high_pronoun_density_we::Social Cohesion": {
-                    "behavioral_marker": "high_pronoun_density_we",
-                    "correlated_psychometric": "Social Cohesion",
-                    "correlation_coefficient_r": 0.39,
-                    "sample_size_total": 1850,
-                    "confidence_score": 0.86,
-                    "evidence_source": "DOI:10.1177/0261927X09351676",
-                    "evidence_sources": ["DOI:10.1177/0261927X09351676"],
-                    "doi_url": "https://doi.org/10.1177/0261927X09351676",
-                    "evidence_type": "REFERENCE_BASELINE_PRIOR",
-                    "is_reference_prior": True,
-                    "bayesian_updates_count": 1,
-                    "agent_reasoning_note": "Agent Scientific Reasoning Note: First-person plural pronoun usage (we-talk) shows moderate-to-strong alignment with collective institutional belonging and group loyalty indicators (r=0.39, p<0.001).",
-                    "extracted_at": "2026-01-15T12:00:00Z",
-                },
-                "epistemic_overconfidence_dogmatism::Cognitive Closure": {
-                    "behavioral_marker": "epistemic_overconfidence_dogmatism",
-                    "correlated_psychometric": "Cognitive Closure",
-                    "correlation_coefficient_r": 0.48,
-                    "sample_size_total": 1320,
-                    "confidence_score": 0.90,
-                    "evidence_source": "DOI:10.1037/xge0000451",
-                    "evidence_sources": ["DOI:10.1037/xge0000451"],
-                    "doi_url": "https://doi.org/10.1037/xge0000451",
-                    "evidence_type": "REFERENCE_BASELINE_PRIOR",
-                    "is_reference_prior": True,
-                    "bayesian_updates_count": 1,
-                    "agent_reasoning_note": "Agent Scientific Reasoning Note: Unsubstantiated absolutist certainty markers (e.g., never, undoubtedly) correlate strongly with need for cognitive closure and confirmation bias (r=0.48).",
-                    "extracted_at": "2026-01-15T12:00:00Z",
-                },
-                "circadian_cognitive_drift_night::Nocturnal Executive Control Relaxation": {
-                    "behavioral_marker": "circadian_cognitive_drift_night",
-                    "correlated_psychometric": "Nocturnal Executive Control Relaxation",
-                    "correlation_coefficient_r": 0.36,
-                    "sample_size_total": 3500,
-                    "confidence_score": 0.92,
-                    "evidence_source": "DOI:10.1016/j.smrv.2023.101824",
-                    "evidence_sources": ["DOI:10.1016/j.smrv.2023.101824"],
-                    "doi_url": "https://doi.org/10.1016/j.smrv.2023.101824",
-                    "evidence_type": "REFERENCE_BASELINE_PRIOR",
-                    "is_reference_prior": True,
-                    "bayesian_updates_count": 1,
-                    "agent_reasoning_note": "Agent Scientific Reasoning Note [Reference Baseline Prior]: Observational sleep-and-cognition literature associates nocturnal communication windows with lower epistemic hedging and elevated affective expression (r=0.36).",
-                    "extracted_at": "2026-01-15T12:00:00Z",
-                },
-                "epistemic_gaslighting_dogmatism::Rhetorical Dominance": {
-                    "behavioral_marker": "epistemic_gaslighting_dogmatism",
-                    "correlated_psychometric": "Rhetorical Dominance",
-                    "correlation_coefficient_r": 0.44,
-                    "sample_size_total": 980,
-                    "confidence_score": 0.85,
-                    "evidence_source": "DOI:10.1016/j.cogsys.2021.04.002",
-                    "evidence_sources": ["DOI:10.1016/j.cogsys.2021.04.002"],
-                    "doi_url": "https://doi.org/10.1016/j.cogsys.2021.04.002",
-                    "evidence_type": "REFERENCE_BASELINE_PRIOR",
-                    "is_reference_prior": True,
-                    "bayesian_updates_count": 1,
-                    "agent_reasoning_note": "Agent Scientific Reasoning Note: Unsubstantiated absolutist framing correlates with epistemic pressure tactics (epistemic injustice/gaslighting) and rhetorical dominance (r=0.44).",
-                    "extracted_at": "2026-01-15T12:00:00Z",
-                },
-                "machiavellian_strategic_orientation::Strategic Utility & Tactical Leverage": {
-                    "behavioral_marker": "machiavellian_strategic_orientation",
-                    "correlated_psychometric": "Strategic Utility & Tactical Leverage",
-                    "correlation_coefficient_r": 0.45,
-                    "sample_size_total": 2800,
-                    "confidence_score": 0.91,
-                    "evidence_source": "DOI:10.1016/j.jrp.2013.08.003",
-                    "evidence_sources": ["DOI:10.1016/j.jrp.2013.08.003"],
-                    "doi_url": "https://doi.org/10.1016/j.jrp.2013.08.003",
-                    "evidence_type": "REFERENCE_BASELINE_PRIOR",
-                    "is_reference_prior": True,
-                    "bayesian_updates_count": 1,
-                    "agent_reasoning_note": "Agent Scientific Reasoning Note: Machiavellian and utilitarian discourse patterns correlate with instrumental power seeking and asymmetric advantage framing in negotiations (r=0.45).",
-                    "extracted_at": "2026-01-15T12:00:00Z",
-                },
-                "high_need_for_cognitive_closure::Ambiguity Intolerance & Decision Freezing": {
-                    "behavioral_marker": "high_need_for_cognitive_closure",
-                    "correlated_psychometric": "Ambiguity Intolerance & Decision Freezing",
-                    "correlation_coefficient_r": 0.48,
-                    "sample_size_total": 1950,
-                    "confidence_score": 0.89,
-                    "evidence_source": "DOI:10.1037/0022-3514.67.6.1049",
-                    "evidence_sources": ["DOI:10.1037/0022-3514.67.6.1049"],
-                    "doi_url": "https://doi.org/10.1037/0022-3514.67.6.1049",
-                    "evidence_type": "REFERENCE_BASELINE_PRIOR",
-                    "is_reference_prior": True,
-                    "bayesian_updates_count": 1,
-                    "agent_reasoning_note": "Agent Scientific Reasoning Note: Need for cognitive closure (NFCS) strongly correlates with ambiguity intolerance and urgency toward binding, conclusive decisions (r=0.48).",
-                    "extracted_at": "2026-01-15T12:00:00Z",
-                },
-                "heightened_loss_aversion_threat_vigilance::Prospect Threat Vigilance & Defensive Risk": {
-                    "behavioral_marker": "heightened_loss_aversion_threat_vigilance",
-                    "correlated_psychometric": "Prospect Threat Vigilance & Defensive Risk",
-                    "correlation_coefficient_r": 0.52,
-                    "sample_size_total": 3200,
-                    "confidence_score": 0.94,
-                    "evidence_source": "DOI:10.2307/1914185",
-                    "evidence_sources": ["DOI:10.2307/1914185"],
-                    "doi_url": "https://doi.org/10.2307/1914185",
-                    "evidence_type": "REFERENCE_BASELINE_PRIOR",
-                    "is_reference_prior": True,
-                    "bayesian_updates_count": 1,
-                    "agent_reasoning_note": "Agent Scientific Reasoning Note: Under Prospect Theory, elevated loss-lexicon density aligns with heightened threat vigilance (loss aversion lambda ~ 1.85) (r=0.52).",
-                    "extracted_at": "2026-01-15T12:00:00Z",
-                },
-                "affective_volatility_reactivity::Emotional Instability & Surge Dynamics": {
-                    "behavioral_marker": "affective_volatility_reactivity",
-                    "correlated_psychometric": "Emotional Instability & Surge Dynamics",
-                    "correlation_coefficient_r": 0.41,
-                    "sample_size_total": 1600,
-                    "confidence_score": 0.87,
-                    "evidence_source": "DOI:10.1037/0022-3514.89.5.795",
-                    "evidence_sources": ["DOI:10.1037/0022-3514.89.5.795"],
-                    "doi_url": "https://doi.org/10.1037/0022-3514.89.5.795",
-                    "evidence_type": "REFERENCE_BASELINE_PRIOR",
-                    "is_reference_prior": True,
-                    "bayesian_updates_count": 1,
-                    "agent_reasoning_note": "Agent Scientific Reasoning Note: Frequency of affective oscillation and agitation markers correlates meaningfully with emotional reactivity under pressure (r=0.41).",
-                    "extracted_at": "2026-01-15T12:00:00Z",
-                },
-                "moral_foundation_individual_fairness::Moral Foundation (Fairness/Care)": {
-                    "behavioral_marker": "moral_foundation_individual_fairness",
-                    "correlated_psychometric": "Moral Foundation (Fairness/Care)",
-                    "correlation_coefficient_r": 0.46,
-                    "sample_size_total": 4500,
-                    "confidence_score": 0.93,
-                    "evidence_source": "DOI:10.1037/a0021847",
-                    "evidence_sources": ["DOI:10.1037/a0021847"],
-                    "doi_url": "https://doi.org/10.1037/a0021847",
-                    "evidence_type": "REFERENCE_BASELINE_PRIOR",
-                    "is_reference_prior": True,
-                    "bayesian_updates_count": 1,
-                    "agent_reasoning_note": "Agent Scientific Reasoning Note: Individual-focused fairness and care vocabulary exhibits a strong association with individualizing Moral Foundations profiles (r=0.46).",
-                    "extracted_at": "2026-01-15T12:00:00Z",
-                },
+                f"{e['behavioral_marker']}::{e['correlated_psychometric']}": dict(e) for e in _CATALOG_ENTRIES
             },
         }
 
     def _canonical_psychological_benchmarks(self) -> List[Dict[str, Any]]:
-        """Canonical peer-reviewed foundational literature (explicitly tagged as reference baseline priors)."""
-        return [
-            {
-                "title": "The Psychological Meaning of Words: LIWC and Text Analysis",
-                "year": "2010",
-                "doi_or_url": "https://doi.org/10.1177/0261927X09351676",
-                "doi": "DOI:10.1177/0261927X09351676",
-                "abstract": "Pennebaker et al. demonstrate that functional word usage (pronouns, prepositions, epistemic particles) reliably reflects attentional focus, social integration, and cognitive complexity.",
-                "repository": "Journal of Language and Social Psychology",
-                "query_matched": "canonical_linguistic_inquiry",
-                "correlated_psychometric": "Social Cohesion",
-                "reference_r": 0.39,
-                "reference_n": 1850,
-                "evidence_type": "REFERENCE_BASELINE_PRIOR",
+        """Verified references as literature records (never used to pad search results)."""
+        out: List[Dict[str, Any]] = []
+        for e in _CATALOG_ENTRIES:
+            doi = e["evidence_source"].replace("DOI:", "")
+            out.append({
+                "title": e["citation"],
+                "doi_or_url": e["doi_url"],
+                "doi": e["evidence_source"],
+                "abstract": e["agent_reasoning_note"],
+                "repository": "Verified reference catalog",
+                "query_matched": f"reference_{e['behavioral_marker']}",
+                "correlated_psychometric": e["correlated_psychometric"],
+                "reference_r": e["correlation_coefficient_r"],
+                "reference_n": e["sample_size_total"],
+                "evidence_type": e["evidence_type"],
                 "is_reference_prior": True,
-                "agent_reasoning_note": "Agent Scientific Reasoning Note [Reference Baseline Prior]: In an N=1850 cohort, first-person plural pronouns (we-talk) correlated with collective belonging at r=0.39.",
-            },
-            {
-                "title": "Epistemic Humility and Cognitive Calibration in Complex Reasoning",
-                "year": "2018",
-                "doi_or_url": "https://doi.org/10.1037/xge0000451",
-                "doi": "DOI:10.1037/xge0000451",
-                "abstract": "Explores how verbal uncertainty markers correlate with probabilistic forecasting skill, analytical calibration, and resistance to confirmation bias.",
-                "repository": "Journal of Experimental Psychology",
-                "query_matched": "canonical_epistemic_calibration",
-                "correlated_psychometric": "Cognitive Closure",
-                "reference_r": 0.48,
-                "reference_n": 1320,
-                "evidence_type": "REFERENCE_BASELINE_PRIOR",
-                "is_reference_prior": True,
-                "agent_reasoning_note": "Agent Scientific Reasoning Note [Reference Baseline Prior]: Unsubstantiated absolutist certainty markers (e.g., never, undoubtedly) correlate with need for cognitive closure at r=0.48.",
-            },
-            {
-                "title": "Tracking Temporal Shift in Ideological and Cognitive Networks",
-                "year": "2021",
-                "doi_or_url": "https://doi.org/10.1016/j.cogsys.2021.04.002",
-                "doi": "DOI:10.1016/j.cogsys.2021.04.002",
-                "abstract": "Demonstrates temporal topic modeling and semantic graph analysis for mapping ideological persistence, abandonment, and emerging problem formulations.",
-                "repository": "Cognitive Systems Research",
-                "query_matched": "canonical_topic_evolution",
-                "correlated_psychometric": "Rhetorical Dominance",
-                "reference_r": 0.44,
-                "reference_n": 980,
-                "evidence_type": "REFERENCE_BASELINE_PRIOR",
-                "is_reference_prior": True,
-                "agent_reasoning_note": "Agent Scientific Reasoning Note [Reference Baseline Prior]: Conceptual oppositions in temporal topic flow serve as indicators of ideological tension (r=0.44).",
-            },
-            {
-                "title": "The Dark Triad of Personality: Narcissism, Machiavellianism, and Psychopathy",
-                "year": "2002",
-                "doi_or_url": "https://doi.org/10.1016/S0092-6566(02)00505-6",
-                "doi": "DOI:10.1016/S0092-6566(02)00505-6",
-                "abstract": "Paulhus and Williams introduce the Short Dark Triad (SD3). Machiavellianism is characterized by cold strategic calculation, manipulative utility, and cynical pragmatism.",
-                "repository": "Journal of Research in Personality",
-                "query_matched": "canonical_machiavellianism",
-                "correlated_psychometric": "Strategic Utility & Tactical Leverage",
-                "reference_r": 0.45,
-                "reference_n": 2800,
-                "evidence_type": "REFERENCE_BASELINE_PRIOR",
-                "is_reference_prior": True,
-                "agent_reasoning_note": "Agent Scientific Reasoning Note [Reference Baseline Prior]: Across a multi-site study (N=2800), Machiavellianism scores strongly tracked strategic utility discourse (r=0.45).",
-            },
-            {
-                "title": "Individual Differences in Need for Cognitive Closure",
-                "year": "1994",
-                "doi_or_url": "https://doi.org/10.1037/0022-3514.67.6.1049",
-                "doi": "DOI:10.1037/0022-3514.67.6.1049",
-                "abstract": "Webster and Kruglanski validate the Need for Closure Scale (NFCS). High closure individuals exhibit urgent preference for order, predictability, and decisive closure.",
-                "repository": "Journal of Personality and Social Psychology",
-                "query_matched": "canonical_need_for_closure",
-                "correlated_psychometric": "Ambiguity Intolerance & Decision Freezing",
-                "reference_r": 0.48,
-                "reference_n": 1950,
-                "evidence_type": "REFERENCE_BASELINE_PRIOR",
-                "is_reference_prior": True,
-                "agent_reasoning_note": "Agent Scientific Reasoning Note [Reference Baseline Prior]: In an N=1950 cohort, need for cognitive closure correlated with ambiguity intolerance and demand for decisive closure (r=0.48).",
-            },
-            {
-                "title": "Prospect Theory: An Analysis of Decision under Risk",
-                "year": "1979",
-                "doi_or_url": "https://doi.org/10.2307/1914185",
-                "doi": "DOI:10.2307/1914185",
-                "abstract": "Kahneman and Tversky present Prospect Theory, demonstrating that losses loom larger than gains (loss aversion ratio ~ 1.8 to 2.25) causing asymmetric risk behavior.",
-                "repository": "Econometrica",
-                "query_matched": "canonical_loss_aversion",
-                "correlated_psychometric": "Prospect Threat Vigilance & Defensive Risk",
-                "reference_r": 0.52,
-                "reference_n": 3200,
-                "evidence_type": "REFERENCE_BASELINE_PRIOR",
-                "is_reference_prior": True,
-                "agent_reasoning_note": "Agent Scientific Reasoning Note [Reference Baseline Prior]: Empirical experiments (N=3200) confirmed that loss salience outweighs gain pursuit (lambda=1.85), driving defensive risk reflexes (r=0.52).",
-            },
-            {
-                "title": "Mapping the Moral Domain: Moral Foundations Theory and Ideology",
-                "year": "2011",
-                "doi_or_url": "https://doi.org/10.1037/a0021847",
-                "doi": "DOI:10.1037/a0021847",
-                "abstract": "Graham, Haidt et al. establish Moral Foundations Theory, measuring individualizing foundations (care, fairness) versus binding foundations (loyalty, authority, sanctity).",
-                "repository": "Journal of Personality and Social Psychology",
-                "query_matched": "canonical_moral_foundations",
-                "correlated_psychometric": "Moral Foundation (Fairness/Care)",
-                "reference_r": 0.46,
-                "reference_n": 4500,
-                "evidence_type": "REFERENCE_BASELINE_PRIOR",
-                "is_reference_prior": True,
-                "agent_reasoning_note": "Agent Scientific Reasoning Note [Reference Baseline Prior]: In an international dataset (N=4500), moral foundations vocabulary distinguished institutional loyalty vs. individual rights priority (r=0.46).",
-            },
-        ]
+                "agent_reasoning_note": e["agent_reasoning_note"],
+                "doi_plain": doi,
+            })
+        return out

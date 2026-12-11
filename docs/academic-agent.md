@@ -13,7 +13,10 @@ The `who.learn.autonomous_researcher` (`AcademicResearcher`) module grounds beha
 
 - **`QUANTITATIVE_EXTRACTED`**: Retrieved papers reporting explicit empirical correlation (`r`) and sample size (`N >= 10`), eligible for Fisher-z Bayesian weight updates.
 - **`QUALITATIVE_ABSTRACT_MATCH`**: Retrieved relevant abstracts lacking explicit `r` or `N`; preserved qualitatively (`r=None`, `N=None`) and excluded from Bayesian Fisher updates.
-- **`REFERENCE_BASELINE_PRIOR`**: Curated canonical baseline studies, explicitly tagged as reference priors and never attributed to unrelated retrieved papers.
+- **`THEORETICAL_BACKGROUND_NO_EFFECT_SIZE`**: Built-in references, checked against Crossref, that explain why a marker is measured. They carry no correlation, sample size or confidence (`r=None`), are never added to search results and never become findings.
+- **`VERIFIED_PUBLISHED_EFFECT`**: The single built-in reference whose effect size is stated exactly as the paper reports it (Tackman et al., 2019: I-talk and depression, r = .10, 95% CI [.07, .13], N = 4,754).
+
+Numeric thresholds in behavioral boundaries and simulation defaults (for example the loss-aversion default 1.85) are who?? heuristics, not values taken from the cited papers. When no retrieved study reports an effect size, the referee's `consensus_r` is a fixed default prior (0.25), reported with `consensus_source: UNINFORMATIVE_DEFAULT_PRIOR`.
 
 ## AI Scientific Referee (0-100 Rigor Index)
 

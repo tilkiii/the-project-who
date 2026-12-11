@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Tuple
 
 from who.config import call_llm
 from who.harvest.social_context_ingestor import load_cultural_signals
+from who.learn.research.benchmarks import RETRACTED_CATALOG_DOIS, THEORETICAL_BACKGROUND, upgrade_weights
 from who.utils.logger import get_logger
 
 logger = get_logger("who.engine.psych_insights")
@@ -38,6 +39,17 @@ class PsychInsights:
                     literature = json.load(f)
             except Exception:
                 pass
+        if not isinstance(literature, list):
+            literature = []
+        # Older runs padded this file with reference "priors" whose r/N were not in the cited papers.
+        # Only genuinely retrieved records are shown or allowed as citations.
+        literature = [
+            lit for lit in literature
+            if isinstance(lit, dict)
+            and not lit.get("is_reference_prior")
+            and lit.get("evidence_type") != "REFERENCE_BASELINE_PRIOR"
+            and not any(bad in json.dumps(lit, ensure_ascii=False) for bad in RETRACTED_CATALOG_DOIS)
+        ]
 
         # Load scientific weights (dynamically calibrated by Autonomous Academic Research Agent)
         weights_file = self.dirs.learned_skills_dir / "scientific_weights.json"
@@ -61,31 +73,48 @@ class PsychInsights:
             except Exception:
                 pass
 
-        calibrated_weights = scientific_weights_catalog.get("calibrated_weights", {})
+        calibrated_weights = scientific_weights_catalog.get("calibrated_weights", {}) or {}
+        if calibrated_weights:
+            # Stores written before 1.5.2 carry reference priors with numbers the cited papers never
+            # reported; read them through the verified catalog instead (the file itself is not changed).
+            calibrated_weights = upgrade_weights(
+                calibrated_weights, (scientific_weights_catalog.get("meta") or {}).get("schema_version")
+            )
         agent_reasoning_items = []
-        for key, w in list(calibrated_weights.items())[:5]:
+        for key, w in calibrated_weights.items():
+            if len(agent_reasoning_items) >= 5:
+                break
+            if not isinstance(w, dict):
+                continue
+            blob = json.dumps(w, ensure_ascii=False)
+            if any(bad in blob for bad in RETRACTED_CATALOG_DOIS):
+                # Stale entry from an older weights store; its numbers were never in the cited paper.
+                continue
             marker = w.get("behavioral_marker", "")
             trait = w.get("correlated_psychometric", "")
             raw_r = w.get("correlation_coefficient_r")
-            r_val = raw_r if raw_r is not None else "N/A"
-            conf = int(w.get("confidence_score", 0.85) * 100)
+            raw_n = w.get("sample_size_total")
+            raw_conf = w.get("confidence_score")
+            evidence_type = w.get("evidence_type", THEORETICAL_BACKGROUND)
+            legacy_prior = evidence_type == "REFERENCE_BASELINE_PRIOR"
+            # Only verified published effects and effects extracted from retrieved papers carry numbers.
+            show_numbers = raw_r is not None and not legacy_prior
             doi = w.get("evidence_source", "")
             doi_url = w.get("doi_url") or (f"https://doi.org/{doi.replace('DOI:', '')}" if doi.startswith("DOI:") else "")
-            note = w.get("agent_reasoning_note", "")
-            raw_n = w.get("sample_size_total")
-            sample_n = raw_n if raw_n is not None else "N/A"
-            evidence_type = w.get("evidence_type", "REFERENCE_BASELINE_PRIOR")
 
             agent_reasoning_items.append({
                 "marker": marker,
                 "trait": trait,
-                "r": r_val,
-                "confidence_pct": conf,
+                "r": raw_r if show_numbers else None,
+                "ci_95": w.get("correlation_ci_95") if show_numbers else None,
+                "confidence_pct": int(float(raw_conf) * 100) if (show_numbers and raw_conf is not None) else None,
                 "doi": doi,
                 "doi_url": doi_url,
-                "sample_size": sample_n,
-                "evidence_type": evidence_type,
-                "note": note,
+                "citation": w.get("citation", ""),
+                "evidence_sources": [str(x) for x in (w.get("evidence_sources") or []) if x],
+                "sample_size": raw_n if show_numbers else None,
+                "evidence_type": THEORETICAL_BACKGROUND if legacy_prior else evidence_type,
+                "note": w.get("agent_reasoning_note", "") if not legacy_prior else "",
             })
 
         # 2. Load learned features (includes chronomics and epistemic manipulation index)
@@ -193,7 +222,8 @@ class PsychInsights:
             "- If no literature or weights are listed, write 'No retrieved literature is available for this profile.' instead of filling the gap from memory.\n"
             "- Never assert deterministic psychological profiles.\n"
             "- Use: 'Based on observed evidence...', 'The data suggests a plausible alignment with...'\n"
-            "- Assign quantified confidence scores to each observed pattern.\n"
+            "- Do not invent percentages or confidence scores; describe confidence in words unless a number is listed in the prompt.\n"
+            "- Entries marked THEORETICAL_BACKGROUND_NO_EFFECT_SIZE explain why a marker is measured; they report no effect size, so never attach a number to them.\n"
             "- Include exact psychoinformatic metrics: Circadian Epistemic Drift, Cognitive Dissonance Tensions, and Manipulation Risk Index.\n"
         )
 
@@ -211,7 +241,7 @@ class PsychInsights:
             f"- {chronomics_stmt}\n"
             f"- {dissonance_stmt}\n"
             f"- {manipulation_stmt}\n\n"
-            f"AUTONOMOUS ACADEMIC RESEARCH AGENT CALIBRATED WEIGHTS & EMPIRICAL CORRELATIONS:\n"
+            f"REFERENCE LITERATURE (verified; r/N present only where the cited paper reports them):\n"
             f"{json.dumps(agent_reasoning_items, indent=2)}\n\n"
             f"RETRIEVED SCIENTIFIC LITERATURE:\n{json.dumps(literature[:4])}\n\n"
             "Generate a structured Behavioral Science Report containing:\n"
@@ -249,19 +279,29 @@ class PsychInsights:
         if agent_reasoning_items:
             notes_lines = []
             for it in agent_reasoning_items:
-                r_disp = f"r={it['r']}" if it["r"] != "N/A" else "N/A"
-                notes_lines.append(
-                    f"- **{it['marker']}** -> **{it['trait']}** (Correlation: `{r_disp}`, Confidence: `{it['confidence_pct']}%`, N={it['sample_size']}, Tier: `{it['evidence_type']}`)\n"
-                    f"  * **Evidence Source (DOI):** [{it['doi']}]({it['doi_url']})\n"
-                    f"  * **{it['note']}**"
+                if it["r"] is not None:
+                    ci = it.get("ci_95")
+                    ci_txt = f", 95% CI [{ci[0]}, {ci[1]}]" if ci else ""
+                    n_txt = f", N={it['sample_size']}" if it.get("sample_size") is not None else ""
+                    ci_txt = f", 95% CI [{ci[0]:.2f}, {ci[1]:.2f}]" if ci else ""
+                    effect = f"Published effect: `r={float(it['r']):.2f}{ci_txt}{n_txt}`"
+                else:
+                    effect = "No verified effect size (theoretical basis only)"
+                source = it.get("citation") or it["doi"]
+                line = (
+                    f"- **{it['marker']}** -> **{it['trait']}** ({effect}; Tier: `{it['evidence_type']}`)\n"
+                    f"  * **Source:** {source} [{it['doi']}]({it['doi_url']})"
                 )
+                if it.get("note"):
+                    line += f"\n  * {it['note']}"
+                notes_lines.append(line)
             notes_block = "\n".join(notes_lines)
             academic_segment = (
-                f"\n\n---\n\n### 📚 Autonomous Academic Agent Calibration & Scientific Reasoning\n"
+                f"\n\n---\n\n### 📚 Reference Literature (theoretical background)\n"
                 f"{notes_block}\n"
             )
 
-        if "Autonomous Academic Agent Calibration" not in report_content and academic_segment:
+        if "Reference Literature (theoretical background)" not in report_content and academic_segment:
             report_content += academic_segment
 
         if chronomics_stmt not in report_content and "Circadian Drift" not in report_content:
@@ -325,7 +365,7 @@ class PsychInsights:
             "public_vs_private_divergence": pub_priv,
             "public_vs_private_statement": public_vs_private_stmt,
             "cultural_signals": cultural_signals,
-            "scientific_weights": list(calibrated_weights.values()),
+            "scientific_weights": _displayable_weights(calibrated_weights),
             "agent_reasoning_items": agent_reasoning_items,
             "innovative_metrics": {
                 "chronomics": chronomics,
@@ -337,6 +377,28 @@ class PsychInsights:
             "confidence_score": report_confidence,
             "unverified_items_removed": removed_items,
         }
+
+
+def _displayable_weights(calibrated_weights: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Weights safe to show: retracted-DOI entries dropped, numbers kept only where they are verified."""
+    out: List[Dict[str, Any]] = []
+    for w in calibrated_weights.values():
+        if not isinstance(w, dict):
+            continue
+        if any(bad in json.dumps(w, ensure_ascii=False) for bad in RETRACTED_CATALOG_DOIS):
+            continue
+        item = dict(w)
+        if item.get("evidence_type") == "REFERENCE_BASELINE_PRIOR":
+            # Legacy prior from an old weights store: its numbers were never in the cited paper.
+            item.update({
+                "correlation_coefficient_r": None,
+                "sample_size_total": None,
+                "confidence_score": None,
+                "agent_reasoning_note": "",
+                "evidence_type": THEORETICAL_BACKGROUND,
+            })
+        out.append(item)
+    return out
 
 
 _R_VALUE_RE = re.compile(r"\$?\s*\br\s*=\s*\$?\s*(-?\d*\.\d+)\s*\$?")
@@ -357,7 +419,7 @@ def _strip_unverified_scholarship(
     for it in weight_items:
         if isinstance(it.get("r"), (int, float)):
             allowed_r.add(round(float(it["r"]), 2))
-        for key in ("doi", "doi_url"):
+        for key in ("doi", "doi_url", "evidence_sources"):
             for m in _DOI_RE.findall(str(it.get(key) or "")):
                 allowed_doi.add(m.lower().rstrip("."))
     for lit in literature:

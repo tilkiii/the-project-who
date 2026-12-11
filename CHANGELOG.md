@@ -4,6 +4,20 @@ All notable changes to **`who??` (`the-project-who`)** are documented in this fi
 
 ## [Unreleased]
 
+## [1.5.2] - 2026-12-11
+
+### Removed — unverified literature statistics
+Removed unverified literature statistics from the built-in reference catalog and from everything that displayed it. Earlier releases shipped ten "calibrated weights" and seven reference "papers" with correlations (r = 0.36–0.52), sample sizes, confidence scores and p-values that the cited papers do not report, and six DOIs that could not be verified (their titles were invented). These values reached `psych-insights` reports, the LLM prompt, the CLI weights table and `retrieved_academic_literature.json`.
+
+- **Reference catalog (`who.learn.research.benchmarks`).** Rebuilt from six references checked against Crossref (authors, title, journal, year, DOI): Tackman et al. 2019; Tausczik & Pennebaker 2010; Webster & Kruglanski 1994; Kahneman & Tversky 1979 with Tversky & Kahneman 1992; Paulhus & Williams 2002 with Jones & Paulhus 2014 (SD3); Graham et al. 2011. They are tagged `THEORETICAL_BACKGROUND_NO_EFFECT_SIZE` with `r`, `N` and confidence set to `None`. The only effect size kept is the one the paper reports: I-talk and depression, r = .10, 95% CI [.07, .13], N = 4,754 (Tackman et al., 2019), tagged `VERIFIED_PUBLISHED_EFFECT`. The "Bayesian Meta-Analytic Calibration" claim is gone from the catalog metadata.
+- **Existing weights stores.** `scientific_weights.json` files with an older schema, or that cite a removed DOI, are migrated on first use: old reference priors are replaced by the verified catalog; effect sizes extracted from retrieved papers are kept.
+- **No padding.** `research_markers` no longer adds reference entries when a live search finds fewer than six papers (same principle as H5 in 1.5.1), and reference entries are never turned into findings with r/N.
+- **Display.** `psych-insights` (report, LLM prompt and result), the CLI table and the research tables show "no verified effect size (theoretical basis only)" instead of numbers for background references. Stale entries from older stores (legacy priors, removed DOIs, padded literature records) are filtered or stripped of numbers. The prompt no longer asks the model for numeric confidence scores.
+- **Referee default prior.** When no retrieved study reports an effect size, `consensus_r` (0.25) is labelled `consensus_source: UNINFORMATIVE_DEFAULT_PRIOR` with `consensus_is_default_prior: true`, and behavioral boundaries report it as `default_prior_r`, not as `meta_analytic_consensus_r`.
+- **Citations.** Corrected the Kahneman & Tversky (1979) title and the SD3 attribution (Jones & Paulhus, 2014) in the behavioral rules. Every rule and boundary now carries a `threshold_basis` note: thresholds are who?? heuristics, not values from the cited papers. The reference distributions are no longer described as normative data from SD3/NFCS/PANAS. The loss-aversion default 1.85 is documented as a heuristic (Tversky & Kahneman 1992 report a median λ ≈ 2.25 for monetary gambles). The music/personality disclaimer no longer quotes an unverified r range.
+
+Locally generated, git-ignored stores (for example `profiles/scientific_weights.json` and per-profile `retrieved_academic_literature.json`) keep their old contents until they are regenerated; the weights store is migrated automatically the next time the researcher runs, and `psych-insights` filters stale entries when reading.
+
 ## [1.5.1] - 2026-12-11
 
 Bug-fix release from a full bug hunt on 1.5.0. The focus is evidence honesty (AGENTS.md §3) and failing cleanly.

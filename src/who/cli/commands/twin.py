@@ -190,26 +190,28 @@ def psych_insights(
 
     weights = report.get("scientific_weights", [])
     if weights:
-        w_table = Table(title=f"📚 Autonomous Academic Research Agent: Calibrated Scientific Weights ({target})", header_style="bold green")
+        w_table = Table(title=f"📚 Reference Literature & Extracted Effect Sizes ({target})", header_style="bold green")
         w_table.add_column("Behavioral Marker", style="bold white", width=22)
-        w_table.add_column("Correlated Psychometric", style="cyan", width=22)
+        w_table.add_column("Construct", style="cyan", width=22)
         w_table.add_column("Evidence Tier", style="blue", width=24)
-        w_table.add_column("Correlation (r)", style="green", width=15)
-        w_table.add_column("Confidence", style="yellow", width=10)
-        w_table.add_column("Evidence Source (DOI)", style="magenta", width=26)
-        w_table.add_column("Agent Scientific Reasoning Note", style="dim")
+        w_table.add_column("Effect Size", style="green", width=18)
+        w_table.add_column("Source (DOI)", style="magenta", width=26)
+        w_table.add_column("Note", style="dim")
 
         for w in weights[:6]:
             raw_r = w.get("correlation_coefficient_r")
-            r_display = f"r={raw_r}" if raw_r is not None else "N/A"
+            if raw_r is None:
+                r_display = "no verified effect size"
+            else:
+                n_val = w.get("sample_size_total")
+                r_display = f"r={float(raw_r):.2f}" + (f", N={n_val}" if n_val is not None else "")
             w_table.add_row(
                 w.get("behavioral_marker", ""),
                 w.get("correlated_psychometric", ""),
-                w.get("evidence_type", "REFERENCE_BASELINE_PRIOR"),
+                w.get("evidence_type", "THEORETICAL_BACKGROUND_NO_EFFECT_SIZE"),
                 r_display,
-                f"{int(w.get('confidence_score', 0.8) * 100)}%",
                 w.get("evidence_source", ""),
-                w.get("agent_reasoning_note", ""),
+                w.get("agent_reasoning_note", "") or w.get("citation", ""),
             )
         console.print(w_table)
         console.print()

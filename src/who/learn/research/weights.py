@@ -18,24 +18,35 @@ class ScientificWeightsMixin:
     """Weights-store initialization, study ledger, pooled re-estimation and updates."""
 
     def _ensure_weights_store(self) -> None:
-        """Ensure global and profile-level scientific_weights.json exist with calibrated v1.3.1 benchmark priors."""
+        """
+        Ensure scientific_weights.json exists and carries the current verified reference catalog.
+
+        Older stores (schema < 2.0.0) contained reference "priors" whose r, N and confidence values
+        were not reported by the cited papers. On upgrade every reference-prior entry, and every entry
+        citing a retracted catalog DOI, is replaced by the verified catalog; weights extracted from
+        retrieved literature are kept.
+        """
+        from who.learn.research.benchmarks import CATALOG_SCHEMA_VERSION, RETRACTED_CATALOG_DOIS, upgrade_weights
+
         needs_write = not self.weights_file.exists()
         if not needs_write:
             try:
                 existing_txt = self.weights_file.read_text(encoding="utf-8")
                 existing_data = json.loads(existing_txt)
                 meta = existing_data.get("meta", {}) if isinstance(existing_data, dict) else {}
-                if meta.get("schema_version") != "1.3.1" or "28% drop" in existing_txt:
+                has_retracted = any(doi in existing_txt for doi in RETRACTED_CATALOG_DOIS)
+                if meta.get("schema_version") != CATALOG_SCHEMA_VERSION or has_retracted:
                     canonical = self._get_canonical_benchmark_catalog()
-                    cw = existing_data.setdefault("calibrated_weights", {})
-                    for k, v in canonical["calibrated_weights"].items():
-                        if k not in cw or "28% drop" in str(cw[k].get("agent_reasoning_note", "")):
-                            cw[k] = v
-                    existing_data["meta"] = canonical["meta"]
+                    old_cw = existing_data.get("calibrated_weights", {}) or {}
+                    cw = upgrade_weights(old_cw, meta.get("schema_version"))
+                    removed = sum(1 for k in old_cw if k not in cw)
+                    existing_data["calibrated_weights"] = cw
+                    existing_data["meta"] = {**canonical["meta"], "migrated_from_schema": meta.get("schema_version")}
                     self.weights_file.write_text(
                         json.dumps(existing_data, indent=2, ensure_ascii=False),
                         encoding="utf-8",
                     )
+                    logger.info(f"Upgraded {self.weights_file.name} to the verified reference catalog ({removed} stale entries replaced).")
                 return
             except Exception as e:
                 logger.debug(f"Could not validate existing scientific_weights.json ({e}); refreshing catalog.")
@@ -164,7 +175,13 @@ class ScientificWeightsMixin:
         for finding in new_findings:
             ev_type = finding.get("evidence_type")
             if (
-                ev_type in ("QUALITATIVE_ABSTRACT_MATCH", "REFERENCE_BASELINE_PRIOR", "NEEDS_REVIEW")
+                ev_type in (
+                    "QUALITATIVE_ABSTRACT_MATCH",
+                    "REFERENCE_BASELINE_PRIOR",
+                    "THEORETICAL_BACKGROUND_NO_EFFECT_SIZE",
+                    "VERIFIED_PUBLISHED_EFFECT",
+                    "NEEDS_REVIEW",
+                )
                 or finding.get("is_reference_prior") is True
                 or finding.get("eligible_for_bayesian_update") is False
                 or finding.get("correlation_coefficient_r") is None
@@ -312,12 +329,15 @@ class ScientificWeightsMixin:
                 new_count += 1
 
         catalog["calibrated_weights"] = weights_dict
+        from who.learn.research.benchmarks import CATALOG_SCHEMA_VERSION
+
         catalog["meta"] = {
+            "schema_version": CATALOG_SCHEMA_VERSION,
             "total_calibrated_markers": len(weights_dict),
             "skipped_qualitative_findings": skipped_qualitative_count,
             "duplicate_findings_skipped": duplicate_skipped_count,
             "last_synthesis_time": datetime.datetime.now(timezone.utc).isoformat(),
-            "epistemic_standard": "Fisher z-transformation Bayesian Meta-Analytic Calibration",
+            "pooling_method": "Fisher-z inverse-variance pooling of effect sizes extracted from retrieved papers",
         }
 
         # 1. Save to global profiles/scientific_weights.json

@@ -350,9 +350,8 @@ class AutonomousAcademicResearcher(LiteratureSourcesMixin, MetricExtractionMixin
                 seen_titles.add(clean_title)
                 deduped_papers.append(p)
 
-        # If sparse results or offline, ensure canonical peer-reviewed benchmark literature is included
-        if len(deduped_papers) < 6:
-            deduped_papers.extend(self._canonical_psychological_benchmarks())
+        # Sparse or failed searches are reported as such; reference-catalog entries are never added
+        # as if they had been retrieved (they carry no effect sizes for these markers).
 
         # 3. AI Peer-Review & Scientific Referee Evaluation
         # Evaluate harvested papers against empirical rigor axes (N, r, venue, consensus)
@@ -372,6 +371,7 @@ class AutonomousAcademicResearcher(LiteratureSourcesMixin, MetricExtractionMixin
                 marker=marker,
                 consensus_r=consensus_r,
                 gold_papers=gold_papers,
+                consensus_is_default_prior=bool(eval_result.get("consensus_is_default_prior")),
             )
             all_synthesized_boundaries[marker] = boundary_data
 
@@ -411,7 +411,7 @@ class AutonomousAcademicResearcher(LiteratureSourcesMixin, MetricExtractionMixin
             }
             p.setdefault(
                 "evidence_type",
-                "REFERENCE_BASELINE_PRIOR" if p.get("is_reference_prior") else "QUALITATIVE_ABSTRACT_MATCH",
+                "THEORETICAL_BACKGROUND_NO_EFFECT_SIZE" if p.get("is_reference_prior") else "QUALITATIVE_ABSTRACT_MATCH",
             )
 
         # 9. Target Profile Persistence
@@ -520,7 +520,7 @@ class AutonomousAcademicResearcher(LiteratureSourcesMixin, MetricExtractionMixin
         for p in deduped_papers:
             p.setdefault(
                 "evidence_type",
-                "REFERENCE_BASELINE_PRIOR" if p.get("is_reference_prior") else "QUALITATIVE_ABSTRACT_MATCH",
+                "THEORETICAL_BACKGROUND_NO_EFFECT_SIZE" if p.get("is_reference_prior") else "QUALITATIVE_ABSTRACT_MATCH",
             )
             if "agent_reasoning_note" not in p:
                 p["agent_reasoning_note"] = f"Agent Note: Indexed as qualitative reference background for '{topic}'."
@@ -579,13 +579,13 @@ class AutonomousAcademicResearcher(LiteratureSourcesMixin, MetricExtractionMixin
             ev_tier = (
                 p.get("evidence_type")
                 or metrics.get("evidence_type")
-                or ("REFERENCE_BASELINE_PRIOR" if p.get("is_reference_prior") else "QUALITATIVE_ABSTRACT_MATCH")
+                or ("THEORETICAL_BACKGROUND_NO_EFFECT_SIZE" if p.get("is_reference_prior") else "QUALITATIVE_ABSTRACT_MATCH")
             )
             r_val = metrics.get("correlation_coefficient_r")
             if r_val is not None:
                 metric_str = f"r={r_val}"
-            elif ev_tier == "REFERENCE_BASELINE_PRIOR":
-                metric_str = "Reference Prior"
+            elif ev_tier in ("THEORETICAL_BACKGROUND_NO_EFFECT_SIZE", "REFERENCE_BASELINE_PRIOR"):
+                metric_str = "Theoretical background (no effect size)"
             else:
                 metric_str = "Qualitative (no r reported)"
             note = p.get("agent_reasoning_note", "Relevant empirical literature.")[:55] + "..."

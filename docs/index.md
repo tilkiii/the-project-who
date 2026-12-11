@@ -14,7 +14,7 @@ You give it articles, transcripts, captions, documents or chat exports. It build
 - **Python Agent SDK:** `from who import CognitiveTwin, AcademicResearcher, list_targets` for agent workflows.
 - **Model Context Protocol (MCP) Server:** JSON-RPC 2.0 stdio server with 7 tools for Claude Desktop, Claude Code, Cursor and other MCP clients.
 - **5 lexical indicators:** Non-clinical lexical indicators for Strategic Pragmatism, Need for Closure, Prospect Risk Calibration, Affective Volatility and Moral Foundations, with `INSUFFICIENT_DATA` guards on short corpora.
-- **Literature lookup:** Searches arXiv, PubMed, Semantic Scholar and Crossref and keeps evidence tiers apart (`QUANTITATIVE_EXTRACTED`, `QUALITATIVE_ABSTRACT_MATCH`, `REFERENCE_BASELINE_PRIOR`).
+- **Literature lookup:** Searches arXiv, PubMed, Semantic Scholar and Crossref and keeps evidence tiers apart (`QUANTITATIVE_EXTRACTED`, `QUALITATIVE_ABSTRACT_MATCH`, `THEORETICAL_BACKGROUND_NO_EFFECT_SIZE`).
 
 ---
 

@@ -27,6 +27,14 @@ from who.utils.logger import get_logger
 
 logger = get_logger("who.learn.scientific_referee")
 
+#: consensus_source when no retrieved study supplied an effect size. The value is who??'s fixed default
+#: (prior_mean_r, 0.25), not a literature estimate, and must not be reported as one.
+UNINFORMATIVE_DEFAULT_PRIOR = "UNINFORMATIVE_DEFAULT_PRIOR"
+_DEFAULT_PRIOR_NOTE = (
+    "No retrieved study reported an effect size for this marker; consensus_r is who??'s fixed default "
+    "prior (0.25), not an estimate from the literature."
+)
+
 
 def fisher_z(r: float) -> float:
     """Fisher's r-to-z transformation for meta-analytic correlation pooling."""
@@ -252,7 +260,9 @@ class ScientificReferee:
                 "approved_count": 0,
                 "rejected_count": 0,
                 "consensus_r": prior_mean_r,
-                "consensus_source": "REFERENCE_BASELINE_PRIOR",
+                "consensus_source": UNINFORMATIVE_DEFAULT_PRIOR,
+                "consensus_is_default_prior": True,
+                "consensus_note": _DEFAULT_PRIOR_NOTE,
                 "observed_r_studies": 0,
                 "fisher_meta_analysis": {
                     "pooled_z": round(fisher_z(prior_mean_r), 4),
@@ -262,7 +272,7 @@ class ScientificReferee:
                     "observed_n_studies": 0,
                     "observed_r_studies": 0,
                     "imputed_n_studies_excluded_from_fisher": 0,
-                    "consensus_source": "REFERENCE_BASELINE_PRIOR",
+                    "consensus_source": UNINFORMATIVE_DEFAULT_PRIOR,
                     "cochran_q": 0.0,
                     "higgins_i2_pct": 0.0,
                 },
@@ -354,7 +364,7 @@ class ScientificReferee:
                     se_z = 0.25
                     ci_low_r = round(max(-0.99, prior_mean_r - 0.15), 3)
                     ci_high_r = round(min(0.99, prior_mean_r + 0.15), 3)
-                    consensus_source = "REFERENCE_BASELINE_PRIOR"
+                    consensus_source = UNINFORMATIVE_DEFAULT_PRIOR
                     observed_r_count = 0
 
                 meta_stats = {
@@ -373,7 +383,7 @@ class ScientificReferee:
                 }
         else:
             consensus_r = prior_mean_r
-            consensus_source = "REFERENCE_BASELINE_PRIOR"
+            consensus_source = UNINFORMATIVE_DEFAULT_PRIOR
             observed_r_count = 0
             meta_stats = {
                 "pooled_z": round(fisher_z(prior_mean_r), 4),
@@ -395,6 +405,8 @@ class ScientificReferee:
             "rejected_count": len(rejected),
             "consensus_r": consensus_r,
             "consensus_source": consensus_source,
+            "consensus_is_default_prior": consensus_source == UNINFORMATIVE_DEFAULT_PRIOR,
+            "consensus_note": _DEFAULT_PRIOR_NOTE if consensus_source == UNINFORMATIVE_DEFAULT_PRIOR else "",
             "observed_r_studies": observed_r_count,
             "fisher_meta_analysis": meta_stats,
             "ranked_papers": evaluated,
@@ -436,6 +448,8 @@ class ScientificReferee:
         metric_record["last_updated_at"] = datetime.datetime.now(timezone.utc).isoformat()
         metric_record["total_evaluations"] += evaluation_result.get("total_evaluated", 0)
         metric_record["consensus_r"] = evaluation_result.get("consensus_r", metric_record.get("consensus_r", 0.25))
+        metric_record["consensus_source"] = evaluation_result.get("consensus_source", UNINFORMATIVE_DEFAULT_PRIOR)
+        metric_record["consensus_is_default_prior"] = bool(evaluation_result.get("consensus_is_default_prior"))
         if "fisher_meta_analysis" in evaluation_result:
             metric_record["fisher_meta_analysis"] = evaluation_result["fisher_meta_analysis"]
 

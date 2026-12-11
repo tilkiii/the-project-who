@@ -58,9 +58,9 @@ def test_academic_researcher(tmp_path: Path):
     topics = [{"keywords": ["cryptography", "consensus"]}]
     papers = ar.research_markers(features, topics, max_papers_per_query=1)
 
-    assert len(papers) >= 1
-    assert "title" in papers[0]
-    assert "doi_or_url" in papers[0]
+    # conftest mocks every search source to return nothing; the result must stay empty
+    # (no reference-catalog padding) while the literature file is still written.
+    assert papers == []
     assert (tmp_path / "retrieved_academic_literature.json").exists()
 
 

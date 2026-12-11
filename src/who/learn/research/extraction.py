@@ -123,26 +123,13 @@ class MetricExtractionMixin:
                     matched_phenomenon = a_info.get("phenomenon", "")
                     break
 
-            if paper.get("is_reference_prior") or paper.get("evidence_type") == "REFERENCE_BASELINE_PRIOR":
-                extracted_findings.append({
-                    "behavioral_marker": matched_marker,
-                    "correlated_psychometric": paper.get("correlated_psychometric", matched_phenomenon or "Reference Behavioral Construct"),
-                    "correlation_coefficient_r": paper.get("reference_r"),
-                    "p_value": paper.get("reference_p"),
-                    "sample_size_n": paper.get("reference_n"),
-                    "methodology": "Canonical peer-reviewed reference baseline prior",
-                    "confidence_score": 0.85,
-                    "evidence_source": doi,
-                    "doi_url": doi_url,
-                    "evidence_type": "REFERENCE_BASELINE_PRIOR",
-                    "is_reference_prior": True,
-                    "eligible_for_bayesian_update": False,
-                    "agent_reasoning_note": paper.get(
-                        "agent_reasoning_note",
-                        f"Reference Baseline Prior: '{title[:80]}' indexed as foundational reference literature.",
-                    ),
-                    "extracted_at": datetime.datetime.now(timezone.utc).isoformat(),
-                })
+            if paper.get("is_reference_prior") or paper.get("evidence_type") in (
+                "REFERENCE_BASELINE_PRIOR",
+                "THEORETICAL_BACKGROUND_NO_EFFECT_SIZE",
+                "VERIFIED_PUBLISHED_EFFECT",
+            ):
+                # Reference-catalog entries are background, not retrieved findings: never turn them into
+                # findings with r / N (they live in the weights catalog with their verified values).
                 continue
 
             # 1. Attempt structured LLM extraction (verified against source text)

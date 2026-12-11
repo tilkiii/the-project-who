@@ -720,13 +720,13 @@ def research(
         ev_tier = (
             p.get("evidence_type")
             or metrics.get("evidence_type")
-            or ("REFERENCE_BASELINE_PRIOR" if p.get("is_reference_prior") else "QUALITATIVE_ABSTRACT_MATCH")
+            or ("THEORETICAL_BACKGROUND_NO_EFFECT_SIZE" if p.get("is_reference_prior") else "QUALITATIVE_ABSTRACT_MATCH")
         )
         r_val = metrics.get("correlation_coefficient_r")
         if r_val is not None:
             r_str = f"r={r_val}"
-        elif ev_tier == "REFERENCE_BASELINE_PRIOR":
-            r_str = "Ref Prior"
+        elif ev_tier in ("THEORETICAL_BACKGROUND_NO_EFFECT_SIZE", "REFERENCE_BASELINE_PRIOR"):
+            r_str = "No effect size"
         else:
             r_str = "Qual. N/A"
         source_lbl = f"{p.get('repository', '')} ({p.get('year', '2024')})"

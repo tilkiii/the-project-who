@@ -113,16 +113,20 @@ def test_bayesian_weight_updating_and_persistence(tmp_path: Path):
     profiles_dir = tmp_path / "profiles"
     agent = AutonomousAcademicResearcher(output_dir=tmp_path, profiles_dir=profiles_dir)
 
-    # 1. Initial State has benchmark weight for high_pronoun_density_I
+    # 1. Initial state carries the one verified published effect for high_pronoun_density_I
+    #    (Tackman et al., 2019: r = .10 with depression, N = 4,754).
+    key = "high_pronoun_density_I::Depression (self-referential language)"
     initial_weights = agent._load_current_weights()["calibrated_weights"]
-    prior_entry = initial_weights["high_pronoun_density_I::Neuroticism"]
+    prior_entry = initial_weights[key]
+    assert prior_entry["correlation_coefficient_r"] == 0.10
     prior_n = prior_entry["sample_size_total"]
+    assert prior_n == 4754
 
     # 2. Simulate new empirical finding with r=0.36, N=1500
     new_findings = [
         {
             "behavioral_marker": "high_pronoun_density_I",
-            "correlated_psychometric": "Neuroticism",
+            "correlated_psychometric": "Depression (self-referential language)",
             "correlation_coefficient_r": 0.36,
             "p_value": "< 0.001",
             "sample_size_n": 1500,
@@ -134,13 +138,13 @@ def test_bayesian_weight_updating_and_persistence(tmp_path: Path):
     ]
 
     updated_catalog = agent.update_scientific_weights(new_findings)
-    calibrated_entry = updated_catalog["calibrated_weights"]["high_pronoun_density_I::Neuroticism"]
+    calibrated_entry = updated_catalog["calibrated_weights"][key]
 
     # Verify Bayesian updating
     assert calibrated_entry["sample_size_total"] == prior_n + 1500
     assert calibrated_entry["bayesian_updates_count"] >= 2
-    # The updated r should be pooled between 0.36 and 0.42
-    assert 0.36 <= calibrated_entry["correlation_coefficient_r"] <= 0.42
+    # The updated r should be pooled between the published 0.10 and the new 0.36
+    assert 0.10 <= calibrated_entry["correlation_coefficient_r"] <= 0.36
     assert "DOI:10.1037/xge0009999" in calibrated_entry["evidence_sources"]
     assert "Bayesian Fisher-z" in calibrated_entry["agent_reasoning_note"]
 

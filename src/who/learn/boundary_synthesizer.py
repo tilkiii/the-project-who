@@ -18,6 +18,11 @@ from who.utils.logger import get_logger
 
 logger = get_logger("who.learn.boundary_synthesizer")
 
+HEURISTIC_THRESHOLD_NOTE = (
+    "who?? heuristic threshold on its own lexical marker score; not a value taken from the cited works, "
+    "which are theoretical background only."
+)
+
 
 class BoundarySynthesizer:
     """
@@ -25,7 +30,9 @@ class BoundarySynthesizer:
     actionable behavioral rules for target digital twin simulation.
     """
 
-    # Canonical Empirical Population Priors (derived from psychometric normative data: SD3, NFCS, Prospect Theory, PANAS)
+    # who?? heuristic reference distributions for its own lexical marker scores (0-1). They are hand-set
+    # defaults, NOT normative data from the SD3, NFCS, prospect-theory or PANAS literature: those
+    # instruments use different scales and never measured these lexical scores.
     NORMATIVE_DISTRIBUTIONS = {
         "machiavellianism_index": {
             "mean": 0.28,
@@ -91,6 +98,7 @@ class BoundarySynthesizer:
         marker: str,
         consensus_r: float = 0.25,
         gold_papers: Optional[List[Dict[str, Any]]] = None,
+        consensus_is_default_prior: bool = False,
     ) -> Dict[str, Any]:
         """
         Calibrate statistical distribution boundaries for a given behavioral marker.
@@ -116,7 +124,10 @@ class BoundarySynthesizer:
 
         return {
             "marker": marker,
-            "meta_analytic_consensus_r": consensus_r,
+            # A fixed default prior is not literature evidence: report it as such.
+            "meta_analytic_consensus_r": None if consensus_is_default_prior else consensus_r,
+            "default_prior_r": consensus_r if consensus_is_default_prior else None,
+            "threshold_basis": "who?? heuristic reference distribution (not taken from the cited papers)",
             "gold_evidence_count": len(gold_papers or []),
             "calibrated_distribution": {
                 "mean": norm["mean"],
@@ -167,7 +178,7 @@ class BoundarySynthesizer:
                     "demand asymmetric institutional utility, tangible payoff balance, and verifiable leverage in every negotiation. "
                     "Optimize cold rational utility independent of personal sentiment."
                 ),
-                "scientific_grounding": "Paulhus & Williams (2002) Dark Triad SD3; Bereczkei (2015) Machiavellian Intelligence Theory.",
+                "scientific_grounding": "Paulhus & Williams (2002) The Dark Triad of personality; Jones & Paulhus (2014) Introducing the Short Dark Triad (SD3); Bereczkei (2015) Machiavellian intelligence.",
             })
         elif mach_score < 0.20:
             rules.append({
@@ -225,7 +236,7 @@ class BoundarySynthesizer:
                     "Do not approve high-return initiatives unless explicit risk-mitigation guarantees and "
                     "loss-capping protocols are established."
                 ),
-                "scientific_grounding": "Kahneman & Tversky (1979) Prospect Theory: Risk Aversion in Choices Involving Gains and Losses.",
+                "scientific_grounding": "Kahneman & Tversky (1979) Prospect Theory: An Analysis of Decision under Risk.",
             })
         elif loss_ratio < 0.80:
             rules.append({
@@ -313,6 +324,10 @@ class BoundarySynthesizer:
                 "scientific_grounding": "Fricker (2007) Epistemic Injustice; Mercier & Sperber (2011) Why Do Humans Reason?.",
             })
 
+        for rule in rules:
+            # The cited works are theoretical background for the dimension; the numeric trigger is
+            # who??'s own heuristic cut-off on its lexical marker score.
+            rule.setdefault("threshold_basis", HEURISTIC_THRESHOLD_NOTE)
         return rules
 
     # -------------------------------------------------------------------------

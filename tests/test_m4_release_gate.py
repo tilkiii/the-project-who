@@ -30,8 +30,8 @@ runner = CliRunner()
 
 
 def test_v1_0_0_version_consistency():
-    """Verify package metadata, CLI --version flag, and MCP server handshake all report 1.5.1."""
-    assert who.__version__ == "1.5.1"
+    """Verify package metadata, CLI --version flag, and MCP server handshake all report 1.5.2."""
+    assert who.__version__ == "1.5.2"
 
     mcp = MCPServer()
     init_resp = mcp.handle_request({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})

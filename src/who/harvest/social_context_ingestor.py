@@ -29,8 +29,8 @@ from who.utils.text_cleaner import clean_text, redact_pii, sanitize_slug
 logger = get_logger("who.harvest.social_context")
 
 CULTURAL_EPISTEMIC_DISCLAIMER = (
-    "Cultural preferences (music playlists, genres, and visual showcase themes) exhibit modest empirical "
-    "correlations with personality dimensions (typically r ~ 0.15-0.30 in Rentfrow & Gosling / Greenberg et al.). "
+    "Cultural preferences (music playlists, genres, and visual showcase themes) show only small reported "
+    "correlations with personality dimensions (e.g., Rentfrow & Gosling, 2003, for music preferences). "
     "Use strictly as supporting cultural context and Public Persona framing — never as diagnostic proof."
 )
 

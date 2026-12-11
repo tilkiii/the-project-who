@@ -3,7 +3,7 @@ Milestone 3 verification suite:
 1. Honest psycholinguistics (lexical indicator framing, INSUFFICIENT_DATA thresholds,
    morphological stemming, and privative suffix guards).
 2. Strict 3-tier academic grounding (QUANTITATIVE_EXTRACTED vs QUALITATIVE_ABSTRACT_MATCH
-   vs REFERENCE_BASELINE_PRIOR, zero invented r/N/DOI/citation counts).
+   vs reference-catalog background, zero invented r/N/DOI/citation counts).
 3. Corpus- and knowledge-graph-conditioned scenario simulation with explicit provenance.
 """
 
@@ -80,14 +80,14 @@ def test_feature_extractor_morphological_stems_and_privative_guards():
 
 
 def test_academic_researcher_three_tier_evidence_separation(tmp_path: Path):
-    """Separate QUANTITATIVE_EXTRACTED, QUALITATIVE_ABSTRACT_MATCH, and REFERENCE_BASELINE_PRIOR."""
+    """Separate QUANTITATIVE_EXTRACTED, QUALITATIVE_ABSTRACT_MATCH, and reference-catalog background."""
     agent = AutonomousAcademicResearcher(output_dir=tmp_path, profiles_dir=tmp_path / "profiles")
 
     quant_paper = {
         "title": "Self-Referential Pronouns and Neuroticism",
         "year": "2024",
-        "doi": "DOI:10.1016/j.chb.2024.108123",
-        "doi_or_url": "https://doi.org/10.1016/j.chb.2024.108123",
+        "doi": "DOI:10.0000/test.quant.2024",
+        "doi_or_url": "https://doi.org/10.0000/test.quant.2024",
         "abstract": "In a sample of N=1850 participants, I-talk correlated with neuroticism (r = 0.41, p < 0.001).",
         "repository": "Computers in Human Behavior",
         "query_matched": "digital phenotyping first person singular pronouns",
@@ -127,11 +127,16 @@ def test_academic_researcher_three_tier_evidence_separation(tmp_path: Path):
     catalog = agent.update_scientific_weights([f_qual])
     assert catalog["meta"]["skipped_qualitative_findings"] == 1
 
-    # Canonical benchmarks must be tagged as reference baseline priors
+    # Reference catalog entries are tagged as background (or one verified published effect)
     benchmarks = agent._canonical_psychological_benchmarks()
     assert benchmarks
-    assert all(b["evidence_type"] == "REFERENCE_BASELINE_PRIOR" for b in benchmarks)
+    assert all(
+        b["evidence_type"] in ("THEORETICAL_BACKGROUND_NO_EFFECT_SIZE", "VERIFIED_PUBLISHED_EFFECT")
+        for b in benchmarks
+    )
     assert all(b["is_reference_prior"] is True for b in benchmarks)
+    # Reference entries never become findings
+    assert agent.extract_metrics_from_papers(benchmarks, anomalies) == []
 
     # ScientificReferee must not fabricate r=0.25 or N on qualitative abstracts
     ref = ScientificReferee(profiles_dir=tmp_path / "profiles")
@@ -141,7 +146,8 @@ def test_academic_researcher_three_tier_evidence_separation(tmp_path: Path):
     assert scored_qual["evidence_type"] == "QUALITATIVE_ABSTRACT_MATCH"
 
     ranked = ref.evaluate_and_rank_corpus([qual_paper], marker="high_pronoun_density_I", prior_mean_r=0.42)
-    assert ranked["consensus_source"] == "REFERENCE_BASELINE_PRIOR"
+    assert ranked["consensus_source"] == "UNINFORMATIVE_DEFAULT_PRIOR"
+    assert ranked["consensus_is_default_prior"] is True
     assert ranked["observed_r_studies"] == 0
 
 

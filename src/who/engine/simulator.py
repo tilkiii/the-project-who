@@ -72,6 +72,9 @@ class Simulator(SimulatorContextMixin, SimulatorScoringMixin):
             psychometrics.get("loss_aversion", {}),
             features_data.get("loss_aversion_index", {}),
             "estimated_score",
+            # who?? heuristic default used only when the profile has no loss-aversion estimate. It is not
+            # a literature value: Tversky & Kahneman (1992) report a median loss-aversion coefficient
+            # lambda ≈ 2.25 for monetary gambles, which does not transfer to lexical scores.
             1.85,
         )
         need_for_closure, closure_prov = self._resolve_param_with_provenance(
@@ -274,6 +277,9 @@ class Simulator(SimulatorContextMixin, SimulatorScoringMixin):
             psychometrics.get("loss_aversion", {}),
             features_data.get("loss_aversion_index", {}),
             "estimated_score",
+            # who?? heuristic default used only when the profile has no loss-aversion estimate. It is not
+            # a literature value: Tversky & Kahneman (1992) report a median loss-aversion coefficient
+            # lambda ≈ 2.25 for monetary gambles, which does not transfer to lexical scores.
             1.85,
         )
         machiavellianism, mach_prov = self._resolve_param_with_provenance(
