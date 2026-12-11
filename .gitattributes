@@ -1,1 +1,3 @@
 benchmarks/tr_en/** text eol=lf
+scripts/git-hooks/* text eol=lf
+scripts/*.sh text eol=lf

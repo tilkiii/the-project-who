@@ -4,6 +4,16 @@ All notable changes to **`who??` (`the-project-who`)** are documented in this fi
 
 ## [Unreleased]
 
+## [1.5.3] - 2026-12-11
+
+### Added — release guardrails
+Automatic checks so that a release can no longer go out with wrong commit metadata, a moved tag or a version mismatch.
+
+- **Release preflight (`.github/workflows/release.yml`).** A new first job, `Release Preflight`, runs `scripts/release_preflight.py`: the tag must equal the version in `pyproject.toml` and `who.__version__`, `CHANGELOG.md` must have a heading for it, and the version must not already be on PyPI. Published versions and their tags are immutable: a fix needs a new patch version, never a moved tag. Build, publish and the GitHub Release all depend on it, so a re-pushed tag now fails early with a clear message instead of failing at the PyPI upload.
+- **Commit hygiene (`.github/workflows/commit-hygiene.yml`).** Checks every commit reachable from the pushed revision or PR head (`scripts/check_commit_hygiene.py`): author and committer names and emails must not be assistant identities or `noreply` addresses, and no co-author or session attribution trailer may name one. Two exceptions: the maintainer's own GitHub noreply address, and GitHub's web-flow committer (`GitHub <noreply@github.com>`, commits made in the GitHub web UI) on commits authored by the maintainer. Commit subjects are not matched, so commits that name the LLM provider still pass.
+- **Local git hooks (`scripts/git-hooks/`).** `commit-msg` rejects attribution lines in commit messages. `pre-push` blocks a push unless every pushed commit is authored and committed by the maintainer (the web-flow committer is accepted on maintainer-authored commits) with clean metadata, no existing `v*` tag is moved or deleted, a new tag passes the preflight, the unit tests pass and ruff passes. Install with `scripts/install-git-hooks.sh` or `scripts/install-git-hooks.ps1`.
+- **Lint** now also covers `scripts/`.
+
 ## [1.5.2] - 2026-12-11
 
 ### Removed — unverified literature statistics

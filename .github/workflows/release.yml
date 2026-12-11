@@ -6,8 +6,26 @@ on:
       - "v*"
 
 jobs:
+  preflight:
+    name: Release Preflight
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      # Tag must match pyproject.toml, __version__ and CHANGELOG.md, and the
+      # version must not be on PyPI yet: published tags are never moved.
+      - name: Check tag, versions, changelog and PyPI
+        run: python scripts/release_preflight.py "${GITHUB_REF_NAME}"
+
   build:
     name: Build Distribution Packages
+    needs: preflight
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -66,7 +84,7 @@ jobs:
 
   publish:
     name: Publish to PyPI
-    needs: build
+    needs: [preflight, build]
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -83,7 +101,7 @@ jobs:
 
   github-release:
     name: Create GitHub Release
-    needs: [build, publish]
+    needs: [preflight, build, publish]
     runs-on: ubuntu-latest
     permissions:
       contents: write

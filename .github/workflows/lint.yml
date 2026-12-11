@@ -26,4 +26,4 @@ jobs:
           python -m pip install ruff
 
       - name: Run Ruff lint & import hygiene check
-        run: ruff check src tests integration_tests examples benchmarks --output-format=github
+        run: ruff check src tests integration_tests examples benchmarks scripts --output-format=github

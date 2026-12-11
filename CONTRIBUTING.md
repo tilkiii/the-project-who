@@ -30,6 +30,14 @@ This project adheres to the [Contributor Covenant](CODE_OF_CONDUCT.md). By parti
    pre-commit install
    ```
 
+5. **Install the repository git hooks** (commit message and pre-push guards):
+   ```bash
+   sh scripts/install-git-hooks.sh      # or, in PowerShell: ./scripts/install-git-hooks.ps1
+   ```
+   `commit-msg` rejects assistant/bot attribution lines in commit messages. `pre-push` blocks a push when a pushed commit has a foreign or bot author/committer identity (commits made in the GitHub web UI by the maintainer are accepted), when an existing `v*` release tag would be moved or deleted, when a new tag does not match `pyproject.toml`, `who.__version__` and `CHANGELOG.md`, or when the unit tests or ruff fail. The same metadata and release checks run in CI (`commit-hygiene.yml`, the `Release Preflight` job in `release.yml`).
+
+   Release tags are immutable: once `vX.Y.Z` is on PyPI, a fix ships as a new patch version, never by moving the tag.
+
 ## Development Guidelines
 
 - **Clean Namespace:** All core library logic must live inside `src/who/`. Import paths must always be `from who import ...` or `from who.submodule import ...`.

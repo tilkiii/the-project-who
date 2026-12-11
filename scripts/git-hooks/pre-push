@@ -1,0 +1,74 @@
+#!/bin/sh
+# who?? pre-push guard. Blocks the push unless:
+#   1. every pushed commit is authored and committed by the maintainer (GitHub's
+#      web-flow committer is accepted on maintainer-authored commits) and carries
+#      no assistant/bot identity or attribution trailer;
+#   2. no existing v* release tag is moved or deleted, and a new tag matches
+#      pyproject.toml, src/who/__init__.py and CHANGELOG.md;
+#   3. the unit tests pass;
+#   4. ruff passes (same paths as the Lint workflow).
+# Reinstall with scripts/install-git-hooks.sh (or .ps1).
+
+remote="$1"
+ZERO="0000000000000000000000000000000000000000"
+ROOT=$(git rev-parse --show-toplevel) || exit 1
+cd "$ROOT" || exit 1
+
+if command -v py >/dev/null 2>&1; then PY="py"
+elif command -v python3 >/dev/null 2>&1; then PY="python3"
+else PY="python"; fi
+
+fail() {
+    echo "" >&2
+    echo "PUSH BLOCKED: $1" >&2
+    exit 1
+}
+
+[ -n "$remote" ] || remote="origin"
+updates=0
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+    [ -n "$local_ref" ] || continue
+    updates=1
+    case "$remote_ref" in
+        refs/tags/v*)
+            tag=${remote_ref#refs/tags/}
+            if [ "$local_sha" = "$ZERO" ]; then
+                fail "deleting release tag $tag is not allowed (release tags are immutable)."
+            fi
+            if [ "$remote_sha" != "$ZERO" ] || git ls-remote --exit-code --tags "$remote" "refs/tags/$tag" >/dev/null 2>&1; then
+                fail "release tag $tag already exists on $remote; tags are immutable, release a new patch version."
+            fi
+            commit=$(git rev-parse "$local_sha^{commit}") || fail "cannot resolve $tag to a commit."
+            $PY scripts/release_preflight.py "$tag" --rev "$commit" --skip-pypi || fail "release preflight failed for $tag."
+            ;;
+        *)
+            if [ "$local_sha" = "$ZERO" ]; then
+                fail "deleting $remote_ref from this machine is not allowed by the pre-push guard."
+            fi
+            commit="$local_sha"
+            ;;
+    esac
+
+    if [ "$remote_sha" != "$ZERO" ] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+        range="$remote_sha..$commit"
+    elif git rev-parse --verify -q "refs/remotes/$remote/main" >/dev/null; then
+        range="refs/remotes/$remote/main..$commit"
+    else
+        range="$commit"
+    fi
+    $PY scripts/check_commit_hygiene.py "$range" --require-owner \
+        || fail "commit hygiene check failed for $remote_ref ($range)."
+done
+
+[ "$updates" = 1 ] || exit 0
+
+echo "pre-push: running unit tests..." >&2
+$PY -m pytest tests -q -x -p no:cacheprovider >/dev/null 2>&1 || {
+    $PY -m pytest tests -q -x -p no:cacheprovider 2>&1 | tail -n 15 >&2
+    fail "unit tests failed."
+}
+echo "pre-push: running ruff..." >&2
+$PY -m ruff check src tests integration_tests examples benchmarks scripts >&2 || fail "ruff check failed."
+echo "pre-push: all checks passed." >&2
+exit 0

@@ -1,0 +1,32 @@
+name: Commit Hygiene
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  hygiene:
+    name: Commit Metadata Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (full history)
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      # Checks every commit reachable from the pushed revision, or from the PR
+      # head (not GitHub's synthetic merge commit), so a force-push cannot hide
+      # a commit behind an unreachable "before" SHA. Only author/committer
+      # identities and attribution trailers are checked.
+      - name: Check author, committer and trailers
+        env:
+          TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python scripts/check_commit_hygiene.py "$TARGET_SHA"
