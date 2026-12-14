@@ -154,6 +154,31 @@ def detect_passage_language(text: str) -> str:
     return "en" if re.search(r"[a-zA-Z]", norm) else "unknown"
 
 
+_TR_QUERY_TOKENS = {
+    "selam", "merhaba", "slm", "naber", "nasilsin", "gunaydin",
+    "nerede", "nereli", "nereye", "nereden", "hangi", "okul",
+    "okulun", "okuyorsun", "okudun", "universite", "bolum",
+    "calisiyorsun", "meslek", "oturuyorsun", "yasiyorsun",
+    "sehir", "kac", "kim", "kimsin", "kimin", "bulusalim",
+    "aksam", "yarin", "bugun", "evet", "hayir", "bence",
+    "nasil", "neden", "nedir", "hakkinda", "dusunuyor", "mi", "mu",
+    "misin", "musun", "misiniz", "musunuz", "nerelisin", "nerelisiniz", "yasindasin", "evli",
+}
+
+
+def has_english_function_word(text: str) -> bool:
+    """True when the text contains at least one unambiguous English function word."""
+    return bool(set(re.findall(r"[a-z]+", str(text or "").lower())) & _EN_FUNCTION_WORDS)
+
+
+def is_turkish_message(text: str) -> bool:
+    """True when a user's question or message is Turkish, including Turkish typed without diacritics."""
+    msg = str(text or "")
+    if detect_passage_language(msg) in ("tr", "mixed") or any(ch in _TR_DIACRITIC_CHARS for ch in msg):
+        return True
+    return bool(set(re.findall(r"[^\W_]+", msg.replace("İ", "i").lower())) & _TR_QUERY_TOKENS)
+
+
 def is_reported_indirect_speech(text: str) -> bool:
     """
     Identify quoted/indirect/third-party reported speech lines that should not

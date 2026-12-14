@@ -6,6 +6,7 @@ import math
 import re
 from typing import Any, Dict, List, Tuple
 
+from who.engine.claim_verifier import stance_contradiction
 from who.engine.evaluation.metrics import compute_jensen_shannon_divergence
 from who.engine.quote_verifier import verify_quote_in_document
 from who.engine.stance import analyze_stance, is_verbatim_in, normalize_text
@@ -16,6 +17,28 @@ from who.learn.feature_extractor import (
     FIRST_PERSON_SINGULAR,
     TENTATIVE_MARKERS,
     FeatureExtractor,
+)
+
+# Concrete personal/biographical/habitual statements that need direct support in the corpus.
+PERSONAL_CLAIM_RE = re.compile(
+    r"\b(?:oturuyorum|yaşıyorum|yasiyorum|çalışıyorum|calisiyorum|okuyorum|mezunum|"
+    r"her\s+(?:gün|gun|hafta|pazartesi|salı|sali|çarşamba|carsamba|perşembe|persembe|cuma|cumartesi|pazar)|"
+    r"gittiğim|gittigim|live\s+in|work\s+(?:at|in)|study\s+(?:at|in)|every\s+(?:day|week|friday))\b"
+    # 1.5.4: family, birth/age, name, origin, marital status, job and dated life events
+    r"|\b(?:kızım|kizim|oğlum|oglum|çocuğum|cocugum|çocuklarım|cocuklarim|eşim|esim|karım|karim|kocam|"
+    r"annem|babam|kardeşim|kardesim|ablam|abim|ailem|torunum|nişanlım|nisanlim|sevgilim)\b"
+    r"|\b(?:doğdum|dogdum|doğumluyum|dogumluyum|yaşındayım|yasindayim|ismim|memleketim|"
+    r"evliyim|bekarım|bekarim|boşandım|bosandim|mesleğim|meslegim)\b"
+    r"|\bbenim\s+ad[ıi]m\b|\bad[ıi]m\s+(?-i:[A-ZÇĞİÖŞÜ])"
+    r"|\bbenim\s+(?:\S+\s+){0,3}var\b"
+    r"|\b(?:19|20)\d{2}\s*(?:yılında|yilinda|'?de|'?da|'?te|'?ta)\b"
+    r"|\bmy\s+(?:wife|husband|son|sons|daughter|daughters|kids|children|child|mother|mom|father|dad|"
+    r"brother|sister|family|name|job|hometown|partner|girlfriend|boyfriend)\b"
+    r"|\bi\s+(?:have|had)\s+(?:\w+\s+)?(?:kids|children|sons|daughters|a\s+son|a\s+daughter|siblings)\b"
+    r"|\b(?:i\s+was\s+born|i\s+am\s+\d+|i'?m\s+\d+|years\s+old|i'?m\s+from|i\s+am\s+from|"
+    r"i\s+(?:am|got)\s+(?:married|divorced)|i\s+graduated|i\s+work\s+as)\b"
+    r"|\bin\s+(?:19|20)\d{2}\b",
+    re.IGNORECASE,
 )
 
 
@@ -189,6 +212,16 @@ class StylometricFidelityMixin:
                     })
                     break
 
+            else:
+                conflict = stance_contradiction(cs, [line for _, line, _ in corpus_profiles], target_words)
+                if conflict:
+                    contradicting_quotes.append({
+                        "source_id": next(sid for sid, line, _ in corpus_profiles if line == conflict),
+                        "candidate_sentence": cs[:220],
+                        "corpus_quote": conflict[:220],
+                        "shared_terms": sorted(c_prof.content & analyze_stance(conflict).content),
+                    })
+
         # Exclude generic conversational filler and target name words from evidence overlap
         target_name_words = {
             t for t in re.findall(r"[^\W_]{3,}", (self.target_name or "").replace("İ", "i").lower())
@@ -203,27 +236,6 @@ class StylometricFidelityMixin:
             "bunu", "şunu", "için", "icin", "gibi", "daha", "olan", "olarak", "şimdi", "simdi",
             "gidelim", "yapalım", "yapalim", "bakalım", "bakalim", "sanırım", "sanirim",
         } | target_name_words
-
-        personal_claim_re = re.compile(
-            r"\b(?:oturuyorum|yaşıyorum|yasiyorum|çalışıyorum|calisiyorum|okuyorum|mezunum|"
-            r"her\s+(?:gün|gun|hafta|pazartesi|salı|sali|çarşamba|carsamba|perşembe|persembe|cuma|cumartesi|pazar)|"
-            r"gittiğim|gittigim|live\s+in|work\s+(?:at|in)|study\s+(?:at|in)|every\s+(?:day|week|friday))\b"
-            # 1.5.4: family, birth/age, name, origin, marital status, job and dated life events
-            r"|\b(?:kızım|kizim|oğlum|oglum|çocuğum|cocugum|çocuklarım|cocuklarim|eşim|esim|karım|karim|kocam|"
-            r"annem|babam|kardeşim|kardesim|ablam|abim|ailem|torunum|nişanlım|nisanlim|sevgilim)\b"
-            r"|\b(?:doğdum|dogdum|doğumluyum|dogumluyum|yaşındayım|yasindayim|ismim|memleketim|"
-            r"evliyim|bekarım|bekarim|boşandım|bosandim|mesleğim|meslegim)\b"
-            r"|\bbenim\s+ad[ıi]m\b|\bad[ıi]m\s+(?-i:[A-ZÇĞİÖŞÜ])"
-            r"|\bbenim\s+(?:\S+\s+){0,3}var\b"
-            r"|\b(?:19|20)\d{2}\s*(?:yılında|yilinda|'?de|'?da|'?te|'?ta)\b"
-            r"|\bmy\s+(?:wife|husband|son|sons|daughter|daughters|kids|children|child|mother|mom|father|dad|"
-            r"brother|sister|family|name|job|hometown|partner|girlfriend|boyfriend)\b"
-            r"|\bi\s+(?:have|had)\s+(?:\w+\s+)?(?:kids|children|sons|daughters|a\s+son|a\s+daughter|siblings)\b"
-            r"|\b(?:i\s+was\s+born|i\s+am\s+\d+|i'?m\s+\d+|years\s+old|i'?m\s+from|i\s+am\s+from|"
-            r"i\s+(?:am|got)\s+(?:married|divorced)|i\s+graduated|i\s+work\s+as)\b"
-            r"|\bin\s+(?:19|20)\d{2}\b",
-            re.IGNORECASE,
-        )
 
         # Construct Evidence Ledger (match candidate content words against target-only corpus sentences)
         cand_keywords = {
@@ -272,7 +284,7 @@ class StylometricFidelityMixin:
         # Verify every sentence making a concrete personal/biographical/habitual claim has direct sentence-level support
         unverified_personal_claims: List[str] = []
         for cs in cand_sentences:
-            if not personal_claim_re.search(cs):
+            if not PERSONAL_CLAIM_RE.search(cs):
                 continue
             cs_words = {
                 w.lower().strip(".,!?;:\"'()[]")

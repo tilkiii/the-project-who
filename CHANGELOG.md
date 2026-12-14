@@ -4,6 +4,34 @@ All notable changes to **`who??` (`the-project-who`)** are documented in this fi
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-14
+
+### Added
+- **One evidence check for `explain`, `ask`, `chat` and `simulate` (`who.engine.claim_verifier`).** Text is split into atomic claims, and each claim is compared with the subject's own passages by who takes which stance towards what, not only by shared words. "Rejects empirical verification" shares its words with "I require empirical verification" and was reported as `SUPPORTED`; it is now `CONTRADICTED_BY_CORPUS`. A claim about someone else ("Partners require ...") is at most `PARTIALLY_SUPPORTED`, and a topic that a passage only mentions as bad or as the rejected alternative no longer counts as support.
+  - `explain` returns `atomic_claims` with a status for each part of a compound claim.
+  - `ask` returns `claim_checks` and `contradictions`; an answer that reverses its cited passage gets `ANSWER_CONTRADICTS_EVIDENCE` and at most 10% confidence.
+  - `chat` blocks replies that reverse a documented stance; `simulate` does not count such samples (`reaction_contradicts_evidence`).
+  - The check is lexical and knows a limited list of English and Turkish stance verbs. It is not a general language-understanding model.
+- **Turkish and English across languages.** A claim or question in another language than the corpus is translated by the active provider before it is compared or searched (only the claim or question is sent, not the corpus). Offline, `explain` answers `LANGUAGE_MISMATCH` instead of calling the claim unsupported. Turkish words with different suffixes ("denetim" / "denetimleri", "değişiklik" / "değişikliğini") now match.
+- **`who-twin init`.** Guided setup: choose a provider, save it to `.env` (the key is never printed), add a folder of texts and build the first profile. It asks who wrote the texts and never turns on literature search by itself. Every step also has an option for scripts (`--yes`).
+
+### Changed
+- **OpenAI-compatible providers (OpenAI, Ollama and others).** Retries on rate limits and server errors, clear error messages without the API key, support for OpenAI models that reject `max_tokens` or `temperature`, and a longer timeout for local models (`WHO_PROVIDER_TIMEOUT`).
+- **Privacy: a local provider never falls back to the cloud.** With `WHO_PROVIDER=ollama` (or `vllm`) and the server not running, who?? used any cloud key it found. It now uses offline mode and says so.
+
+## [1.5.5] - 2026-12-14
+
+### Fixed — honest answers are no longer punished
+Found by running 1.5.4 against a real LLM (Gemini) on the fictional Target X demo.
+
+- **Chat keeps "my records do not say".** An honest abstention to a biographical question was rejected and replaced by an unrelated quote marked as supported. The abstaining sentences are now kept (`alignment_status: ABSTAINED`); anything else in a reply that failed the gate is dropped, and an abstention that introduces a number or a proper name is still rejected. When the model invents a personal fact, the reply says it cannot be verified instead of quoting an unrelated passage. Questions about home, family, age or origin are answered only when the corpus contains a personal statement or the reply itself is well supported.
+- **`ask` does not score "no information" like evidence.** Answers that say the passages do not cover the question get the new status `NO_DIRECT_ANSWER` and a confidence of at most 15% (previously `EVIDENCE_MATCHED` with about 48%).
+- **`explain` and short names.** Short parts of the target's name (the "X" in "Target X") were reported as unverified details, so a fully supported claim was only `PARTIALLY_SUPPORTED`.
+- **Reply language.** `ask` and chat now state the language of the current question in the prompt, so Turkish questions get Turkish answers even when the passages or the chat history are in another language. The `ask` message for missing evidence is Turkish for Turkish questions.
+- **No invented confidence numbers in chat.** Phrases such as "Confidence Score: 95%" are removed from chat replies.
+- **Offline `ask`.** The branch that prefers lexical evidence offline compared the provider's display name instead of its id and never ran.
+- **CI** now also tests Python 3.14 and 3.15, which the package already advertised.
+
 ## [1.5.4] - 2026-12-14
 
 ### Fixed — evidence and accuracy gates

@@ -10,11 +10,11 @@ import json
 import re
 from typing import Any, Dict, List
 
-from who.engine.stance import agrees as stance_agrees
+from who.engine.claim_verifier import claim_language, compare, decompose, foreign_subject, passage_sentences, same_word
 from who.engine.stance import analyze_stance
-from who.engine.stance import contradicts as stance_contradicts
 from who.utils.logger import get_logger
 from who.utils.text_cleaner import search_raw_corpus_paragraphs
+from who.utils.translation import corpus_language, primary_texts, translate, without_name
 from who.vault.graph_store import GraphStore
 from who.vault.vector_embedder import VectorEmbedder
 
@@ -39,6 +39,18 @@ class ExplainabilityEngine:
 
         # 1. Epistemic Terminology Replacement
         calibrated_claim = self.enforce_probabilistic_phrasing(claim)
+
+        # The comparison is lexical, so a Turkish claim about an English corpus (or the reverse) is first
+        # translated. Offline that is impossible, and the result says so instead of "unsupported".
+        original_claim = claim
+        translated_claim = None
+        corpus_lang = corpus_language(primary_texts(self.dirs.raw_data_dir, self.target_name))
+        claim_lang = claim_language(without_name(claim, self.target_name))
+        language_mismatch = bool(corpus_lang and claim_lang and corpus_lang != claim_lang)
+        if language_mismatch:
+            translated_claim = translate(claim, corpus_lang)
+            if translated_claim:
+                claim = translated_claim
 
         # 2. Vector search for primary quote verification (with raw_data lexical fallback excluding target name noise)
         vector_matches = self.vector_store.search_similar(claim, top_k=5)
@@ -65,7 +77,9 @@ class ExplainabilityEngine:
 
         # 6. Stance-aware alignment: only quotes that are lexically about the claim count as evidence.
         #    Vector similarity alone (dense embeddings rank *something* first for any query) is not evidence.
-        alignment = self._assess_evidence_alignment(claim, [q for q, _ in candidate_quotes], dissonance_info)
+        alignment = self._assess_claims(claim, [q for q, _ in candidate_quotes], dissonance_info)
+        if language_mismatch and not translated_claim and alignment["status"] in ("UNSUPPORTED", "TOPICAL_OVERLAP_ONLY"):
+            alignment = {**alignment, "status": "LANGUAGE_MISMATCH", "relevant_quote_indices": []}
         status = alignment["status"]
         relevant_idx = set(alignment.get("relevant_quote_indices", []))
         supporting_quotes = [q for i, (q, _) in enumerate(candidate_quotes) if i in relevant_idx]
@@ -73,7 +87,7 @@ class ExplainabilityEngine:
         for i, (_, src) in enumerate(candidate_quotes):
             if i in relevant_idx and src not in sources:
                 sources.append(src)
-        if status in ("UNSUPPORTED", "CONTESTED") and not supporting_quotes:
+        if status in ("UNSUPPORTED", "CONTESTED", "LANGUAGE_MISMATCH") and not supporting_quotes:
             # Graph/topic hits without any on-topic primary quote are not evidence for the claim.
             graph_trace_paths = graph_trace_paths if dissonance_info.get("has_dissonance_tension") else []
             bertopic_themes = []
@@ -83,7 +97,7 @@ class ExplainabilityEngine:
         topic_weight = min(1.0, len(bertopic_themes) / 1.0) * 0.2
         base_score = quote_weight + graph_weight + topic_weight
 
-        if status == "UNSUPPORTED":
+        if status in ("UNSUPPORTED", "LANGUAGE_MISMATCH"):
             confidence_score = 0.0
         elif status == "CONTRADICTED_BY_CORPUS":
             confidence_score = round(min(0.15, base_score * 0.20), 2)
@@ -128,6 +142,11 @@ class ExplainabilityEngine:
                 f"{calibrated_claim}. Confidence Score: {int(confidence_score * 100)}% "
                 f"(Derived from {len(supporting_quotes)} supporting primary quotes)."
             )
+        elif status == "LANGUAGE_MISMATCH":
+            req_phrase = (
+                f"Not checked: {calibrated_claim} is in another language than the corpus, and offline mode cannot "
+                "translate it. Restate the claim in the language of the corpus or configure an LLM provider."
+            )
         else:
             req_phrase = (
                 f"Insufficient observed evidence in {src_label} to support {calibrated_claim}. "
@@ -137,7 +156,9 @@ class ExplainabilityEngine:
         # Build explainability payload
         explanation = {
             "target_name": self.target_name,
-            "original_claim": claim,
+            "original_claim": original_claim,
+            "translated_claim": translated_claim,
+            "atomic_claims": alignment.get("claims", []),
             "calibrated_probabilistic_statement": calibrated_claim,
             "confidence_score": confidence_score,
             "confidence_rating_str": f"{int(confidence_score * 100)}%",
@@ -190,7 +211,7 @@ class ExplainabilityEngine:
         details: List[str] = []
         for pos, tok in enumerate(tokens):
             low = tok.replace("İ", "i").replace("I", "ı").lower() if tok[:1] in "İI" else tok.lower()
-            if low in ignore_terms:
+            if low in ignore_terms or (len(tok) == 1 and not tok.isdigit()):
                 continue
             is_qualifier = low in cls._RESTRICTIVE_QUALIFIERS
             is_number = tok.isdigit()
@@ -200,11 +221,52 @@ class ExplainabilityEngine:
             if not (is_qualifier or is_number or is_proper or is_inner_content):
                 continue
             tok_content = set(analyze_stance(tok).content) or {low}
-            if is_qualifier or not (tok_content & evidence_content):
+            if is_qualifier or not any(same_word(t, e) for t in tok_content for e in evidence_content):
                 if is_qualifier and low in evidence_content:
                     continue
                 details.append(tok)
         return details
+
+    def _assess_claims(
+        self,
+        claim: str,
+        supporting_quotes: List[str],
+        dissonance_info: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Assess every atomic claim on its own and combine the results."""
+        parts = decompose(claim)
+        if len(parts) <= 1:
+            result = self._assess_evidence_alignment(claim, supporting_quotes, dissonance_info)
+            result["claims"] = [{"claim": claim, "status": result["status"]}]
+            return result
+
+        results = [self._assess_evidence_alignment(p, supporting_quotes, dissonance_info) for p in parts]
+        statuses = [r["status"] for r in results]
+        details: List[str] = []
+        for part, r in zip(parts, results):
+            details.extend(r.get("unverified_details", []))
+            if r["status"] in ("UNSUPPORTED", "TOPICAL_OVERLAP_ONLY"):
+                details.append(part)
+        if "CONTRADICTED_BY_CORPUS" in statuses:
+            status = "CONTRADICTED_BY_CORPUS"
+        elif "CONTESTED" in statuses:
+            status = "CONTESTED"
+        elif all(s == "SUPPORTED" for s in statuses):
+            status = "SUPPORTED"
+        elif any(s in ("SUPPORTED", "PARTIALLY_SUPPORTED") for s in statuses):
+            status = "PARTIALLY_SUPPORTED"
+        elif "TOPICAL_OVERLAP_ONLY" in statuses:
+            status = "TOPICAL_OVERLAP_ONLY"
+        else:
+            status = "UNSUPPORTED"
+        return {
+            "status": status,
+            "unverified_details": details if status == "PARTIALLY_SUPPORTED" else [],
+            "aligned_quotes_count": max(r["aligned_quotes_count"] for r in results),
+            "contradicting_quotes_count": max(r["contradicting_quotes_count"] for r in results),
+            "relevant_quote_indices": sorted({i for r in results for i in r["relevant_quote_indices"]}),
+            "claims": [{"claim": p, "status": s} for p, s in zip(parts, statuses)],
+        }
 
     def _assess_evidence_alignment(
         self,
@@ -230,7 +292,6 @@ class ExplainabilityEngine:
                 "contradicting_quotes_count": 0,
                 "relevant_quote_indices": [],
             }
-        min_shared = 1 if len(claim_prof.content) <= 2 else 2
 
         aligned = 0
         contradicting = 0
@@ -239,18 +300,16 @@ class ExplainabilityEngine:
         aligned_content: set = set()
         for idx, q in enumerate(supporting_quotes):
             verdict = None
-            for sent in re.split(r"(?<=[.!?;])\s+|\n+", q or ""):
-                if len(sent.strip()) < 8:
+            for sent in passage_sentences(q):
+                relation = compare(claim, sent, ignore_terms=target_words)
+                if relation == "unrelated":
                     continue
-                s_prof = analyze_stance(sent, ignore_terms=target_words)
-                if not (claim_prof.content & s_prof.content):
-                    continue
-                if stance_contradicts(claim_prof, s_prof, min_shared=min_shared, min_ratio=0.34):
+                if relation == "contradicting":
                     verdict = "contradicting"
                     break
-                if stance_agrees(claim_prof, s_prof, min_shared=min_shared, min_ratio=0.34):
+                if relation == "aligned":
                     verdict = "aligned"
-                    aligned_content |= set(s_prof.content)
+                    aligned_content |= set(analyze_stance(sent, ignore_terms=target_words).content)
                 elif verdict is None:
                     verdict = "topical"
             if verdict is None:
@@ -276,7 +335,13 @@ class ExplainabilityEngine:
 
         # Atomic detail check: qualifiers (only/every/never, days, places, numbers, proper names)
         # that the aligned passages never mention are not evidenced, so the claim is only partly supported.
-        unverified_details = self._unverified_claim_details(claim, aligned_content, target_words) if status == "SUPPORTED" else []
+        # Every part of the name is ignored here, however short ("X" in "Target X", "Al" in "Al Gore").
+        name_parts = re.findall(r"[^\W_]+", (self.target_name or "").replace("İ", "i").lower())
+        unverified_details = self._unverified_claim_details(claim, aligned_content, name_parts) if status == "SUPPORTED" else []
+        if status == "SUPPORTED":
+            # "Partners require audits" is about someone else; "I require audits" does not show it.
+            other = foreign_subject(claim, name_parts) - aligned_content
+            unverified_details = sorted(other - {d.lower() for d in unverified_details}) + unverified_details
         if unverified_details:
             status = "PARTIALLY_SUPPORTED"
 

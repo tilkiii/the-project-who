@@ -9,8 +9,10 @@ import re
 from typing import Any, Dict, List
 
 from who.config import call_llm, settings
+from who.engine.claim_verifier import decompose, passage_sentences, stance_contradiction, verify_text
+from who.utils.abstention import is_abstaining_answer
 from who.utils.logger import get_logger
-from who.utils.text_cleaner import search_raw_corpus_paragraphs
+from who.utils.translation import message_language, search_across_languages
 from who.vault.graph_store import GraphStore
 from who.vault.vector_embedder import VectorEmbedder
 
@@ -37,6 +39,7 @@ class Oracle:
         logger.info(f"Oracle processing query for {self.target_name}: '{query}'")
 
         MIN_RELEVANCE_SCORE = 0.35
+        is_turkish = message_language(query, self.target_name) == "tr"
 
         # 1. Retrieve target-only vector chunks and lexical corpus fallback (lexical prioritized offline)
         raw_vector_results = self.vector_store.search_similar(query, top_k=6)
@@ -48,13 +51,8 @@ class Oracle:
         ]
 
         lexical_candidates: List[Dict[str, Any]] = []
-        if (settings.active_provider_name == "offline" or not vector_candidates) and self.dirs.raw_data_dir.exists():
-            raw_fallback = search_raw_corpus_paragraphs(
-                self.dirs.raw_data_dir,
-                query,
-                top_k=4,
-                target_name=self.target_name,
-            )
+        if (settings.active_provider == "offline" or not vector_candidates) and self.dirs.raw_data_dir.exists():
+            raw_fallback = search_across_languages(self.dirs.raw_data_dir, query, self.target_name, top_k=4)
             lexical_candidates = [
                 v for v in raw_fallback
                 if v.get("text") and float(v.get("similarity_score", 0.0)) >= MIN_RELEVANCE_SCORE
@@ -62,7 +60,7 @@ class Oracle:
 
         ordered_pool = (
             lexical_candidates + vector_candidates
-            if settings.active_provider_name == "offline"
+            if settings.active_provider == "offline"
             else vector_candidates + lexical_candidates
         )
         vector_results: List[Dict[str, Any]] = []
@@ -101,6 +99,7 @@ class Oracle:
             and not any(t.startswith(tn) and len(tn) >= 3 for tn in target_name_toks)
         ]
         target_low = self.target_name.strip().lower()
+        target_name_parts = set(re.findall(r"[^\W_]+", self.target_name.replace("İ", "i").lower()))
         graph_rels: List[str] = []
         has_contradiction = False
         if query_terms:
@@ -122,7 +121,9 @@ class Oracle:
                 "target_name": self.target_name,
                 "query": query,
                 "answer": (
-                    f"Insufficient verified primary corpus or knowledge-graph evidence for '{self.target_name}' "
+                    f"'{self.target_name}' için bu soruyu yanıtlayacak doğrulanmış birincil kayıt veya bilgi grafiği kanıtı yok."
+                    if is_turkish
+                    else f"Insufficient verified primary corpus or knowledge-graph evidence for '{self.target_name}' "
                     "to answer this query."
                 ),
                 "confidence_score": 0.0,
@@ -146,14 +147,21 @@ class Oracle:
         ) or "- No direct quote available."
         graph_block = "\n".join(f"- Graph Edge: {r}" for r in graph_rels[:4]) or "- No direct graph link found."
 
+        framing = (
+            "'Gözlenen kanıtlara göre ... [P1]', 'Veriler ... ile uyumlu görünüyor [P2]'"
+            if is_turkish
+            else "'Based on observed evidence from [Sources]...', 'The data suggests a plausible alignment with...'"
+        )
         system_prompt = (
             f"You are the Oracle OSINT Evidence Engine for target: {self.target_name}.\n"
             "STRICT SCIENTIFIC EPISTEMOLOGY:\n"
             "- Ground all statements in the cited passages ([P1], [P2]) or graph edges below.\n"
             "- Never make absolute or deterministic claims about hidden intentions.\n"
-            "- Frame your answer using: 'Based on observed evidence from [Sources]...', 'The data suggests a plausible alignment with...'\n"
+            f"- Frame your answer using: {framing}\n"
             "- Cite passage references ([P1], [P2]) for factual claims and do NOT invent numeric percentage confidence scores in prose.\n"
-            "- Respond in the same language as the user's QUESTION.\n"
+            "- If the passages do not answer the question, say exactly that in the first sentence and stop.\n"
+            f"- Write the whole answer in {'Turkish' if is_turkish else 'English'}, the language of the QUESTION, "
+            "even when the passages are in another language.\n"
         )
 
         user_prompt = (
@@ -200,10 +208,28 @@ class Oracle:
                 "sources": sources,
                 "graph_paths": graph_rels,
             }
-        if passage_citations and not cited_refs:
+        if is_abstaining_answer(raw_answer):
+            # "The records do not say" is honest, but it is not evidence for anything.
+            evidence_status = "NO_DIRECT_ANSWER"
+            confidence_score = min(confidence_score, 0.15)
+        elif passage_citations and not cited_refs:
             # Retrieval found passages but the answer is not tied to any of them.
             evidence_status = "UNCITED_ANSWER"
             confidence_score = min(confidence_score, 0.25)
+
+        # Compare the answer itself with the passages: a valid [P1] does not make a reversed claim true.
+        passages = [str(pc["quote"]) for pc in passage_citations]
+        plain_answer = re.sub(r"\s*\(?\[P\d+\]\)?", "", raw_answer or "", flags=re.IGNORECASE)
+        sentences = [s for p in passages for s in passage_sentences(p)]
+        contradictions = []
+        if evidence_status != "NO_DIRECT_ANSWER":
+            for part in decompose(plain_answer):
+                conflict = stance_contradiction(part, sentences, sorted(target_name_parts))
+                if conflict:
+                    contradictions.append({"claim": part, "passage": conflict})
+        if contradictions:
+            evidence_status = "ANSWER_CONTRADICTS_EVIDENCE"
+            confidence_score = min(confidence_score, 0.10)
 
         return {
             "target_name": self.target_name,
@@ -211,6 +237,8 @@ class Oracle:
             "answer": raw_answer,
             "confidence_score": round(confidence_score, 2),
             "evidence_status": evidence_status,
+            "claim_checks": verify_text(plain_answer, passages, sorted(target_name_parts)),
+            "contradictions": contradictions,
             "provider_invoked": True,
             "relevance_threshold": MIN_RELEVANCE_SCORE,
             "primary_quotes": quotes[:3],

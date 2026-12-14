@@ -40,6 +40,14 @@ who-twin doctor
 who-twin providers
 ```
 
+## Guided Setup
+
+`who-twin init` asks for a provider, a name, a folder of texts and who wrote them, then builds the profile. In scripts:
+
+```bash
+who-twin init --yes --provider offline --target "Subject A" --docs-dir ./texts --authorship self
+```
+
 ## Quick CLI Usage
 
 Once installed, the `who-twin` command (or `python -m who.cli`) is available in your shell. The old `who` command still works for now but is deprecated, because it clashes with the system `who` command on Linux and macOS:

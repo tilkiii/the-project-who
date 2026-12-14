@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import base64
 import os
+import re
+import time
 from typing import Any, Dict, List, Optional
 
 import httpx
@@ -16,6 +18,8 @@ from who.providers.base import BaseLLMProvider
 from who.utils.logger import get_logger
 
 logger = get_logger("who.providers.openai_compatible")
+
+_MAX_RETRIES = 2
 
 
 class OpenAICompatibleProvider(BaseLLMProvider):
@@ -61,6 +65,99 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             if alt and alt.strip():
                 return alt.strip().rstrip("/")
         return self._default_base_url.rstrip("/")
+
+    @property
+    def is_local(self) -> bool:
+        """True for servers on the user's own machine (Ollama, vLLM): no API key, no cloud."""
+        return not self.requires_api_key
+
+    def _timeout(self) -> float:
+        """Seconds to wait for an answer; a local model may first have to be loaded into memory."""
+        raw = os.getenv("WHO_PROVIDER_TIMEOUT", "").strip()
+        try:
+            value = float(raw) if raw else 0.0
+        except ValueError:
+            value = 0.0
+        return value if value > 0 else (300.0 if self.is_local else 60.0)
+
+    def _post(self, endpoint: str, payload: Dict[str, Any], headers: Dict[str, str]) -> Dict[str, Any]:
+        """
+        POST with two retries on rate limits and server errors, and a clear message on failure.
+
+        Newer OpenAI models reject `max_tokens` and a custom `temperature`; the request is then repeated
+        with the parameters they accept.
+        """
+        payload = dict(payload)
+        retries = 0
+        with httpx.Client(timeout=httpx.Timeout(self._timeout(), connect=10.0)) as client:
+            while True:
+                try:
+                    resp = client.post(endpoint, json=payload, headers=headers)
+                except httpx.ConnectError as exc:
+                    hint = " Is it running? Start it with `ollama serve`." if self.provider_id == "ollama" else ""
+                    raise RuntimeError(f"Cannot connect to {self.display_name} at {self._get_base_url()}.{hint}") from exc
+                except httpx.TimeoutException as exc:
+                    raise RuntimeError(
+                        f"{self.display_name} did not answer within {self._timeout():.0f}s "
+                        "(set WHO_PROVIDER_TIMEOUT to wait longer)."
+                    ) from exc
+                if resp.status_code < 400:
+                    return resp.json()
+                detail = self._error_detail(resp)
+                if resp.status_code == 400 and self._adapt_payload(payload, detail):
+                    continue
+                if (resp.status_code == 429 or resp.status_code >= 500) and retries < _MAX_RETRIES:
+                    retries += 1
+                    time.sleep(self._retry_delay(resp, retries))
+                    continue
+                raise RuntimeError(self._error_message(resp.status_code, detail, str(payload.get("model", ""))))
+
+    @staticmethod
+    def _adapt_payload(payload: Dict[str, Any], detail: str) -> bool:
+        """Adjust parameters the model says it does not support; False when there is nothing to adjust."""
+        low = detail.lower()
+        if "max_completion_tokens" in low and "max_tokens" in payload:
+            payload["max_completion_tokens"] = payload.pop("max_tokens")
+            return True
+        if "temperature" in low and "temperature" in payload:
+            payload.pop("temperature")
+            return True
+        return False
+
+    @staticmethod
+    def _retry_delay(resp: httpx.Response, attempt: int) -> float:
+        try:
+            wait = float(resp.headers.get("retry-after", ""))
+        except ValueError:
+            wait = float(2**attempt)
+        return max(0.0, min(wait, 20.0))
+
+    @staticmethod
+    def _error_detail(resp: httpx.Response) -> str:
+        try:
+            err = resp.json().get("error", "")
+            text = err.get("message", "") if isinstance(err, dict) else str(err)
+        except Exception:
+            text = resp.text
+        return " ".join(str(text).split())[:300]
+
+    def _error_message(self, status: int, detail: str, model: str) -> str:
+        key = self._get_api_key()
+        if key:
+            detail = detail.replace(key, "REDACTED")
+        # Some services repeat part of the key ("Incorrect API key provided: sk-ab***yz").
+        detail = re.sub(r"\b(?:sk|gsk|key)-[\w*\-]+", "REDACTED", detail)
+        if status in (401, 403):
+            hint = f"The API key was refused; check {self.env_keys[0]}." if self.env_keys else "Access was refused."
+        elif status == 404 and self.provider_id == "ollama":
+            hint = f"Model '{model}' is not installed; run `ollama pull {model}` or set OLLAMA_MODEL."
+        elif status == 404:
+            hint = f"Model '{model}' was not found; set {self.provider_id.upper()}_MODEL."
+        elif status == 429:
+            hint = "Rate limit or quota reached."
+        else:
+            hint = "Request failed."
+        return f"{self.display_name}: {hint} (HTTP {status}{': ' + detail if detail else ''})"
 
     def is_available(self) -> bool:
         if not self.requires_api_key:
@@ -118,14 +215,11 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             "max_tokens": max_tokens,
         }
 
-        with httpx.Client(timeout=45.0) as client:
-            resp = client.post(endpoint, json=payload, headers=headers)
-            resp.raise_for_status()
-            data = resp.json()
-            choices = data.get("choices", [])
-            if choices:
-                return choices[0].get("message", {}).get("content", "") or ""
-            return ""
+        data = self._post(endpoint, payload, headers)
+        choices = data.get("choices", [])
+        if choices:
+            return choices[0].get("message", {}).get("content", "") or ""
+        return ""
 
     def generate_with_image(
         self,
@@ -175,14 +269,11 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             "max_tokens": max_tokens,
         }
 
-        with httpx.Client(timeout=45.0) as client:
-            resp = client.post(endpoint, json=payload, headers=headers)
-            resp.raise_for_status()
-            data = resp.json()
-            choices = data.get("choices", [])
-            if choices:
-                return choices[0].get("message", {}).get("content", "") or ""
-            return ""
+        data = self._post(endpoint, payload, headers)
+        choices = data.get("choices", [])
+        if choices:
+            return choices[0].get("message", {}).get("content", "") or ""
+        return ""
 
     def embed(
         self,
@@ -217,8 +308,5 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             "input": text,
         }
 
-        with httpx.Client(timeout=30.0) as client:
-            resp = client.post(endpoint, json=payload, headers=headers)
-            resp.raise_for_status()
-            data = resp.json()
-            return data["data"][0]["embedding"]
+        data = self._post(endpoint, payload, headers)
+        return data["data"][0]["embedding"]

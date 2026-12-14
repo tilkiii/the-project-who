@@ -11,16 +11,41 @@ import re
 from typing import Any, Dict, List, Optional
 
 from who.config import call_llm
+from who.engine.evaluation.fidelity import PERSONAL_CLAIM_RE
 from who.engine.evaluator import ProfileEvaluator
 from who.harvest.social_context_ingestor import load_cultural_signals
-from who.learn.feature_extractor import CAPS_CONTEXT_MARKERS
+from who.learn.feature_extractor import CAPS_CONTEXT_MARKERS, FeatureExtractor
+from who.utils.abstention import abstention_sentences, introduces_specifics
 from who.utils.logger import get_logger
-from who.utils.provenance import detect_passage_language
-from who.utils.text_cleaner import is_boilerplate_or_junk, search_raw_corpus_paragraphs
+from who.utils.provenance import is_turkish_message
+from who.utils.text_cleaner import is_boilerplate_or_junk
+from who.utils.translation import search_across_languages
 from who.vault.vector_embedder import VectorEmbedder
 
 logger = get_logger("who.engine.twin_chat")
 
+_CONFIDENCE_PHRASE_RE = re.compile(
+    r"[ \t]*[\(\[]?\**\b(?:confidence(?:\s+(?:score|level))?|güven\s+(?:skoru|puanı|düzeyi|seviyesi))\**\s*[:=]\s*\**\s*"
+    r"%?\s*\d+(?:[.,]\d+)?\s*%?\**[\)\]]?\.?",
+    re.IGNORECASE,
+)
+
+
+def _strip_confidence_phrases(text: str) -> str:
+    """Remove "Confidence Score: 95%" style phrases: the model has no basis for such a number."""
+    return _CONFIDENCE_PHRASE_RE.sub("", str(text or "")).strip()
+
+
+_BIO_QUESTION_RE = re.compile(
+    r"\b(?:where\s+(?:do|did|were|are)\s+you\s+(?:live|born|from|grow)|how\s+old\s+are\s+you|"
+    r"are\s+you\s+(?:married|single|divorced)|(?:your|any|have)\s+(?:wife|husband|spouse|kids|children|siblings|"
+    r"brothers?|sisters?|sons?|daughters?|family|hometown|birthday|birthplace))\b"
+    r"|\b(?:nereli(?:sin|siniz)?|nerede\s+(?:yaş|yas|otur|doğ|dog)\w*|kaç\s+yaş\w*|kac\s+yas\w*|ne\s+zaman\s+do[ğg]\w*|"
+    r"evli\s+mi\w*|bekar\s+m[ıi]\w*|çocu[ğk]\w*|cocu[gk]\w*|eşin(?:iz)?|kardeş\w*|kardes\w*|ailen(?:iz)?|memleket\w*)\b",
+    re.IGNORECASE,
+)
+# Below this ledger weight a reply only shares a few words with the corpus.
+_MIN_BIO_SUPPORT = 0.5
 
 
 def _excerpt_at_word_boundary(text: str, limit: int) -> str:
@@ -32,6 +57,7 @@ def _excerpt_at_word_boundary(text: str, limit: int) -> str:
     if " " in cut:
         cut = cut[: cut.rfind(" ")]
     return cut.rstrip(" ,;:") + "…"
+
 
 class TwinChat:
     """Simulates real-time interactive dialogue with the digital twin with dynamic tone modes and Stylometric Referee Gate."""
@@ -272,23 +298,7 @@ class TwinChat:
         active_caps_context = self._detect_caps_context(user_message)
         intent = self._classify_turn_intent(user_message)
         is_pure_social = intent["is_pure_social"]
-        user_lang = detect_passage_language(user_message)
-        msg_tokens_low = set(re.findall(r"[^\W_]+", str(user_message or "").replace("İ", "i").lower(), re.UNICODE))
-        is_turkish = (
-            user_lang in ("tr", "mixed")
-            or any(ch in "çğıöşüÇĞİÖŞÜ" for ch in user_message)
-            or bool(
-                msg_tokens_low
-                & {
-                    "selam", "merhaba", "slm", "naber", "nasilsin", "gunaydin",
-                    "nerede", "nereli", "nereye", "nereden", "hangi", "okul",
-                    "okulun", "okuyorsun", "okudun", "universite", "bolum",
-                    "calisiyorsun", "meslek", "oturuyorsun", "yasiyorsun",
-                    "sehir", "kac", "kim", "kimsin", "kimin", "bulusalim",
-                    "aksam", "yarin", "bugun", "evet", "hayir", "bence",
-                }
-            )
-        )
+        is_turkish = is_turkish_message(user_message)
 
         # 2. Retrieve relevant context quotes (enforce similarity threshold & strip target name noise)
         quotes_ctx = ""
@@ -304,12 +314,7 @@ class TwinChat:
                 if text and len(text) > 35 and not is_boilerplate_or_junk(text):
                     valid_quotes.append(text)
             if not valid_quotes and self.dirs.raw_data_dir.exists():
-                for c in search_raw_corpus_paragraphs(
-                    self.dirs.raw_data_dir,
-                    user_message,
-                    top_k=3,
-                    target_name=self.target_name,
-                ):
+                for c in search_across_languages(self.dirs.raw_data_dir, user_message, self.target_name, top_k=3):
                     text = (c.get("text") or "").strip()
                     if text and len(text) > 25 and not is_boilerplate_or_junk(text):
                         valid_quotes.append(text)
@@ -353,6 +358,8 @@ class TwinChat:
             user_prompt_parts.append(f"Primary Source Quotes from Memory:\n{quotes_ctx}\n")
         if conv_memory:
             user_prompt_parts.append(f"Previous Conversation History:\n{conv_memory}\n")
+        # The history may be in another language; the current message decides the reply language.
+        user_prompt_parts.append(f"(Reply language: {'Turkish' if is_turkish else 'English'})")
         user_prompt_parts.append(f"USER: {user_message}\n\n{self.target_name} Reply:")
 
         user_prompt = "\n".join(user_prompt_parts)
@@ -371,6 +378,8 @@ class TwinChat:
                 and "corpus kanıt" not in ln.lower()
             ]
             response_text = "\n".join(lines).strip()
+
+        response_text = _strip_confidence_phrases(response_text) or response_text
 
         # Stage 2: Stylometric Fingerprint & Epistemic Referee Gate
         referee_audit = self.evaluator.verify_stylometric_and_epistemic_fidelity(response_text)
@@ -429,7 +438,37 @@ class TwinChat:
             ):
                 gate_passed = True
 
-        if not is_pure_social and not gate_passed and valid_quotes:
+        # An honest "my records do not say" makes no claim, so keep it instead of replacing it with an
+        # unrelated quote. Only the abstaining sentences survive; anything else in the reply failed the gate.
+        abstained = False
+        if not gate_passed and no_violations and align_status != "CONTRADICTED_BY_CORPUS":
+            allowed = f"{user_message} {self.target_name}"
+            honest = [s for s in abstention_sentences(response_text) if not introduces_specifics(s, allowed)]
+            if honest:
+                response_text = " ".join(honest)
+                gate_passed = True
+                abstained = True
+
+        # Where the subject lives, family, age: sharing a few words with the corpus is not an answer, and a
+        # quote about something else is not one either. Without a personal statement in the corpus, abstain.
+        asks_bio_without_evidence = bool(
+            _BIO_QUESTION_RE.search(user_message.replace("İ", "i"))
+        ) and not self._corpus_has_personal_statement()
+        if asks_bio_without_evidence and gate_passed and not abstained:
+            top_support = max((e.get("match_weight", 0.0) for e in referee_audit.get("evidence_ledger", [])), default=0.0)
+            if abstention_sentences(response_text):
+                abstained = True
+            elif top_support < _MIN_BIO_SUPPORT:
+                gate_passed = False
+
+        # A quote cannot repair an invented personal fact: it would answer a different question.
+        if (
+            not is_pure_social
+            and not gate_passed
+            and valid_quotes
+            and not unverified_claims
+            and not asks_bio_without_evidence
+        ):
             quote_excerpt = _excerpt_at_word_boundary(valid_quotes[0], 220)
             grounded_candidate = (
                 f'Kayıtlardaki kendi ifadelerime göre: "{quote_excerpt}"'
@@ -444,7 +483,13 @@ class TwinChat:
 
         commit_history = bool(gate_passed)
 
-        if not commit_history:
+        if not commit_history and asks_bio_without_evidence:
+            response_text = (
+                f"[{self.target_name}]: Kayıtlarımda bu soruya dayanak olacak bir bilgi yok."
+                if is_turkish
+                else f"[{self.target_name}]: My records contain nothing that answers this question."
+            )
+        elif not commit_history:
             response_text = (
                 f"[{self.target_name}]: Bu yanıt korpustaki doğrulanmış birincil ifadelerle doğrulanamadı."
                 if is_turkish
@@ -457,11 +502,17 @@ class TwinChat:
             "is_pure_social_turn": is_pure_social,
             "asks_factual": intent["asks_factual"],
             "status": referee_audit.get("status", "EVALUATED"),
-            "alignment_status": (referee_audit.get("epistemic_claim_support") or {}).get("alignment_status"),
+            "alignment_status": (
+                "ABSTAINED"
+                if abstained
+                else "NO_PERSONAL_EVIDENCE"
+                if asks_bio_without_evidence and not gate_passed
+                else (referee_audit.get("epistemic_claim_support") or {}).get("alignment_status")
+            ),
             "stylometric_jsd": referee_audit.get("stylometric_jsd"),
             "stylometric_fidelity_score": referee_audit.get("stylometric_fidelity_score"),
             "referee_gate_passed": gate_passed,
-            "evidence_ledger": referee_audit.get("evidence_ledger", []),
+            "evidence_ledger": [] if abstained or (asks_bio_without_evidence and not gate_passed) else referee_audit.get("evidence_ledger", []),
             "history_committed": commit_history,
             "provider_invoked": True,
             "index_status": getattr(self.vector_store, "last_search_status", "IDLE"),
@@ -472,6 +523,13 @@ class TwinChat:
             self.history.append({"role": "twin", "content": response_text})
 
         return response_text
+
+    def _corpus_has_personal_statement(self) -> bool:
+        """True when the subject's own passages contain at least one personal/biographical statement."""
+        for source_id, text in self.evaluator._load_raw_documents():
+            if PERSONAL_CLAIM_RE.search(FeatureExtractor._extract_target_body(text, source_id=source_id)):
+                return True
+        return False
 
     def _resolve_tone(self, user_message: str) -> str:
         """Resolve tone mode if set to autodetect."""

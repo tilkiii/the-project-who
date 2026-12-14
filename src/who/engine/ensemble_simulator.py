@@ -33,8 +33,9 @@ from collections import Counter
 from typing import Any, Dict, List, Optional
 
 from who.config import call_llm, settings
+from who.engine.claim_verifier import decompose, passage_sentences, stance_contradiction
 from who.utils.logger import get_logger
-from who.utils.text_cleaner import search_raw_corpus_paragraphs
+from who.utils.translation import search_across_languages
 from who.vault.vector_embedder import VectorEmbedder
 
 logger = get_logger("who.engine.ensemble")
@@ -119,8 +120,8 @@ class EnsembleSimulator:
         for item in self.vector_store.search_similar(scenario, top_k=pool_size):
             _add(item, "vector")
         if len(pool) < pool_size and self.dirs.raw_data_dir.exists():
-            for item in search_raw_corpus_paragraphs(
-                self.dirs.raw_data_dir, scenario, top_k=pool_size, target_name=self.target_name
+            for item in search_across_languages(
+                self.dirs.raw_data_dir, scenario, self.target_name, top_k=pool_size
             ):
                 _add(item, "lexical")
                 if len(pool) >= pool_size:
@@ -176,6 +177,16 @@ class EnsembleSimulator:
             result.update(stance="INVALID_SAMPLE", proposed_stance=proposed, rejection_reason="invalid_citation")
         elif proposed != "INSUFFICIENT_EVIDENCE" and not result["cited"]:
             result.update(stance="INVALID_SAMPLE", proposed_stance=proposed, rejection_reason="no_citation")
+        else:
+            shown = [s for p in passages for s in passage_sentences(p["text"])]
+            name_parts = re.findall(r"[^\W_]+", self.target_name.lower())
+            conflict = next(
+                (c for part in decompose(result["reaction"]) if (c := stance_contradiction(part, shown, name_parts))), None
+            )
+            if conflict:
+                # The reaction says the opposite of what the subject wrote; a citation does not repair that.
+                result.update(stance="INVALID_SAMPLE", proposed_stance=proposed,
+                              rejection_reason="reaction_contradicts_evidence", contradicted_passage=conflict)
         return result
 
     # ------------------------------------------------------------- public

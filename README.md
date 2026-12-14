@@ -104,7 +104,7 @@ A few practical notes:
 
 - **Claude** has no embedding API. Install `.[local-embeddings]` for good semantic search, otherwise search falls back to a simple lexical method.
 - **Gemini** provides both text generation and embeddings.
-- **Ollama** runs fully locally with no key.
+- **Ollama** runs fully locally with no key. If you set `WHO_PROVIDER=ollama` and it is not running, the tool uses offline mode and never switches to a cloud provider.
 
 **What works without any key:** text cleaning, speaker separation, lexical and statistical features, the concept graph, quote search, and `explain` (as in the example above). Chat, open questions and simulations still run, but they return short template answers built from the corpus instead of real generated text, and they say so.
 
@@ -121,7 +121,10 @@ who-twin ask      --target "Target X" --prompt "What does this person require be
 who-twin chat     --target "Target X"
 who-twin simulate --target "Target X" --scenario "A partner wants to change the contract alone, with no audit." --monte-carlo
 
-# Build your own profile from documents you have the right to use
+# Guided setup: pick a provider, add a folder of texts, build the first profile
+who-twin init
+
+# Or step by step, from documents you have the right to use
 who-twin harvest     --target "Subject A" --docs-dir ./texts
 who-twin learn       --target "Subject A"
 who-twin build-vault --target "Subject A"

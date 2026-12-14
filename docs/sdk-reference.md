@@ -70,6 +70,10 @@ Evidence-bootstrap ensemble: the twin reacts to the scenario `samples` times, ea
 #### `explain(claim: str) -> Dict[str, Any]`
 Traces any claim or behavioral assertion back to primary quotes, graph paths, and epistemic confidence.
 
+- `evidence_alignment_status`: `SUPPORTED`, `PARTIALLY_SUPPORTED`, `CONTRADICTED_BY_CORPUS`, `CONTESTED`, `TOPICAL_OVERLAP_ONLY`, `UNSUPPORTED` or `LANGUAGE_MISMATCH` (the claim is in another language than the corpus and could not be translated offline).
+- `atomic_claims`: the status of each part of a compound claim. `unverified_details`: details that no passage mentions.
+- `translated_claim`: the translation that was checked, or `None`.
+
 #### `compose_outreach(goal: str, context: Optional[str] = None) -> Dict[str, Any]`
 Generates communication drafts aligned with the target's epistemic framing and stress-tests them against potential objections.
 

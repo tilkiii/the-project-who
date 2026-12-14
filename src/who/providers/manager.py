@@ -140,6 +140,7 @@ class ProviderManager:
         Detect and return the active provider based on environment keys or explicit override.
         Priority:
           1. Explicit override via WHO_PROVIDER or LLM_PROVIDER env variable
+             (an unreachable local provider falls back to offline mode, never to a cloud provider)
           2. Anthropic Claude (if key found)
           3. Gemini (if key found)
           4. OpenAI (if key found)
@@ -157,6 +158,13 @@ class ProviderManager:
             provider = self.providers[override]
             if provider.is_available():
                 return provider
+            if getattr(provider, "is_local", False):
+                # Whoever picks a local model expects the data to stay on this machine: never switch to a cloud API.
+                self._warn_once(
+                    f"Local provider '{override}' is not reachable. Using offline mode; "
+                    "your data is not sent to a cloud provider."
+                )
+                return self._offline_fallback
             self._warn_once(f"Requested provider '{override}' is not fully configured (missing API key).")
         elif override:
             self._warn_once(
