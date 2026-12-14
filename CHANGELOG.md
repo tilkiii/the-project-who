@@ -4,6 +4,20 @@ All notable changes to **`who??` (`the-project-who`)** are documented in this fi
 
 ## [Unreleased]
 
+## [1.6.3] - 2026-12-14
+
+### Added
+- **`explain` understands evidence in other words.** The word check cannot see that "we publish what went wrong on the pier board" supports "publicly discloses safety incidents". When words do not settle a claim, the active provider now compares the meaning. Its word alone is not enough: it must quote the deciding sentence exactly, the program checks that the sentence is really in the passage, and a second question that shows only that sentence must give the same verdict. Numbers, names and "only" that the sentence does not contain make the claim `PARTIALLY_SUPPORTED`. If the two checks disagree, the claim is `CONTESTED`.
+  - **What is sent:** the passages found for the claim. This happens only if the search index was built with the active provider, which has then already received these passages, or if the provider runs on this computer. Otherwise `explain` still sends only the claim.
+  - New result fields: `evidence_check` (`words` or `meaning`) and `deciding_quote`.
+- `ask` returns `answer_check`. The provider checks whether the answer really answers the question from its passages, which takes one more call per answer.
+
+### Fixed
+- **Gemini silently used another embedding model when a call failed.** Vectors of two models cannot be compared, although these two have the same size, so an index could mix both without any sign, and a question could fall back to word search. A passing error is now retried with the same model. If it lasts, `reindex` fails and keeps the old index, and `build-vault` builds the whole index offline and says so. An index built before this version may be mixed; `who-twin reindex --target "Name"` makes sure that it is not.
+- Adding passages to an index that was built with another model is refused instead of mixing the two.
+- **`explain` on a profile with Turkish and English texts** never translated the claim, so evidence in the other language was missed. Such a claim is now checked in both languages. Word search in `ask` also tries the other language.
+- **Wrong label in `ask`.** "The passages do not say ..." followed by something related was labeled `EVIDENCE_MATCHED`; it is now `NO_DIRECT_ANSWER`. An answer that draws its conclusion from an unrelated passage is `ANSWER_NOT_SUPPORTED` with at most 10% confidence, and the command line warns about it.
+
 ## [1.6.2] - 2026-12-14
 
 ### Added

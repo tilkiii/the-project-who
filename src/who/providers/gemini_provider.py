@@ -1,7 +1,7 @@
 """
 Google Gemini provider for who??.
 Supports Gemini 2.5 Flash Lite, Gemini 2.5 Flash, and Gemini Embedding.
-Uses official google-genai SDK with resilient model-chain fallback.
+Uses official google-genai SDK with resilient model-chain fallback for text generation.
 """
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import os
 import re
+import time
 from typing import Any, Dict, List, Optional
 
 import httpx
@@ -20,7 +21,7 @@ logger = get_logger("who.providers.gemini")
 
 _KEY_PARAM_RE = re.compile(r"key=[^&\s'\"]+")
 
-# Fast, verified model priority list for generation and embeddings
+# Fast, verified model priority list for generation
 CANDIDATE_GENERATION_MODELS = [
     "gemini-2.5-flash-lite",
     "gemini-2.5-flash",
@@ -28,10 +29,8 @@ CANDIDATE_GENERATION_MODELS = [
     "gemini-flash-latest",
 ]
 
-CANDIDATE_EMBEDDING_MODELS = [
-    "gemini-embedding-001",
-    "gemini-embedding-2",
-]
+# Short waits before a failed embedding call is repeated with the same model.
+_EMBED_RETRY_DELAYS = (1.0, 3.0)
 
 
 class GeminiProvider(BaseLLMProvider):
@@ -301,34 +300,36 @@ class GeminiProvider(BaseLLMProvider):
         if preferred_model.startswith("gemini/"):
             preferred_model = preferred_model[len("gemini/"):]
 
-        trial_models = [preferred_model]
-        for m in CANDIDATE_EMBEDDING_MODELS:
-            if m not in trial_models:
-                trial_models.append(m)
-
-        # 1. Try google-genai SDK
+        # Only this model: vectors of two models cannot be compared, even when they have the same size,
+        # so another model must never stand in for it. A passing error is retried instead.
         last_err: Optional[Exception] = None
         if self._client is not None:
-            for target_model in trial_models:
+            for delay in (*_EMBED_RETRY_DELAYS, None):
                 try:
                     resp = self._client.models.embed_content(
-                        model=target_model,
+                        model=preferred_model,
                         contents=text,
                     )
                     if resp and hasattr(resp, "embeddings") and resp.embeddings:
                         values = resp.embeddings[0].values
                         if values:
                             self.last_embed_was_fallback = False
-                            self.last_embed_model = target_model
+                            self.last_embed_model = preferred_model
                             return list(values)
+                    last_err = RuntimeError("empty embedding response")
                 except Exception as e:
                     last_err = e
-                    logger.debug(f"Gemini embed SDK with model '{target_model}' error: {e}")
+                    logger.debug(f"Gemini embed SDK with model '{preferred_model}' error: {e}")
+                    code = getattr(e, "code", None)
+                    if isinstance(code, int) and code < 500 and code not in (408, 429):
+                        break  # a wrong key, model or request does not get better
+                if delay is not None:
+                    time.sleep(delay)
 
         if not allow_fallback:
-            raise RuntimeError(f"Gemini embedding failed across candidate models ({last_err}).")
+            raise RuntimeError(f"Gemini embedding with '{preferred_model}' failed ({last_err}).")
 
-        # 2. Universal hash fallback
+        # Universal hash fallback
         self.last_embed_was_fallback = True
         self.last_embed_model = "offline/lexical-feature-hash"
         from who.providers.offline_provider import hash_embedding

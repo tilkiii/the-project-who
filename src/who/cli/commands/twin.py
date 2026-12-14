@@ -233,8 +233,12 @@ def ask(
     console.print(f"\n[bold cyan]Question:[/bold cyan] {prompt}")
     console.print(Panel(res.get("answer", ""), title=f"[bold green]Oracle Answer ({int(res.get('confidence_score', 0.8) * 100)}% Confidence)[/bold green]", border_style="green"))
 
+    status = res.get("evidence_status")
+    if status == "ANSWER_NOT_SUPPORTED":
+        console.print("[bold yellow]The passages below do not show this answer. Do not rely on it.[/bold yellow]")
     if res.get("primary_quotes"):
-        console.print("[bold white]Supporting Primary Quotes:[/bold white]")
+        is_evidence = status not in ("NO_DIRECT_ANSWER", "ANSWER_NOT_SUPPORTED")
+        console.print(f"[bold white]{'Supporting Primary Quotes' if is_evidence else 'Passages searched'}:[/bold white]")
         for q in res.get("primary_quotes", [])[:2]:
             console.print(f"  [dim]• \"{q}\"[/dim]")
     console.print()

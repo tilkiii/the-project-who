@@ -111,6 +111,15 @@ _CITED_TURN_RE = re.compile(
 )
 
 
+_SOURCE_FIRST_RE = re.compile(rf"^\W*(?:(?:the|these|this|bu)\s+)?(?:{_EN_SOURCE}\b|{_TR_SOURCE})", re.IGNORECASE)
+
+
+def _abstains_then_describes_source(sentence: str) -> bool:
+    """"... yer almamaktadır; metin yalnızca X'i anlatmaktadır": says what the text is about, not an answer."""
+    head, sep, rest = sentence.partition(";")
+    return bool(sep) and is_abstention_sentence(head) and bool(_SOURCE_FIRST_RE.match(rest))
+
+
 def is_abstaining_answer(text: str) -> bool:
     """
     True when an answer opens by saying the sources do not cover the question.
@@ -119,7 +128,7 @@ def is_abstaining_answer(text: str) -> bool:
     evidence after all and is not treated as an abstention.
     """
     sents = split_sentences(text)
-    if not sents or not is_abstention_sentence(sents[0]):
+    if not sents or not (is_abstention_sentence(sents[0]) or _abstains_then_describes_source(sents[0])):
         return False
     return not any(
         _CITED_TURN_RE.search(s) and re.search(r"\[P\d+\]", s, re.IGNORECASE) for s in sents[1:]

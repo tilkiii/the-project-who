@@ -20,14 +20,26 @@ from who.engine.claim_verifier import (
     same_word,
     use_corpus_words,
 )
+from who.engine.meaning_check import judge_claim
 from who.engine.stance import analyze_stance, stem
 from who.utils.logger import get_logger
 from who.utils.text_cleaner import search_raw_corpus_paragraphs
-from who.utils.translation import corpus_language, primary_texts, translate, translation_alternatives, without_name
+from who.utils.translation import (
+    corpus_language,
+    is_mixed_corpus,
+    primary_texts,
+    translate,
+    translation_alternatives,
+    without_name,
+)
 from who.vault.graph_store import GraphStore
-from who.vault.vector_embedder import VectorEmbedder
+from who.vault.vector_embedder import HASH_MODEL, VectorEmbedder, active_embedding_model, embeddings_leave_this_computer
 
 logger = get_logger("who.engine.explainability")
+
+
+# Results of the word check that the meaning check may change. It never turns a contradiction into support.
+_UNDECIDED = ("UNSUPPORTED", "TOPICAL_OVERLAP_ONLY", "PARTIALLY_SUPPORTED", "CONTRADICTED_BY_CORPUS")
 
 
 class ExplainabilityEngine:
@@ -64,10 +76,23 @@ class ExplainabilityEngine:
                 alternatives = translation_alternatives(claim, translated_claim, corpus_lang)
                 claim = translated_claim
 
+        # A subject who writes in both languages may have said it in the other one, so both wordings are checked.
+        other_wording = None
+        other_alternatives: Dict[str, List[str]] = {}
+        if claim_lang and is_mixed_corpus(own_texts):
+            other_lang = "en" if claim_lang == "tr" else "tr"
+            other_wording = translate(claim, other_lang)
+            if other_wording:
+                translated_claim = other_wording
+                other_alternatives = translation_alternatives(claim, other_wording, other_lang)
+
         # 2. Vector search for primary quote verification (with raw_data lexical fallback excluding target name noise)
         #    A translated claim is also searched with the words that the corpus uses for the same thing.
         candidate_quotes: List[tuple] = []
-        for query in dict.fromkeys([claim, use_corpus_words(claim, alternatives, own_texts, corpus_lang)[0]]):
+        queries = [claim, use_corpus_words(claim, alternatives, own_texts, corpus_lang)[0]]
+        if other_wording:
+            queries += [other_wording, use_corpus_words(other_wording, other_alternatives, own_texts, other_lang)[0]]
+        for query in dict.fromkeys(queries):
             vector_matches = self.vector_store.search_similar(query, top_k=5)
             if not any(m.get("similarity_score", 0.0) >= 0.40 for m in vector_matches) and self.dirs.raw_data_dir.exists():
                 vector_matches = search_raw_corpus_paragraphs(
@@ -92,7 +117,35 @@ class ExplainabilityEngine:
 
         # 6. Stance-aware alignment: only quotes that are lexically about the claim count as evidence.
         #    Vector similarity alone (dense embeddings rank *something* first for any query) is not evidence.
-        alignment = self._assess_claims(claim, [q for q, _ in candidate_quotes], dissonance_info, alternatives)
+        quotes = [q for q, _ in candidate_quotes]
+        alignment = self._assess_claims(claim, quotes, dissonance_info, alternatives)
+        if other_wording:
+            other = self._assess_claims(other_wording, quotes, dissonance_info, other_alternatives)
+            alignment = self._combine_wordings(alignment, other)
+
+        # 7. Words alone do not settle it: compare the meaning, with a verbatim quote as proof.
+        meaning = None
+        if alignment["status"] in _UNDECIDED and not dissonance_info.get("has_dissonance_tension"):
+            if quotes and self._passages_may_be_sent():
+                name_parts = re.findall(r"[^\W_]+", (self.target_name or "").replace("İ", "i").lower())
+                meaning = judge_claim(original_claim, quotes, name_parts)
+        if meaning:
+            supports = meaning["verdict"] == "supports"
+            if supports and alignment["status"] == "CONTRADICTED_BY_CORPUS":
+                status = "CONTESTED"  # the two checks disagree
+            elif supports:
+                status = "PARTIALLY_SUPPORTED" if meaning["details"] else "SUPPORTED"
+            else:
+                status = "CONTRADICTED_BY_CORPUS"
+            alignment = {
+                **alignment,
+                "status": status,
+                "unverified_details": meaning["details"] if status == "PARTIALLY_SUPPORTED" else [],
+                "aligned_quotes_count": int(supports),
+                "contradicting_quotes_count": int(not supports),
+                "relevant_quote_indices": [meaning["index"]],
+                "claims": [{"claim": original_claim, "status": status}],
+            }
         if language_mismatch and not translated_claim and alignment["status"] in ("UNSUPPORTED", "TOPICAL_OVERLAP_ONLY"):
             alignment = {**alignment, "status": "LANGUAGE_MISMATCH", "relevant_quote_indices": []}
         status = alignment["status"]
@@ -175,6 +228,8 @@ class ExplainabilityEngine:
             "translated_claim": translated_claim,
             "translation_word_choices": alignment.get("word_choices", {}),
             "atomic_claims": alignment.get("claims", []),
+            "evidence_check": "meaning" if meaning else "words",
+            "deciding_quote": meaning["quote"] if meaning else None,
             "calibrated_probabilistic_statement": calibrated_claim,
             "confidence_score": confidence_score,
             "confidence_rating_str": f"{int(confidence_score * 100)}%",
@@ -191,6 +246,38 @@ class ExplainabilityEngine:
         }
 
         return explanation
+
+    def _passages_may_be_sent(self) -> bool:
+        """
+        True when the meaning check tells the provider nothing new.
+
+        The search index was built with the provider's own model, so it has already received these passages,
+        or the provider runs on this computer.
+        """
+        built_with = str(self.vector_store.index_meta.get("embedding_model") or "")
+        if built_with and built_with != HASH_MODEL and built_with == active_embedding_model():
+            return True
+        return active_embedding_model() != HASH_MODEL and not embeddings_leave_this_computer()
+
+    @staticmethod
+    def _combine_wordings(a: Dict[str, Any], b: Dict[str, Any]) -> Dict[str, Any]:
+        """Combine the results of one claim in two languages. Evidence for and against makes it contested."""
+        positive = ("SUPPORTED", "PARTIALLY_SUPPORTED")
+        statuses = {a["status"], b["status"]}
+        if "CONTESTED" in statuses or ("CONTRADICTED_BY_CORPUS" in statuses and statuses & set(positive)):
+            status = "CONTESTED"
+        else:
+            order = ("CONTRADICTED_BY_CORPUS", *positive, "TOPICAL_OVERLAP_ONLY", "UNSUPPORTED")
+            status = next(s for s in order if s in statuses)
+        best = a if a["status"] == status else b
+        return {
+            **best,
+            "status": status,
+            "aligned_quotes_count": a["aligned_quotes_count"] + b["aligned_quotes_count"],
+            "contradicting_quotes_count": a["contradicting_quotes_count"] + b["contradicting_quotes_count"],
+            "relevant_quote_indices": sorted({*a["relevant_quote_indices"], *b["relevant_quote_indices"]}),
+            "word_choices": {**a.get("word_choices", {}), **b.get("word_choices", {})},
+        }
 
     @staticmethod
     def _detect_stance_polarity(text: str) -> int:

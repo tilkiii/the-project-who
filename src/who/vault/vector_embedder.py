@@ -384,6 +384,7 @@ class VectorEmbedder:
         active_emb_model = settings.default_embedding_model
         embeddings_batch: List[List[float]] = []
         used_fallback = False
+        models_seen: set = set()
 
         from who.providers.manager import provider_manager
         provider_obj = provider_manager.get_provider()
@@ -401,6 +402,13 @@ class VectorEmbedder:
                     )
             elif getattr(provider_obj, "last_embed_model", None):
                 active_emb_model = str(getattr(provider_obj, "last_embed_model"))
+                models_seen.add(active_emb_model)
+
+        if len(models_seen) > 1:
+            # Same vector size does not mean the same space: one index holds the vectors of one model only.
+            if require_provider_embeddings:
+                raise EmbeddingUnavailableError(f"The embedding model changed while embedding ({', '.join(sorted(models_seen))}).")
+            used_fallback = True
 
         dims_seen = {len(v) for v in embeddings_batch if v}
         if candidate_chunks and (len(dims_seen) != 1 or not dims_seen or used_fallback):
@@ -412,13 +420,20 @@ class VectorEmbedder:
                 )
             if active_embedding_model() != HASH_MODEL:
                 logger.warning(
-                    "Embedding provider produced mixed dimensions or fell back mid-batch; "
+                    "Embedding provider changed models, produced mixed dimensions or fell back mid-batch; "
                     "re-embedding batch uniformly in 128-dim offline lexical-hash space."
                 )
             embeddings_batch = [hash_embedding(cand["text"]) for cand in candidate_chunks]
             active_provider_id = "offline"
             active_emb_model = HASH_MODEL
             dims_seen = {128}
+
+        index_model = str(self.index_meta.get("embedding_model") or "")
+        if not replace and candidate_chunks and self.index_meta.get("chunk_count") and index_model not in ("", active_emb_model):
+            raise EmbeddingUnavailableError(
+                f"The index was built with '{index_model}' and cannot take vectors of '{active_emb_model}'. "
+                "Rebuild it completely instead (replace=True)."
+            )
 
         all_chunks: List[Dict[str, Any]] = []
         for cand, emb in zip(candidate_chunks, embeddings_batch):

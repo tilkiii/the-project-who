@@ -62,13 +62,24 @@ def primary_texts(raw_data_dir: Path, target_name: str) -> List[str]:
     return texts
 
 
-def corpus_language(texts: Iterable[str]) -> Optional[str]:
-    """Dominant language of the given texts, or None when it is mixed or unknown."""
+def _language_sizes(texts: Iterable[str]) -> Dict[str, int]:
     counts = {"tr": 0, "en": 0}
     for text in texts:
         lang = detect_passage_language(text)
         if lang in counts:
             counts[lang] += len(text)
+    return counts
+
+
+def is_mixed_corpus(texts: Iterable[str]) -> bool:
+    """True when the subject wrote a relevant part in Turkish and another one in English."""
+    counts = _language_sizes(texts)
+    return min(counts.values()) > 0 and max(counts.values()) / sum(counts.values()) < 0.8
+
+
+def corpus_language(texts: Iterable[str]) -> Optional[str]:
+    """Dominant language of the given texts, or None when it is mixed or unknown."""
+    counts = _language_sizes(texts)
     total = sum(counts.values())
     if not total:
         return None
@@ -178,8 +189,10 @@ def search_across_languages(raw_data_dir: Path, query: str, target_name: str, to
     results = search_raw_corpus_paragraphs(raw_data_dir, query, top_k=top_k, target_name=target_name)
     if results or settings.active_provider == "offline":
         return results
-    lang = corpus_language(primary_texts(raw_data_dir, target_name))
-    if not lang or lang == message_language(query, target_name):
+    texts = primary_texts(raw_data_dir, target_name)
+    asked = message_language(query, target_name)
+    lang = ("en" if asked == "tr" else "tr") if is_mixed_corpus(texts) else corpus_language(texts)
+    if not lang or lang == asked:
         return results
     translated = translate(query, lang)
     if not translated:

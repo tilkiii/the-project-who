@@ -54,6 +54,9 @@ Sends an interactive message and receives an in-character response calibrated to
 #### `ask(question: str) -> Dict[str, Any]`
 Asks an analytical question backed by primary corpus quotes, knowledge graph links, and a quantified confidence score.
 
+- `evidence_status`: `EVIDENCE_MATCHED`, `NO_DIRECT_ANSWER` (the passages do not tell), `NO_RELEVANT_EVIDENCE`, `ANSWER_NOT_SUPPORTED` (the answer rests on an unrelated passage), `ANSWER_CONTRADICTS_EVIDENCE`, `CONTESTED_EVIDENCE`, `UNCITED_ANSWER` or `INVALID_CITATION`.
+- `answer_check`: `answered`, `not_answered`, `unrelated`, or `not_checked` (for example offline).
+
 #### `simulate_scenario(scenario: str) -> Dict[str, Any]`
 Simulates how the target would plausibly react to a hypothetical scenario proposition.
 
@@ -73,6 +76,8 @@ Traces any claim or behavioral assertion back to primary quotes, graph paths, an
 - `evidence_alignment_status`: `SUPPORTED`, `PARTIALLY_SUPPORTED`, `CONTRADICTED_BY_CORPUS`, `CONTESTED`, `TOPICAL_OVERLAP_ONLY`, `UNSUPPORTED` or `LANGUAGE_MISMATCH` (the claim is in another language than the corpus and could not be translated offline).
 - `atomic_claims`: the status of each part of a compound claim. `unverified_details`: details that no passage mentions.
 - `translated_claim`: the translation that was checked, or `None`. `translation_word_choices`: words of the translation that were compared as another equally good translation, because the passage uses that one (`{"modification": "revision"}`).
+
+- `evidence_check`: `words`, or `meaning` when the AI provider compared the meaning. `deciding_quote` is then the sentence of the passage that decided it. The passages are sent only if the search index was built with the same provider or the provider is local.
 
 #### `compose_outreach(goal: str, context: Optional[str] = None) -> Dict[str, Any]`
 Generates communication drafts aligned with the target's epistemic framing and stress-tests them against potential objections.

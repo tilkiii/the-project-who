@@ -10,6 +10,7 @@ from typing import Any, Dict, List
 
 from who.config import call_llm, settings
 from who.engine.claim_verifier import decompose, passage_sentences, stance_contradiction, verify_text
+from who.engine.meaning_check import check_answer
 from who.utils.abstention import is_abstaining_answer
 from who.utils.logger import get_logger
 from who.utils.translation import message_language, search_across_languages
@@ -231,6 +232,18 @@ class Oracle:
             evidence_status = "ANSWER_CONTRADICTS_EVIDENCE"
             confidence_score = min(confidence_score, 0.10)
 
+        # A citation shows where the answer looked, not that the passage answers the question.
+        answer_check = None
+        if evidence_status == "EVIDENCE_MATCHED" and passages:
+            evidence = passages + ([f"Knowledge graph: {'; '.join(graph_rels[:10])}"] if graph_rels else [])
+            answer_check = check_answer(query, plain_answer, evidence)
+            if answer_check == "not_answered":
+                evidence_status = "NO_DIRECT_ANSWER"
+                confidence_score = min(confidence_score, 0.15)
+            elif answer_check == "unrelated":
+                evidence_status = "ANSWER_NOT_SUPPORTED"
+                confidence_score = min(confidence_score, 0.10)
+
         return {
             "target_name": self.target_name,
             "query": query,
@@ -239,6 +252,7 @@ class Oracle:
             "evidence_status": evidence_status,
             "claim_checks": verify_text(plain_answer, passages, sorted(target_name_parts)),
             "contradictions": contradictions,
+            "answer_check": answer_check or "not_checked",
             "provider_invoked": True,
             "relevance_threshold": MIN_RELEVANCE_SCORE,
             "primary_quotes": quotes[:3],
