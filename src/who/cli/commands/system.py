@@ -5,6 +5,7 @@ System Administration, AI Provider Auditing, Target Directory Management, and UI
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -330,8 +331,21 @@ def doctor() -> None:
         ])
         table.add_row("Local Vault Storage", "[bold green]✔ OPERATIONAL[/bold green]", f"{profiles_dir} ({target_count} target profile directories)")
     else:
-        table.add_row("Local Vault Storage", "[bold red]✘ MISSING[/bold red]", f"Directory '{profiles_dir}' does not exist.")
-        critical_failures += 1
+        # Fresh install: profiles/ is created by the first `harvest`. Only an unwritable location is a failure.
+        parent = profiles_dir.resolve().parent
+        if parent.exists() and os.access(parent, os.W_OK):
+            table.add_row(
+                "Local Vault Storage",
+                "[bold yellow]○ NOT INITIALIZED[/bold yellow]",
+                f"'{profiles_dir}' will be created by the first `who-twin harvest` (location is writable).",
+            )
+        else:
+            table.add_row(
+                "Local Vault Storage",
+                "[bold red]✘ NOT WRITABLE[/bold red]",
+                f"Cannot create '{profiles_dir}': parent directory missing or not writable. Set PROFILES_DIR.",
+            )
+            critical_failures += 1
 
     # 4. Benchmark Profile (Target X)
     target_x_dir = profiles_dir / "target_x"

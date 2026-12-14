@@ -21,7 +21,7 @@ import math
 import re
 from datetime import timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from who.utils.logger import get_logger
 
@@ -98,6 +98,7 @@ class ScientificReferee:
         paper: Dict[str, Any],
         marker: str,
         prior_mean_r: float = 0.25,
+        relevance_terms: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """
         Evaluate candidate paper on 4 rigorous axes:
@@ -162,22 +163,20 @@ class ScientificReferee:
                 if "journal" in venue or "conference" in venue or "transactions" in venue or paper.get("source") in ("pubmed", "crossref"):
                     s_v = 15.0
 
-        if r is not None:
-            delta_r = abs(r - prior_mean_r)
-            if delta_r <= 0.10:
-                s_c = 20.0
-            elif delta_r <= 0.20:
-                s_c = 15.0
-            elif delta_r <= 0.35:
-                s_c = 10.0
-            else:
-                s_c = 4.0
-        else:
-            s_c = 5.0
+        # 1.5.4: no bonus for agreeing with the default prior (that rewarded expected results).
+        # Replication status is unknown here, so this axis is neutral: reported effect -> 10, none -> 5.
+        s_c = 10.0 if r is not None else 5.0
 
         total_rigor = round(s_n + s_r + s_v + s_c, 1)
 
-        if total_rigor >= 70.0:
+        # 1.5.4: relevance gate. A study must address the construct under review before its
+        # sample size or effect size can count for anything.
+        relevance_status, matched_terms = self._assess_relevance(paper, marker, relevance_terms)
+
+        if relevance_status == "IRRELEVANT":
+            rigor_tier = "REJECTED_IRRELEVANT"
+            tier_desc = "Does not mention the construct under review; excluded regardless of N or r."
+        elif total_rigor >= 70.0 and relevance_status == "RELEVANT":
             rigor_tier = "GOLD_STANDARD"
             tier_desc = "Peer-reviewed, large-sample, replicable gold-standard empirical study."
         elif total_rigor >= 50.0:
@@ -234,8 +233,38 @@ class ScientificReferee:
             },
             "rigor_tier": rigor_tier,
             "tier_description": tier_desc,
-            "confidence_weight": round(total_rigor / 100.0, 2),
+            "relevance_status": relevance_status,
+            "relevance_matched_terms": matched_terms,
+            "confidence_weight": 0.0 if relevance_status == "IRRELEVANT" else round(total_rigor / 100.0, 2),
         }
+
+    _GENERIC_MARKER_TOKENS = {
+        "index", "marker", "markers", "ratio", "score", "rate", "general", "test", "torture", "level",
+        "baseline", "linguistic", "inquiry", "density", "frequency", "per", "1k", "m", "domain", "concept",
+    }
+
+    @classmethod
+    def _assess_relevance(
+        cls, paper: Dict[str, Any], marker: str, relevance_terms: Optional[List[str]]
+    ) -> Tuple[str, List[str]]:
+        """RELEVANT / IRRELEVANT / UNCHECKED (no construct terms known for this marker)."""
+        phrases = [str(t).strip() for t in (relevance_terms or []) if str(t).strip()]
+        if not phrases:
+            toks = [
+                tok for tok in re.split(r"[_\W]+", (marker or "").lower())
+                if len(tok) >= 4 and tok not in cls._GENERIC_MARKER_TOKENS
+            ]
+            phrases = [" ".join(toks)] if toks else []
+        if not phrases:
+            return "UNCHECKED", []
+        haystack = f"{paper.get('title', '')} {paper.get('abstract', '')}".lower()
+        matched: List[str] = []
+        for phrase in phrases:
+            words = [w for w in re.findall(r"[^\W_]+", phrase.lower()) if len(w) >= 3]
+            # Match on a word stem (first 6 letters) so "Machiavellian" matches "machiavellianism".
+            if words and all(w[:6] in haystack for w in words):
+                matched.append(phrase)
+        return ("RELEVANT" if matched else "IRRELEVANT"), matched
 
     # -------------------------------------------------------------------------
     # 2. Multi-Paper Evaluation & Inverse-Variance Fisher Information Pooling
@@ -246,6 +275,7 @@ class ScientificReferee:
         papers: List[Dict[str, Any]],
         marker: str,
         prior_mean_r: float = 0.25,
+        relevance_terms: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """
         Evaluate a full candidate corpus for a specific behavioral marker.
@@ -282,13 +312,14 @@ class ScientificReferee:
 
         evaluated: List[Dict[str, Any]] = []
         for p in papers:
-            ev = self.score_paper_rigor(p, marker=marker, prior_mean_r=prior_mean_r)
+            ev = self.score_paper_rigor(p, marker=marker, prior_mean_r=prior_mean_r, relevance_terms=relevance_terms)
             evaluated.append(ev)
 
         evaluated.sort(key=lambda x: x["scores"]["total_rigor_score"], reverse=True)
 
-        approved = [p for p in evaluated if p["rigor_tier"] != "REJECTED_LOW_RIGOR"]
-        rejected = [p for p in evaluated if p["rigor_tier"] == "REJECTED_LOW_RIGOR"]
+        _rejected_tiers = ("REJECTED_LOW_RIGOR", "REJECTED_IRRELEVANT")
+        approved = [p for p in evaluated if p["rigor_tier"] not in _rejected_tiers]
+        rejected = [p for p in evaluated if p["rigor_tier"] in _rejected_tiers]
         gold_standards = [p for p in approved if p["rigor_tier"] == "GOLD_STANDARD"]
 
         if approved:

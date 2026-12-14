@@ -106,8 +106,13 @@ class TemporalBacktestMixin:
             })
 
         temporal_verified = dated_count >= 2
+        undated_excluded: List[str] = []
         if temporal_verified:
-            doc_records.sort(key=lambda d: (0 if d["ts_epoch"] is not None else 1, d["ts_epoch"] or 0.0, d["body_hash"]))
+            # Undated documents have no place on the timeline: keep them out of a chronological
+            # split instead of appending them to the end (where they would act as "future" data).
+            undated_excluded = [d["source_id"] for d in doc_records if d["ts_epoch"] is None]
+            doc_records = [d for d in doc_records if d["ts_epoch"] is not None]
+            doc_records.sort(key=lambda d: (d["ts_epoch"], d["body_hash"]))
             split_method = "chronological_timestamp_holdout"
         else:
             doc_records.sort(key=lambda d: d["body_hash"])
@@ -139,6 +144,7 @@ class TemporalBacktestMixin:
                 "status": "INSUFFICIENT_CORPUS_FOR_HOLDOUT",
                 "is_prior_fallback": True,
                 "temporal_verified": temporal_verified,
+                "undated_documents_excluded": undated_excluded,
                 "split_method": split_method,
                 "evaluation_scope": "lexical_stance_consistency",
                 "training_segments": len(all_segments),
@@ -357,6 +363,7 @@ class TemporalBacktestMixin:
             "status": "COMPLETED",
             "is_prior_fallback": False,
             "temporal_verified": temporal_verified,
+            "undated_documents_excluded": undated_excluded,
             "split_method": split_method,
             "evaluation_scope": "lexical_stance_consistency",
             "holdout_ratio": holdout_ratio,

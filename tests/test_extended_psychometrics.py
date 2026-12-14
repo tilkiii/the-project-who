@@ -172,7 +172,8 @@ def test_scientific_referee_scoring_and_ranking(tmp_path: Path):
     assert gold_eval["scores"]["sample_size_score"] > 25.0
     assert gold_eval["scores"]["venue_score"] == 20.0
 
-    assert weak_eval["rigor_tier"] in ("REJECTED_LOW_RIGOR", "EXPLORATORY_PREPRINT")
+    # 1.5.4: the pilot never mentions Machiavellianism, so the relevance gate rejects it outright
+    assert weak_eval["rigor_tier"] in ("REJECTED_LOW_RIGOR", "REJECTED_IRRELEVANT", "EXPLORATORY_PREPRINT")
     assert weak_eval["scores"]["total_rigor_score"] < gold_eval["scores"]["total_rigor_score"]
 
     corpus_result = referee.evaluate_and_rank_corpus([weak_paper, gold_paper], marker="machiavellianism_index")

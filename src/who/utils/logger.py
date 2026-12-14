@@ -79,6 +79,10 @@ def print_probabilistic_claim(
 
     status_labels = {
         "SUPPORTED": ("[green]SUPPORTED[/green]", "The data suggests a plausible alignment with"),
+        "PARTIALLY_SUPPORTED": (
+            "[yellow]PARTIALLY SUPPORTED[/yellow]",
+            "The core is supported, but some details are not evidenced, in",
+        ),
         "TOPICAL_OVERLAP_ONLY": (
             "[yellow]TOPICAL OVERLAP ONLY[/yellow]",
             "Passages touch the topic but take no clear stance on",

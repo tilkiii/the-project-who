@@ -165,7 +165,7 @@ class MindsetProfiler:
             ],
             "lore": [
                 "Analyzed across primary corpus documents, extracted quotes, and dialogue records.",
-                f"Core intellectual anchors: {', '.join(top_concepts) if top_concepts else 'empirical systems'}.",
+                f"Core intellectual anchors: {', '.join(top_concepts) if top_concepts else 'none observed'}.",
                 f"Linguistic calibration ratio: {cal_ratio}.",
             ],
             "messageExamples": [
@@ -180,7 +180,7 @@ class MindsetProfiler:
                 ]
             ],
             "postExamples": cleaned_quotes,
-            "topics": top_concepts or ["systems", "research", "methodology"],
+            "topics": top_concepts or [],
             "style": style_block,
             "adjectives": adjectives_list,
         }

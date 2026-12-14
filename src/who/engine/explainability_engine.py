@@ -91,6 +91,8 @@ class ExplainabilityEngine:
             confidence_score = round(min(0.45, base_score * 0.55), 2)
         elif status == "SUPPORTED":
             confidence_score = round(base_score, 2)
+        elif status == "PARTIALLY_SUPPORTED":
+            confidence_score = round(min(0.30, base_score * 0.5), 2)
         else:
             # TOPICAL_OVERLAP_ONLY: passages touch the topic but take no clear direction on the claim
             confidence_score = round(min(0.30, base_score * 0.5), 2)
@@ -114,6 +116,12 @@ class ExplainabilityEngine:
                 f"Observed passages in {src_label} discuss overlapping topics for {calibrated_claim}, "
                 f"without clear directional stance confirmation (Confidence Score: {int(confidence_score * 100)}%)."
             )
+        elif status == "PARTIALLY_SUPPORTED":
+            req_phrase = (
+                f"Observed evidence from {src_label} supports the core of {calibrated_claim}, but not these "
+                f"details, which no passage mentions: {', '.join(alignment.get('unverified_details', []))}. "
+                f"Confidence Score: {int(confidence_score * 100)}%."
+            )
         elif status == "SUPPORTED":
             req_phrase = (
                 f"Based on observed evidence from {src_label}, the data suggests a plausible alignment with "
@@ -136,6 +144,7 @@ class ExplainabilityEngine:
             "evidence_alignment_status": status,
             "aligned_quotes_count": alignment["aligned_quotes_count"],
             "contradicting_quotes_count": alignment["contradicting_quotes_count"],
+            "unverified_details": alignment.get("unverified_details", []),
             "primary_quotes": supporting_quotes[:3],
             "evidence_sources": sources,
             "graph_trace_paths": graph_trace_paths,
@@ -168,6 +177,35 @@ class ExplainabilityEngine:
             return 1
         return 0
 
+    _RESTRICTIVE_QUALIFIERS = {
+        "only", "solely", "exclusively", "just", "always", "every", "each", "never", "except", "unless",
+        "daily", "weekly", "monthly", "yearly", "sadece", "yalnızca", "yalnizca", "yalnız", "yalniz", "her",
+        "hep", "daima", "asla", "hiçbir", "hicbir", "dışında", "disinda", "hariç", "haric", "ancak",
+    }
+
+    @classmethod
+    def _unverified_claim_details(cls, claim: str, evidence_content: set, ignore_terms: List[str]) -> List[str]:
+        """Return claim qualifiers/specifics that the aligned evidence does not mention."""
+        tokens = re.findall(r"[^\W_]+", claim or "")
+        details: List[str] = []
+        for pos, tok in enumerate(tokens):
+            low = tok.replace("İ", "i").replace("I", "ı").lower() if tok[:1] in "İI" else tok.lower()
+            if low in ignore_terms:
+                continue
+            is_qualifier = low in cls._RESTRICTIVE_QUALIFIERS
+            is_number = tok.isdigit()
+            is_proper = pos > 0 and tok[:1].isupper()
+            # Inner content words (not the leading English / trailing Turkish predicate) are specifics too.
+            is_inner_content = 0 < pos < len(tokens) - 1 and bool(analyze_stance(tok).content)
+            if not (is_qualifier or is_number or is_proper or is_inner_content):
+                continue
+            tok_content = set(analyze_stance(tok).content) or {low}
+            if is_qualifier or not (tok_content & evidence_content):
+                if is_qualifier and low in evidence_content:
+                    continue
+                details.append(tok)
+        return details
+
     def _assess_evidence_alignment(
         self,
         claim: str,
@@ -198,6 +236,7 @@ class ExplainabilityEngine:
         contradicting = 0
         topical = 0
         relevant_idx: List[int] = []
+        aligned_content: set = set()
         for idx, q in enumerate(supporting_quotes):
             verdict = None
             for sent in re.split(r"(?<=[.!?;])\s+|\n+", q or ""):
@@ -211,6 +250,7 @@ class ExplainabilityEngine:
                     break
                 if stance_agrees(claim_prof, s_prof, min_shared=min_shared, min_ratio=0.34):
                     verdict = "aligned"
+                    aligned_content |= set(s_prof.content)
                 elif verdict is None:
                     verdict = "topical"
             if verdict is None:
@@ -234,8 +274,15 @@ class ExplainabilityEngine:
         else:
             status = "TOPICAL_OVERLAP_ONLY"
 
+        # Atomic detail check: qualifiers (only/every/never, days, places, numbers, proper names)
+        # that the aligned passages never mention are not evidenced, so the claim is only partly supported.
+        unverified_details = self._unverified_claim_details(claim, aligned_content, target_words) if status == "SUPPORTED" else []
+        if unverified_details:
+            status = "PARTIALLY_SUPPORTED"
+
         return {
             "status": status,
+            "unverified_details": unverified_details,
             "aligned_quotes_count": aligned,
             "contradicting_quotes_count": contradicting,
             "relevant_quote_indices": relevant_idx,

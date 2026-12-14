@@ -18,6 +18,15 @@ from who.utils.logger import get_logger
 logger = get_logger("who.learn.features")
 
 MIN_WORDS_FOR_INDICATORS = 20
+MIN_HITS_FOR_INDICATORS = 2
+
+
+def _has_sufficient_signal(hits_total: int, total_words: int) -> bool:
+    """1.5.4: a lexical indicator needs both enough text and more than one matching marker.
+
+    Previously two marker words alone ("Asla asla") were enough to produce a risk tier.
+    """
+    return total_words >= MIN_WORDS_FOR_INDICATORS and hits_total >= MIN_HITS_FOR_INDICATORS
 MIN_WORDS_RECOMMENDED = 100
 
 _TURKISH_PRIVATIVE_SUFFIXES: Tuple[str, ...] = (
@@ -796,7 +805,7 @@ class FeatureExtractor:
 
         bayes = self._compute_bayesian_credible_interval(dogmatic_matches, evidence_matches, total_words)
         hits_total = dogmatic_matches + evidence_matches
-        sufficient_signal = (hits_total >= 1 and total_words >= MIN_WORDS_FOR_INDICATORS) or (hits_total >= 2)
+        sufficient_signal = _has_sufficient_signal(hits_total, total_words)
 
         if not sufficient_signal:
             manipulation_index = 0.0
@@ -808,7 +817,9 @@ class FeatureExtractor:
             )
         else:
             manipulation_index = round(float(bayes["posterior_mean"]), 3)
-            if manipulation_index >= 0.70:
+            ci_low = float((bayes.get("credible_interval_95") or [0.0, 1.0])[0])
+            # HIGH needs the whole 95% interval above the midpoint, not just a high posterior mean.
+            if manipulation_index >= 0.70 and ci_low >= 0.50:
                 risk_tier = "HIGH (HIGH_MANIPULATION_RISK)"
                 risk_desc = "Pronounced reliance on unsubstantiated, absolutist framing."
             elif manipulation_index >= 0.40:
@@ -875,7 +886,7 @@ class FeatureExtractor:
 
         bayes = self._compute_bayesian_credible_interval(m_count, c_count, total_words)
         hits_total = m_count + c_count
-        sufficient_signal = (hits_total >= 1 and total_words >= MIN_WORDS_FOR_INDICATORS) or (hits_total >= 2)
+        sufficient_signal = _has_sufficient_signal(hits_total, total_words)
 
         if not sufficient_signal:
             score = 0.0
@@ -942,7 +953,7 @@ class FeatureExtractor:
 
         bayes = self._compute_bayesian_credible_interval(cl_count, op_count, total_words)
         hits_total = cl_count + op_count
-        sufficient_signal = (hits_total >= 1 and total_words >= MIN_WORDS_FOR_INDICATORS) or (hits_total >= 2)
+        sufficient_signal = _has_sufficient_signal(hits_total, total_words)
 
         if not sufficient_signal:
             score = 0.0
@@ -1006,7 +1017,7 @@ class FeatureExtractor:
         else:
             l_count, g_count, reversals = self._count_negation_aware(words, loss_lexicon, gain_lexicon)
         hits_total = l_count + g_count
-        sufficient_signal = (hits_total >= 1 and total_words >= MIN_WORDS_FOR_INDICATORS) or (hits_total >= 2)
+        sufficient_signal = _has_sufficient_signal(hits_total, total_words)
         ratio = 1.0 if hits_total == 0 else round(l_count / (g_count or 1), 2)
         bayes = self._compute_bayesian_credible_interval(l_count, g_count, total_words)
         # Map posterior mean [0, 1] into Prospect Theory beta [0.80, 2.50]
@@ -1077,7 +1088,7 @@ class FeatureExtractor:
 
         bayes = self._compute_bayesian_credible_interval(arousal_count, calm_count, total_words)
         hits_total = arousal_count + calm_count
-        sufficient_signal = (hits_total >= 1 and total_words >= MIN_WORDS_FOR_INDICATORS) or (hits_total >= 2)
+        sufficient_signal = _has_sufficient_signal(hits_total, total_words)
 
         if not sufficient_signal:
             volatility_score = 0.0
@@ -1142,7 +1153,7 @@ class FeatureExtractor:
             )
         bayes = self._compute_bayesian_credible_interval(ind_count, bind_count, total_words)
         hits_total = ind_count + bind_count
-        sufficient_signal = (hits_total >= 1 and total_words >= MIN_WORDS_FOR_INDICATORS) or (hits_total >= 2)
+        sufficient_signal = _has_sufficient_signal(hits_total, total_words)
 
         if not sufficient_signal:
             foundation = "INSUFFICIENT_DATA"

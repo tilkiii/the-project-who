@@ -132,7 +132,7 @@ def llm_active(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(Settings, "active_provider", property(lambda self: "anthropic"))
 
 
-def _fake_llm_factory(stances: List[str], seen_prompts: List[str]):
+def _fake_llm_factory(stances: List[str], seen_prompts: List[str], extra_cites: Any = None):
     counter = {"i": 0}
 
     def _fake(prompt: str, system_prompt: Any = None, **kwargs: Any) -> str:
@@ -140,7 +140,8 @@ def _fake_llm_factory(stances: List[str], seen_prompts: List[str]):
         refs = re.findall(r"^\[(Q\d+)\]", prompt, flags=re.MULTILINE)
         stance = stances[counter["i"] % len(stances)]
         counter["i"] += 1
-        return json.dumps({"stance": stance, "reaction": "Audit first.", "cited": refs[:1] + ["Q99"], "reasoning": "r"})
+        cited = refs[:1] + list(extra_cites or [])
+        return json.dumps({"stance": stance, "reaction": "Audit first.", "cited": cited, "reasoning": "r"})
 
     return _fake
 
@@ -164,9 +165,8 @@ def test_ensemble_distribution_and_citations(subject_dirs, llm_active, monkeypat
     assert res["stance_distribution"]["COUNTER"] == 0.75
     assert res["stance_distribution"]["WALK_AWAY"] == 0.25
     assert res["verdict"] == "CONSISTENT"
-    # each run cites one valid ref and one invalid "Q99"
-    assert res["citation_validity"] == 0.5
-    assert all(r["invalid_citations"] == ["Q99"] for r in res["runs"])
+    assert res["valid_samples"] == 8
+    assert res["citation_validity"] == 1.0
     # passages shown are the subject's own text only
     assert all("audit" in p["text"].lower() or "unilateral" in p["text"].lower() or "agreement" in p["text"].lower()
                for p in res["evidence_pool"])
@@ -185,7 +185,9 @@ def test_ensemble_is_reproducible_with_seed(subject_dirs, llm_active, monkeypatc
 def test_ensemble_handles_unparseable_output(subject_dirs, llm_active, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(ens_mod, "call_llm", lambda prompt, **kw: "not json at all")
     res = EnsembleSimulator("Bora", subject_dirs).simulate("audit agreement", samples=3)
-    assert res["status"] == "OK"
+    # 1.5.4: unparseable output is never turned into a default ACCEPT vote
+    assert res["status"] == "NO_VALID_SAMPLES"
+    assert res["dominant_stance"] is None
     assert res["stance_distribution"]["UNPARSEABLE"] == 1.0
 
 
@@ -211,3 +213,37 @@ def test_monte_carlo_offline_is_labeled_experimental(subject_dirs):
     res = Simulator("Bora", subject_dirs).simulate_monte_carlo("unilateral control without audit", iterations=5)
     assert res["method"] == "heuristic_sensitivity_sweep"
     assert "branch_probabilities" in res
+
+
+def test_ensemble_invalid_or_missing_citations_do_not_vote(subject_dirs, llm_active, monkeypatch: pytest.MonkeyPatch):
+    """1.5.4: invented refs (Q999), empty cite lists and a non-list 'cited' never count as votes."""
+    for payload in (
+        {"stance": "ACCEPT", "reaction": "x", "cited": ["Q999"]},
+        {"stance": "ACCEPT", "reaction": "x", "cited": []},
+        {"stance": "ACCEPT", "reaction": "x", "cited": 7},
+    ):
+        monkeypatch.setattr(ens_mod, "call_llm", lambda prompt, _p=payload, **kw: json.dumps(_p))
+        res = EnsembleSimulator("Bora", subject_dirs).simulate("audit agreement", samples=3)
+        assert res["status"] == "NO_VALID_SAMPLES", payload
+        assert res["dominant_stance"] is None
+        assert res["stance_distribution"]["INVALID_SAMPLE"] == 1.0
+
+
+def test_ensemble_mixed_invalid_samples_are_reported(subject_dirs, llm_active, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(ens_mod, "call_llm", _fake_llm_factory(["COUNTER"], [], extra_cites=["Q99"]))
+    res = EnsembleSimulator("Bora", subject_dirs).simulate("audit agreement", samples=4)
+    assert res["status"] == "NO_VALID_SAMPLES"
+    assert all(r["rejection_reason"] == "invalid_citation" for r in res["runs"])
+
+
+def test_ensemble_pool_rejects_unknown_speaker(subject_dirs, llm_active, monkeypatch: pytest.MonkeyPatch):
+    sim = EnsembleSimulator("Bora", subject_dirs)
+    fake_hits = [
+        {"text": "No speaker metadata here at all.", "metadata": {"source_id": "s1"}, "similarity_score": 0.9},
+        {"text": "No source id here.", "metadata": {"speaker": "TARGET_PRIMARY"}, "similarity_score": 0.9},
+        {"text": "Valid target passage.", "metadata": {"speaker": "TARGET_PRIMARY", "source_id": "s2"}, "similarity_score": 0.9},
+    ]
+    monkeypatch.setattr(sim.vector_store, "search_similar", lambda *a, **k: fake_hits)
+    monkeypatch.setattr(sim.dirs, "raw_data_dir", subject_dirs.raw_data_dir / "does_not_exist")
+    pool = sim.retrieve_evidence_pool("anything", pool_size=10)
+    assert [p["text"] for p in pool] == ["Valid target passage."]

@@ -207,7 +207,21 @@ class StylometricFidelityMixin:
         personal_claim_re = re.compile(
             r"\b(?:oturuyorum|yaşıyorum|yasiyorum|çalışıyorum|calisiyorum|okuyorum|mezunum|"
             r"her\s+(?:gün|gun|hafta|pazartesi|salı|sali|çarşamba|carsamba|perşembe|persembe|cuma|cumartesi|pazar)|"
-            r"gittiğim|gittigim|live\s+in|work\s+(?:at|in)|study\s+(?:at|in)|every\s+(?:day|week|friday))\b",
+            r"gittiğim|gittigim|live\s+in|work\s+(?:at|in)|study\s+(?:at|in)|every\s+(?:day|week|friday))\b"
+            # 1.5.4: family, birth/age, name, origin, marital status, job and dated life events
+            r"|\b(?:kızım|kizim|oğlum|oglum|çocuğum|cocugum|çocuklarım|cocuklarim|eşim|esim|karım|karim|kocam|"
+            r"annem|babam|kardeşim|kardesim|ablam|abim|ailem|torunum|nişanlım|nisanlim|sevgilim)\b"
+            r"|\b(?:doğdum|dogdum|doğumluyum|dogumluyum|yaşındayım|yasindayim|ismim|memleketim|"
+            r"evliyim|bekarım|bekarim|boşandım|bosandim|mesleğim|meslegim)\b"
+            r"|\bbenim\s+ad[ıi]m\b|\bad[ıi]m\s+(?-i:[A-ZÇĞİÖŞÜ])"
+            r"|\bbenim\s+(?:\S+\s+){0,3}var\b"
+            r"|\b(?:19|20)\d{2}\s*(?:yılında|yilinda|'?de|'?da|'?te|'?ta)\b"
+            r"|\bmy\s+(?:wife|husband|son|sons|daughter|daughters|kids|children|child|mother|mom|father|dad|"
+            r"brother|sister|family|name|job|hometown|partner|girlfriend|boyfriend)\b"
+            r"|\bi\s+(?:have|had)\s+(?:\w+\s+)?(?:kids|children|sons|daughters|a\s+son|a\s+daughter|siblings)\b"
+            r"|\b(?:i\s+was\s+born|i\s+am\s+\d+|i'?m\s+\d+|years\s+old|i'?m\s+from|i\s+am\s+from|"
+            r"i\s+(?:am|got)\s+(?:married|divorced)|i\s+graduated|i\s+work\s+as)\b"
+            r"|\bin\s+(?:19|20)\d{2}\b",
             re.IGNORECASE,
         )
 

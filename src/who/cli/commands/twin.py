@@ -265,6 +265,7 @@ def _render_ensemble_result(res: dict) -> None:
     cv = res.get("citation_validity")
     console.print(
         f"[bold white]Verdict:[/bold white] [bold cyan]{res.get('verdict')}[/bold cyan] • "
+        f"valid samples={res.get('valid_samples')}/{res.get('samples_run')} • "
         f"agreement={res.get('agreement')} • entropy={res.get('normalized_entropy')} • "
         f"citation validity={'n/a' if cv is None else f'{int(cv * 100)}%'}\n"
     )

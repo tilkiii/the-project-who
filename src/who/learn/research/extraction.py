@@ -18,6 +18,13 @@ class MetricExtractionMixin:
     """Extraction of correlation statistics from papers and linking findings to papers."""
 
     @staticmethod
+    def _normalize_p(val: Any) -> str:
+        """Canonical form of a p-value string for equality checks ('p < .001' == '<0.001')."""
+        txt = str(val).lower().replace("p", "").replace(" ", "")
+        txt = re.sub(r"(?<![0-9])\.", "0.", txt).lstrip("=")
+        return txt
+
+    @staticmethod
     def _extract_explicit_stats_with_status(text: str) -> Dict[str, Any]:
         """
         Extract explicitly reported r, p-value, and sample size N with ambiguity/multi-study guard.
@@ -257,43 +264,56 @@ class MetricExtractionMixin:
                         if not isinstance(item, dict):
                             continue
 
-                        # Strict grounding check: never allow LLM hallucinated r or N when absent in text
+                        # Strict grounding: the source text is the only authority for r, N and p.
+                        # The model may only echo them; any disagreement is flagged and the
+                        # finding is excluded from weight updates (NEEDS_REVIEW).
+                        mismatches: List[str] = []
+                        raw_r = item.get("correlation_coefficient_r")
                         if text_r is None:
                             item["correlation_coefficient_r"] = None
                         else:
-                            raw_r = item.get("correlation_coefficient_r")
-                            try:
-                                parsed_r = float(raw_r) if raw_r is not None else text_r
-                                item["correlation_coefficient_r"] = round(parsed_r, 2) if -1.0 <= parsed_r <= 1.0 else round(text_r, 2)
-                            except (ValueError, TypeError):
-                                item["correlation_coefficient_r"] = round(text_r, 2)
+                            if raw_r is not None:
+                                try:
+                                    if abs(float(raw_r) - float(text_r)) > 0.005:
+                                        mismatches.append("r")
+                                except (ValueError, TypeError):
+                                    mismatches.append("r")
+                            item["correlation_coefficient_r"] = round(text_r, 2)
 
+                        raw_n = item.get("sample_size_n")
                         if text_n is None or text_n < 10:
                             item["sample_size_n"] = None
                         else:
-                            raw_n = item.get("sample_size_n")
-                            try:
-                                parsed_n = int(raw_n) if raw_n is not None else text_n
-                                item["sample_size_n"] = parsed_n if parsed_n >= 10 else text_n
-                            except (ValueError, TypeError):
-                                item["sample_size_n"] = text_n
+                            if raw_n is not None:
+                                try:
+                                    if int(raw_n) != int(text_n):
+                                        mismatches.append("N")
+                                except (ValueError, TypeError):
+                                    mismatches.append("N")
+                            item["sample_size_n"] = text_n
 
-                        if text_p is not None and not item.get("p_value"):
-                            item["p_value"] = text_p
-                        elif text_p is None:
-                            item["p_value"] = None
+                        raw_p = item.get("p_value")
+                        if raw_p and text_p is not None and self._normalize_p(raw_p) != self._normalize_p(text_p):
+                            mismatches.append("p")
+                        item["p_value"] = text_p
 
                         has_r = item["correlation_coefficient_r"] is not None
                         has_valid_n = item["sample_size_n"] is not None and item["sample_size_n"] >= 10
                         item["evidence_type"] = "QUANTITATIVE_EXTRACTED" if has_r else "QUALITATIVE_ABSTRACT_MATCH"
-                        item["eligible_for_bayesian_update"] = bool(has_r and has_valid_n)
+                        item["verification_status"] = "NEEDS_REVIEW" if mismatches else "SOURCE_VERIFIED"
+                        item["source_mismatch_fields"] = mismatches
+                        item["eligible_for_bayesian_update"] = bool(has_r and has_valid_n and not mismatches)
 
                         raw_conf = item.get("confidence_score")
                         default_conf = 0.85 if (has_r and has_valid_n) else (0.55 if has_r else 0.40)
                         try:
-                            item["confidence_score"] = float(raw_conf) if raw_conf is not None else default_conf
+                            model_conf = float(raw_conf) if raw_conf is not None else default_conf
                         except (ValueError, TypeError):
-                            item["confidence_score"] = default_conf
+                            model_conf = default_conf
+                        # Model-reported confidence can lower, never raise, the deterministic default.
+                        item["confidence_score"] = max(0.0, min(model_conf, default_conf))
+                        if mismatches:
+                            item["confidence_score"] = min(item["confidence_score"], 0.30)
                         if not has_r:
                             item["confidence_score"] = min(float(item["confidence_score"]), 0.45)
 

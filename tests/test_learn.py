@@ -69,7 +69,7 @@ def test_fisher_information_meta_analysis(tmp_path: Path):
     papers = [
         {
             "title": "Study A",
-            "abstract": "N = 1200, r = 0.38, p < 0.001",
+            "abstract": "Loss aversion in choice: N = 1200, r = 0.38, p < 0.001",
             "sample_size": 1200,
             "r": 0.38,
             "p_value": 0.0001,
@@ -77,7 +77,7 @@ def test_fisher_information_meta_analysis(tmp_path: Path):
         },
         {
             "title": "Study B",
-            "abstract": "N = 800, r = 0.42, p < 0.001",
+            "abstract": "Loss aversion replication: N = 800, r = 0.42, p < 0.001",
             "sample_size": 800,
             "r": 0.42,
             "p_value": 0.0005,

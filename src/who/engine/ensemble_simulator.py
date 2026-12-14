@@ -100,14 +100,17 @@ class EnsembleSimulator:
             meta = item.get("metadata") or {}
             if not text or text in seen:
                 return
-            if meta.get("speaker", "TARGET_PRIMARY") != "TARGET_PRIMARY":
+            # Missing speaker = unknown attribution; never admit it into the evidence pool.
+            if meta.get("speaker") != "TARGET_PRIMARY":
+                return
+            if not meta.get("source_id"):
                 return
             if float(item.get("similarity_score", 0.0)) < MIN_RELEVANCE:
                 return
             seen.add(text)
             pool.append({
                 "text": text,
-                "source_id": meta.get("source_id", "corpus"),
+                "source_id": meta.get("source_id"),
                 "passage_id": meta.get("passage_id"),
                 "similarity_score": round(float(item.get("similarity_score", 0.0)), 3),
                 "retrieval": origin,
@@ -148,16 +151,32 @@ class EnsembleSimulator:
         parsed = _parse_json_object(raw)
         valid_refs = {p["ref"] for p in passages}
         if not parsed or str(parsed.get("stance", "")).upper() not in STANCES:
-            return {"stance": "UNPARSEABLE", "reaction": (raw or "")[:300], "cited": [], "invalid_citations": []}
-        cited_raw = parsed.get("cited") or []
-        cited = [str(c).strip() for c in cited_raw if isinstance(c, (str, int))]
-        return {
-            "stance": str(parsed["stance"]).upper(),
+            return {"stance": "UNPARSEABLE", "reaction": (raw or "")[:300], "cited": [], "invalid_citations": [],
+                    "rejection_reason": "unparseable_output"}
+        proposed = str(parsed["stance"]).upper()
+        cited_raw = parsed.get("cited")
+        result = {
+            "stance": proposed,
             "reaction": str(parsed.get("reaction", "")).strip(),
             "reasoning": str(parsed.get("reasoning", "")).strip(),
-            "cited": [c for c in cited if c in valid_refs],
-            "invalid_citations": [c for c in cited if c not in valid_refs],
+            "cited": [],
+            "invalid_citations": [],
         }
+        if cited_raw is None:
+            cited_raw = []
+        if not isinstance(cited_raw, list):
+            result.update(stance="INVALID_SAMPLE", proposed_stance=proposed,
+                          rejection_reason="cited_not_a_list", invalid_citations=[str(cited_raw)])
+            return result
+        cited = [str(c).strip() for c in cited_raw if isinstance(c, (str, int))]
+        result["cited"] = [c for c in cited if c in valid_refs]
+        result["invalid_citations"] = [c for c in cited if c not in valid_refs]
+        # A stance vote counts only when it is tied to shown passages and invents none.
+        if result["invalid_citations"]:
+            result.update(stance="INVALID_SAMPLE", proposed_stance=proposed, rejection_reason="invalid_citation")
+        elif proposed != "INSUFFICIENT_EVIDENCE" and not result["cited"]:
+            result.update(stance="INVALID_SAMPLE", proposed_stance=proposed, rejection_reason="no_citation")
+        return result
 
     # ------------------------------------------------------------- public
     def simulate(
@@ -206,13 +225,34 @@ class EnsembleSimulator:
         counts = Counter(r["stance"] for r in runs)
         decided = {s: counts.get(s, 0) for s in STANCES}
         n = len(runs)
+        valid_n = sum(decided.values())
         distribution = {s: round(c / n, 4) for s, c in decided.items()}
-        if counts.get("UNPARSEABLE"):
-            distribution["UNPARSEABLE"] = round(counts["UNPARSEABLE"] / n, 4)
-
-        modal_stance, modal_count = max(decided.items(), key=lambda kv: kv[1])
+        for bad in ("UNPARSEABLE", "INVALID_SAMPLE"):
+            if counts.get(bad):
+                distribution[bad] = round(counts[bad] / n, 4)
         total_cites = sum(len(r["cited"]) + len(r["invalid_citations"]) for r in runs)
         invalid_cites = sum(len(r["invalid_citations"]) for r in runs)
+
+        if valid_n == 0:
+            return {
+                **base,
+                "status": "NO_VALID_SAMPLES",
+                "provider": settings.active_provider,
+                "samples_run": n,
+                "valid_samples": 0,
+                "subset_size": k,
+                "evidence_pool_size": len(pool),
+                "dominant_stance": None,
+                "stance_distribution": distribution,
+                "agreement": None,
+                "verdict": "NO_VALID_SAMPLES",
+                "citation_validity": round(1.0 - invalid_cites / total_cites, 4) if total_cites else None,
+                "message": "No sample produced a parseable stance tied to valid passage citations.",
+                "evidence_pool": pool,
+                "runs": runs,
+            }
+
+        modal_stance, modal_count = max(decided.items(), key=lambda kv: kv[1])
 
         stance_support: Dict[str, Dict[str, Any]] = {}
         ref_to_passage = {p["ref"]: p for p in pool}
@@ -231,8 +271,11 @@ class EnsembleSimulator:
                 ],
             }
 
-        agreement = round(modal_count / n, 4)
-        if decided["INSUFFICIENT_EVIDENCE"] / n >= 0.5:
+        # Agreement is measured over valid votes only; invalid samples are reported, not voted.
+        agreement = round(modal_count / valid_n, 4)
+        if valid_n / n < 0.5:
+            verdict = "TOO_MANY_INVALID_SAMPLES"
+        elif decided["INSUFFICIENT_EVIDENCE"] / valid_n >= 0.5:
             verdict = "EVIDENCE_TOO_THIN"
         elif agreement >= 0.75:
             verdict = "CONSISTENT"
@@ -246,6 +289,7 @@ class EnsembleSimulator:
             "status": "OK",
             "provider": settings.active_provider,
             "samples_run": n,
+            "valid_samples": valid_n,
             "subset_size": k,
             "evidence_pool_size": len(pool),
             "dominant_stance": modal_stance,

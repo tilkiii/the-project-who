@@ -68,6 +68,15 @@ def _parse_doc_metadata(fpath: Path, content: str) -> dict:
 
 def learn(
     target: str = typer.Option(..., "--target", "-t", help="Target individual name"),
+    research: Optional[bool] = typer.Option(
+        None,
+        "--research/--no-research",
+        help=(
+            "Query public literature APIs (arXiv, PubMed, Semantic Scholar, Crossref); queries may include up to two "
+            "top topic keywords from the corpus. "
+            "Default: on with an LLM provider, OFF when WHO_PROVIDER=offline (no network)."
+        ),
+    ),
 ) -> None:
     """Analyze target features, model topic trajectories, and synthesize scientific skills."""
     print_banner()
@@ -127,6 +136,14 @@ def learn(
         except Exception:
             pass
 
+    if not texts:
+        console.print(
+            "[bold red]EMPTY_CORPUS:[/bold red] 0 passages attributed to the target in raw_data/. "
+            "No profile is generated from an empty corpus (it would only contain built-in defaults). "
+            "Re-run [cyan]who-twin harvest[/cyan] with --authorship self|interview or --chat-logs --target-alias."
+        )
+        raise typer.Exit(1)
+
     # 1. Feature Extraction
     console.print("[*] Extracting negation-aware psychometrics, Bayesian 95% credible intervals, CAPS matrix, and chronomics...")
     fe = FeatureExtractor(output_dir=dirs.learned_skills_dir)
@@ -145,9 +162,20 @@ def learn(
     )
 
     # 3. Autonomous Academic Literature Research
-    console.print("[*] Autonomously querying scientific repositories (arXiv, PubMed, Semantic Scholar)...")
-    ar = AcademicResearcher(output_dir=dirs.learned_skills_dir)
-    lit = ar.research_markers(features, topics, max_papers_per_query=2)
+    do_research = research if research is not None else settings.active_provider != "offline"
+    if do_research:
+        console.print(
+            "[*] Querying public scientific repositories (arXiv, PubMed, Semantic Scholar, Crossref) "
+            "with research terms (may include up to two top topic keywords from the corpus; no passages are sent)..."
+        )
+        ar = AcademicResearcher(output_dir=dirs.learned_skills_dir)
+        lit = ar.research_markers(features, topics, max_papers_per_query=2)
+    else:
+        console.print(
+            "[*] Literature research skipped (offline mode: no network calls). "
+            "Pass [cyan]--research[/cyan] to allow it."
+        )
+        lit = []
 
     # 4. Skill Synthesis
     console.print("[*] Compiling evidence-backed behavioral mapping skill...")
@@ -210,7 +238,10 @@ def learn(
             f"Night epistemic filter shift: {chron.get('epistemic_filter_decay_pct', 0)}%, TTR shift: {chron.get('lexical_diversity_decay_pct', 0)}%"
         )
     table.add_row("Characteristic Terms", top_terms or "empirical analysis")
-    table.add_row("Academic Research Agent", f"{len(lit)} papers parsed • dynamic scientific_weights.json calibrated")
+    table.add_row(
+        "Academic Research Agent",
+        f"{len(lit)} papers parsed" if do_research else "skipped (offline mode, no network)",
+    )
 
     console.print(table)
     console.print(f"[bold green]Learning phase completed.[/bold green] Next step: [cyan]who-twin build-vault --target \"{target}\"[/cyan]\n")
@@ -401,6 +432,14 @@ def build_vault(
                 quotes_by_doc.append(doc_quotes)
         except Exception:
             pass
+
+    if not documents:
+        console.print(
+            "[bold red]EMPTY_CORPUS:[/bold red] 0 passages attributed to the target in raw_data/. "
+            "The vault is not built from an empty corpus. Re-run [cyan]who-twin harvest[/cyan] with "
+            "--authorship self|interview or --chat-logs --target-alias."
+        )
+        raise typer.Exit(1)
 
     # Round-robin stratified quote selection across all documents in chronological/filename order
     sample_quotes: List[str] = []

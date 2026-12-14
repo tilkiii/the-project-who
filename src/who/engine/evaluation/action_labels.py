@@ -12,6 +12,20 @@ from who.engine.evaluation.metrics import (
 )
 
 
+def _perturb_value(key: str, val: Any, rng: Any) -> Any:
+    """Return a different value of a similar type, used to scramble future turns."""
+    if isinstance(val, bool):
+        return not val
+    if isinstance(val, (int, float)):
+        return type(val)(rng.uniform(-1000.0, 1000.0)) + (1 if val == 0 else 0)
+    if isinstance(val, str):
+        return f"PERTURBED_{key}_{rng.randint(100000, 999999)}"
+    if isinstance(val, (list, tuple)):
+        return type(val)([f"PERTURBED_{key}_{rng.randint(100000, 999999)}"])
+    if isinstance(val, dict):
+        return {f"PERTURBED_{key}": rng.randint(100000, 999999)}
+    return f"PERTURBED_{key}_{rng.randint(100000, 999999)}"
+
 class ActionLabelEvaluationMixin:
     """Model-ladder evaluation on action-labeled decisions and temporal causality invariance."""
 
@@ -421,17 +435,20 @@ class ActionLabelEvaluationMixin:
                 continue
             orig_feat = feature_extractor_fn(turns, t_idx)
 
+            # Perturb EVERY field of every future turn (observed_action, labels, scores, ...),
+            # not a fixed list of keys, so no future field can leak unnoticed.
             mutated_future: List[Dict[str, Any]] = []
             for ft in reversed(turns[t_idx + 1:]):
-                ft_copy = dict(ft)
-                ft_copy["text"] = f"PERTURBED_FUTURE_{rng.randint(1000, 9999)}"
-                ft_copy["utterance"] = ft_copy["text"]
-                ft_copy["outcome"] = f"MUTATED_{rng.randint(10, 99)}"
-                ft_copy["final_score"] = rng.uniform(-100.0, 100.0)
+                ft_copy = {key: _perturb_value(key, val, rng) for key, val in dict(ft).items()}
                 mutated_future.append(ft_copy)
 
             perturbed_turns = list(turns[:t_idx + 1]) + mutated_future
-            pert_feat = feature_extractor_fn(perturbed_turns, t_idx)
+            try:
+                pert_feat = feature_extractor_fn(perturbed_turns, t_idx)
+            except Exception:
+                # Behaviour depends on future content (it broke when the future changed).
+                violations.append(t_idx)
+                continue
             if orig_feat != pert_feat:
                 violations.append(t_idx)
 

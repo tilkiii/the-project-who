@@ -4,6 +4,24 @@ All notable changes to **`who??` (`the-project-who`)** are documented in this fi
 
 ## [Unreleased]
 
+## [1.5.4] - 2026-12-14
+
+### Fixed — evidence and accuracy gates
+An external review of 1.5.3 reported that several paths accepted claims, numbers or citations that the source text does not support. Each report was reproduced before it was fixed, and each fix has a regression test (`tests/test_154_*.py`).
+
+- **Literature statistics (`who.learn.research.extraction`).** The source text is now the only authority for r, N and p. A model-reported value that disagrees with the source (for example r = −0.91 or N = 99,000 for a paper that reports r = .12, N = 120) is flagged `NEEDS_REVIEW`, the source value is kept, and the finding is excluded from weight updates. A model-reported confidence can only lower the deterministic default, never raise it.
+- **Scientific referee (`who.learn.scientific_referee`).** A study must mention the construct under review before it can count (new tier `REJECTED_IRRELEVANT`); each marker is judged only on papers that address its own keywords. The bonus for agreeing with the default prior r = 0.25 is removed (it favoured expected results; a reliable null result is no longer penalised). `GOLD_STANDARD` requires a positive relevance check.
+- **`ask` (`who.engine.oracle`).** An answer citing a passage reference that was not retrieved (for example `[P999]`) is rejected with `INVALID_CITATION` and confidence 0. An answer that cites none of the retrieved passages is marked `UNCITED_ANSWER` and capped at 25%. Offline answers now cite `[P#]` references.
+- **Ensemble simulation (`who.engine.ensemble_simulator`).** A sample counts as a vote only if it cites at least one shown passage and invents none. Invalid citations, empty citation lists, a non-list `cited` value (previously a `TypeError`) and unparseable output are reported as `INVALID_SAMPLE` / `UNPARSEABLE` and do not vote. When no sample is valid, the result is `NO_VALID_SAMPLES` with `dominant_stance: null` (previously `OK` with `ACCEPT`). Passages without an explicit `TARGET_PRIMARY` speaker or a source id are no longer admitted to the evidence pool. The test that expected `OK` for all-unparseable output was changed on purpose.
+- **`explain` (`who.engine.explainability_engine`).** Claim details that no supporting passage mentions (restrictive qualifiers such as "only"/"sadece", days, places, numbers, proper names, inner content words) downgrade a supported claim to the new status `PARTIALLY_SUPPORTED`, list the details under `unverified_details`, and cap the confidence. "Requires empirical verification only on Sundays" is no longer `SUPPORTED`.
+- **Chat biography gate (`who.engine.evaluation.fidelity`).** The personal-claim detector now also covers family members, birth year and age, names, origin, marital status, jobs and dated life events (Turkish and English), so replies such as "Benim adım Zümrüt" or "benim iki kızım var" are no longer accepted on social turns or written to chat history.
+- **Empty corpus (`learn`, `build-vault`).** With 0 passages attributed to the target, both commands stop with `EMPTY_CORPUS` and exit code 1 instead of writing a profile made of built-in defaults. The profiler no longer fills empty topics with "systems / research / methodology".
+- **Offline means offline (`learn`).** With `WHO_PROVIDER=offline`, literature APIs (arXiv, PubMed, Semantic Scholar, Crossref) are no longer queried; `--research` opts in, `--no-research` opts out with any provider. The help text now states that queries may include up to two top topic keywords from the corpus.
+- **Offline chat.** A Turkish message gets a Turkish offline reply, and the offline reply no longer asserts a fixed persona ("analytical clarity…"); it only points to the subject's own closest statement.
+- **Temporal checks.** The chronological backtest excludes undated documents instead of placing them last (where they acted as future data) and lists them under `undated_documents_excluded`. The future-perturbation leakage gate now perturbs every field of future turns, so a feature that reads a future `observed_action` is detected.
+- **Lexical indicators (`who.learn.feature_extractor`).** An indicator needs at least 20 words and 2 matching markers; two words such as "Asla asla" now give `INSUFFICIENT_DATA`. `HIGH_MANIPULATION_RISK` additionally requires the lower bound of the 95% interval to be at least 0.50.
+- **`doctor` on a fresh install.** A missing `profiles/` directory is reported as `NOT INITIALIZED` (created by the first `harvest`) instead of a critical failure; only an unwritable location fails.
+
 ## [1.5.3] - 2026-12-11
 
 ### Added — release guardrails

@@ -361,7 +361,12 @@ class AutonomousAcademicResearcher(LiteratureSourcesMixin, MetricExtractionMixin
         for anomaly in anomalies:
             marker = anomaly.get("marker", "general_psychometrics")
             # Candidates matching this marker or general corpus
-            eval_result = self.referee.evaluate_and_rank_corpus(deduped_papers, marker=marker)
+            # Each marker is judged only on papers that address its own construct (relevance gate).
+            eval_result = self.referee.evaluate_and_rank_corpus(
+                deduped_papers,
+                marker=marker,
+                relevance_terms=[k for k in anomaly.get("academic_keywords", []) if k],
+            )
             evaluated_by_marker[marker] = eval_result
 
             # 4. Calibrate Decision Boundaries & Meta-Analytic Consensus for this metric

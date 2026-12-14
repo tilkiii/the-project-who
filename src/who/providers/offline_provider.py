@@ -186,15 +186,25 @@ class OfflineProvider(BaseLLMProvider):
             raw_quotes = re.findall(r'(?:Quotation|Alıntı):\s*"([^"]{20,})"', prompt)
             clean_quotes = [q.strip() for q in raw_quotes if not is_boilerplate_or_junk(q.strip())]
 
-            lines = [
-                f"Hello. I am {twin_name}.",
-                f'I hear your point: "{user_msg}".',
-                "",
-                "In my framing, analytical clarity, grounded reasoning, and open dialogue are essential. I evaluate proposals carefully against verifiable evidence.",
-            ]
-            if clean_quotes:
-                lines.append(f'\nAs reflected in my prior statements: "{clean_quotes[0]}"')
-            lines.append("\n(Offline mode: Configure an API key in .env for full model generation.)")
+            # 1.5.4: answer in the user's language and never invent a persona statement; offline mode
+            # can only point to the subject's own words.
+            from who.utils.provenance import detect_passage_language
+
+            is_tr = detect_passage_language(user_msg) == "tr"
+            if is_tr:
+                lines = [f"Merhaba. Ben {twin_name} dijital ikiziyim (çevrimdışı mod)."]
+                if clean_quotes:
+                    lines.append(f'Kendi sözlerimden en yakın alıntı: "{clean_quotes[0]}"')
+                else:
+                    lines.append("Bu mesaja dayanak olacak bir alıntım bulunamadı.")
+                lines.append("\n(Çevrimdışı mod: serbest cevap için .env dosyasına bir API anahtarı ekleyin.)")
+            else:
+                lines = [f"Hello. I am the digital twin of {twin_name} (offline mode)."]
+                if clean_quotes:
+                    lines.append(f'Closest statement in my own words: "{clean_quotes[0]}"')
+                else:
+                    lines.append("I have no recorded statement that addresses this message.")
+                lines.append("\n(Offline mode: Configure an API key in .env for full model generation.)")
             return "\n".join(lines)
 
         # 6. Outreach Composer fallback (Initial Draft / Adversarial Critique / Final Refinement)
@@ -294,8 +304,14 @@ class OfflineProvider(BaseLLMProvider):
         )
 
         from who.utils.text_cleaner import is_boilerplate_or_junk
-        raw_quotes = re.findall(r'(?:Quotation|Alıntı|\[P\d+[^\]]*\]):\s*"([^"]{20,})"', prompt)
-        usable_quotes = [q.strip() for q in raw_quotes if not is_boilerplate_or_junk(q.strip()) and len(q.strip()) > 30][:3]
+        raw_quote_refs = re.findall(r'(?:Quotation|Alıntı|\[(P\d+)[^\]]*\]):\s*"([^"]{20,})"', prompt)
+        usable_pairs = [
+            (ref, q.strip()) for ref, q in raw_quote_refs
+            if not is_boilerplate_or_junk(q.strip()) and len(q.strip()) > 30
+        ][:3]
+        usable_quotes = [q for _, q in usable_pairs]
+        # Cite the caller's passage reference ([P#]) when one was supplied, else a plain index.
+        quote_labels = [ref if ref else str(i) for i, (ref, _) in enumerate(usable_pairs, 1)]
         graph_edges = re.findall(r"Graph Edge:\s*(.+?)(?:\n|$)", prompt)
 
         label = "**Scenario:**" if is_scenario else "**Question:**"
@@ -309,8 +325,8 @@ class OfflineProvider(BaseLLMProvider):
             )
             if usable_quotes:
                 lines.append("**Supporting Corpus Evidence:**")
-                for i, q in enumerate(usable_quotes, 1):
-                    lines.append(f'> [{i}] "{q[:200].replace(chr(10), " ")}"')
+                for lbl, q in zip(quote_labels, usable_quotes):
+                    lines.append(f'> [{lbl}] "{q[:200].replace(chr(10), " ")}"')
             lines.append(
                 "\n**2. Likely Counter-Considerations:** Epistemic caution is expected regarding speculative "
                 "or unverified framing.\n"
@@ -322,8 +338,8 @@ class OfflineProvider(BaseLLMProvider):
                 lines.append(
                     "Direct evidence retrieved from the primary source corpus:\n"
                 )
-                for i, q in enumerate(usable_quotes, 1):
-                    lines.append(f'> [{i}] "{q.replace(chr(10), " ")}"\n')
+                for lbl, q in zip(quote_labels, usable_quotes):
+                    lines.append(f'> [{lbl}] "{q.replace(chr(10), " ")}"\n')
                 lines.append(
                     "\nBased on these observed quotes, the corpus suggests a consistent analytical stance on this topic."
                 )

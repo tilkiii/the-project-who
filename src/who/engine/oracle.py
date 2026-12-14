@@ -177,6 +177,34 @@ class Oracle:
         )
         evidence_status = "CONTESTED_EVIDENCE" if has_contradiction else "EVIDENCE_MATCHED"
 
+        # Post-generation citation gate: every [P#] the model cites must be one we supplied.
+        valid_refs = {str(pc.get("ref", "")).strip("[]").upper() for pc in passage_citations}
+        cited_refs = {m.upper() for m in re.findall(r"\[(P\d+)\]", raw_answer or "", flags=re.IGNORECASE)}
+        invalid_refs = sorted(cited_refs - valid_refs)
+        if invalid_refs:
+            return {
+                "target_name": self.target_name,
+                "query": query,
+                "answer": (
+                    f"The generated answer cited passage references that were not retrieved "
+                    f"({', '.join(invalid_refs)}), so it was rejected. No claim about '{self.target_name}' is made."
+                ),
+                "rejected_answer": raw_answer,
+                "invalid_citations": invalid_refs,
+                "confidence_score": 0.0,
+                "evidence_status": "INVALID_CITATION",
+                "provider_invoked": True,
+                "relevance_threshold": MIN_RELEVANCE_SCORE,
+                "primary_quotes": quotes[:3],
+                "passage_citations": passage_citations,
+                "sources": sources,
+                "graph_paths": graph_rels,
+            }
+        if passage_citations and not cited_refs:
+            # Retrieval found passages but the answer is not tied to any of them.
+            evidence_status = "UNCITED_ANSWER"
+            confidence_score = min(confidence_score, 0.25)
+
         return {
             "target_name": self.target_name,
             "query": query,
