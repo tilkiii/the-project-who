@@ -62,6 +62,14 @@ who-twin targets
 who-twin chat --target "Target X"
 ```
 
+### 2b. Rebuild the Search Index after Switching Providers
+```bash
+who-twin reindex --target "Subject A"
+```
+A search index only works with the embedding model that built it. `who-twin targets` and `who-twin doctor` show profiles that need a rebuild; until then, searches match words only. If the provider cannot create embeddings, the old index is kept. With a cloud provider, the person's own passages are sent to that provider.
+
+The bundled Target X index was built offline, so that it works without a key. It is write-protected. To rebuild it for your provider, set `WHO_ALLOW_DEMO_WRITE=1` first (PowerShell: `$env:WHO_ALLOW_DEMO_WRITE = "1"`). In a git checkout, `git restore profiles/target_x` brings the original back.
+
 ### 3. Ask Analytical Evidence Questions
 ```bash
 who-twin ask --target "Target X" --prompt "What principles guide institutional decisions?"

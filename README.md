@@ -131,6 +131,8 @@ who-twin build-vault --target "Subject A"
 who-twin evaluate-profile --target "Subject A"
 ```
 
+**After switching AI providers,** run `who-twin reindex --target "Subject A"`. A search index only works with the embedding model that built it. Until you rebuild it, the tool says so and uses simple word search, which can miss passages that say the same thing in other words. `who-twin targets` shows which profiles need it. With a cloud provider this sends the person's own passages to that provider.
+
 `who-twin --help` lists every command.
 
 ### From Python

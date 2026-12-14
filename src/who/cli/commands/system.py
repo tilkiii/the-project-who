@@ -17,6 +17,7 @@ from who.config import ProfileSlugCollisionError, _is_tracked_demo_profile, sett
 from who.providers.manager import provider_manager
 from who.utils.logger import console, print_banner
 from who.utils.text_cleaner import sanitize_slug
+from who.vault.vector_embedder import incompatible_index_message, index_state
 
 
 def providers() -> None:
@@ -138,6 +139,8 @@ def targets() -> None:
             "has_mindset": "✓ Yes" if has_mindset else "No",
             "has_graph": "✓ Yes" if has_graph else "No",
             "readiness": readiness,
+            "index": index_state(vault_dir / "chroma"),
+            "chroma_dir": vault_dir / "chroma",
         })
 
     if not target_entries:
@@ -152,6 +155,8 @@ def targets() -> None:
     table.add_column("Corpus Assets", style="magenta", width=14)
     table.add_column("Mindset Profile", style="cyan", width=16)
     table.add_column("Knowledge Graph", style="green", width=16)
+    table.add_column("Search Index", width=13)
+    index_labels = {"OK": "[green]✓ Ready[/green]", "INDEX_INCOMPATIBLE": "[yellow]▲ Rebuild[/yellow]"}
 
     for entry in target_entries:
         table.add_row(
@@ -161,10 +166,17 @@ def targets() -> None:
             f"{entry['raw_count']} file(s)",
             entry["has_mindset"],
             entry["has_graph"],
+            index_labels.get(entry["index"]["status"], "[dim]None[/dim]"),
         )
 
     console.print(table)
     console.print(f"\n[dim]Total targets in local storage: {len(target_entries)}[/dim]\n")
+    for entry in target_entries:
+        if entry["index"]["status"] == "INDEX_INCOMPATIBLE":
+            message = incompatible_index_message(
+                entry["name"], entry["chroma_dir"], entry["index"]["index_model"], entry["index"]["active_model"]
+            )
+            console.print(message + "\n", style="yellow", markup=False)
 
 
 def purge(
@@ -379,7 +391,23 @@ def doctor() -> None:
     except Exception:
         table.add_row("Vector Store (Fallback)", "[bold yellow]▲ LOCAL FALLBACK[/bold yellow]", "Using built-in cosine vector index. (Install chromadb for persistent HNSW backend)")
 
-    # 7. Model Context Protocol (MCP) Server Tools
+    # 7. Profiles whose search index does not match the active provider
+    stale = []
+    if profiles_dir.exists():
+        for p in sorted(profiles_dir.iterdir()):
+            if (p / "vault" / "chroma").is_dir() and index_state(p / "vault" / "chroma")["status"] == "INDEX_INCOMPATIBLE":
+                stale.append(p.name)
+    if stale:
+        table.add_row(
+            "Search Indexes",
+            "[bold yellow]▲ REBUILD[/bold yellow]",
+            f"Built for another embedding model, so only word search works: {', '.join(stale)}. "
+            "Fix: who-twin reindex --target <name> (see `who-twin targets`).",
+        )
+    else:
+        table.add_row("Search Indexes", "[bold green]✔ OK[/bold green]", "No index conflicts with the active provider.")
+
+    # 8. Model Context Protocol (MCP) Server Tools
     try:
         from who.mcp_server import TOOLS_SCHEMA
         tool_count = len(TOOLS_SCHEMA)

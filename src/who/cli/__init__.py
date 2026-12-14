@@ -40,6 +40,7 @@ from who.cli.commands.vault import (
     graph,
     graph_export,
     learn,
+    reindex,
     research,
     topics,
 )
@@ -94,6 +95,7 @@ app.command(name="learn")(clean_errors(learn))
 app.command(name="topics")(clean_errors(topics))
 app.command(name="research")(clean_errors(research))
 app.command(name="build-vault")(clean_errors(build_vault))
+app.command(name="reindex")(clean_errors(reindex))
 app.command(name="graph")(clean_errors(graph))
 app.command(name="graph-export")(clean_errors(graph_export))
 

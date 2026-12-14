@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from who.config import get_embedding, settings
+from who.config import _is_tracked_demo_profile, get_embedding, settings
 from who.providers.offline_provider import hash_embedding
 from who.utils.logger import get_logger
 from who.utils.provenance import extract_target_primary_passages
@@ -35,6 +35,78 @@ def _is_valid_chunk_record(rec: Any) -> bool:
     return all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)) for v in emb)
 
 
+HASH_MODEL = "offline/lexical-feature-hash"
+
+
+class EmbeddingUnavailableError(RuntimeError):
+    """The active provider could not embed the corpus, so the existing index was left as it was."""
+
+
+def active_embedding_model() -> str:
+    """Embedding model that the active provider is configured to use (no network call)."""
+    provider_id = settings.active_provider
+    if provider_id == "offline":
+        return HASH_MODEL
+    model = os.getenv(f"{provider_id.upper()}_EMBEDDING_MODEL", "").strip() or settings.default_embedding_model
+    return model.removeprefix(f"{provider_id}/") or HASH_MODEL
+
+
+def embeddings_leave_this_computer() -> bool:
+    """True when embedding a text sends it to a cloud provider."""
+    from who.providers.manager import provider_manager
+
+    model = active_embedding_model()
+    is_local = bool(getattr(provider_manager.detect_active_provider(), "is_local", False))
+    return model != HASH_MODEL and not model.startswith("local/") and not is_local
+
+
+def index_state(chroma_dir: Path) -> Dict[str, str]:
+    """
+    Compare a profile's vector index with the active provider, from files only (no embedding call).
+
+    `status` is OK, MISSING_INDEX, EMPTY_INDEX or INDEX_INCOMPATIBLE (then searches use words only).
+    """
+    active = active_embedding_model()
+    meta: Dict[str, Any] = {}
+    try:
+        loaded = json.loads((chroma_dir / "vector_index_meta.json").read_text(encoding="utf-8"))
+        meta = loaded if isinstance(loaded, dict) else {}
+    except (OSError, ValueError):
+        pass
+    built_with = str(meta.get("embedding_model") or "")
+    if not meta and not (chroma_dir / "local_vector_index.json").exists():
+        status = "MISSING_INDEX"
+    elif meta and not meta.get("chunk_count"):
+        status = "EMPTY_INDEX"
+    elif built_with and built_with != active:
+        status = "INDEX_INCOMPATIBLE"
+    else:
+        status = "OK"
+    return {"status": status, "index_model": built_with, "active_model": active, "index_provider": str(meta.get("provider_id") or "")}
+
+
+def incompatible_index_message(target_name: str, chroma_dir: Optional[Path], index_model: str, active_model: str) -> str:
+    """Say in plain words what is wrong with the index, what it changes and how to fix it."""
+
+    def label(model: str) -> str:
+        return "the offline word-based method" if model == HASH_MODEL else f"'{model or 'an unknown model'}'"
+
+    text = (
+        f"Semantic search is off for '{target_name}': its search index was built with {label(index_model)}, but the "
+        f"active provider uses {label(active_model)}. Simple word search is used instead and can miss passages that "
+        f'say the same thing in other words. To fix it, run: who-twin reindex --target "{target_name}"'
+    )
+    if embeddings_leave_this_computer():
+        text += f" (this sends the profile's own passages to {settings.active_provider_name})"
+    if index_model and index_model != HASH_MODEL:
+        text += ", or switch back to the provider that built the index"
+    text += "."
+    base = chroma_dir.parent.parent if chroma_dir else None
+    if base is not None and _is_tracked_demo_profile(base.name, base / "raw_data"):
+        text += " The bundled demo profile is write-protected: set WHO_ALLOW_DEMO_WRITE=1 first."
+    return text
+
+
 class VectorEmbedder:
     """Manages ChromaDB vector collections and semantic similarity search."""
 
@@ -45,6 +117,7 @@ class VectorEmbedder:
         self.chroma_dir = chroma_dir
         self.strict_backend = strict_backend
         self.collection = None
+        self._client: Any = None
         self.local_chunks: List[Dict[str, Any]] = []
         self.index_meta: Dict[str, Any] = {}
         self.last_backend_write_ok: Optional[bool] = None
@@ -59,12 +132,16 @@ class VectorEmbedder:
             try:
                 import chromadb
                 client = chromadb.PersistentClient(path=str(self.chroma_dir))
+                self._client = client
                 safe_col_name = f"who_{sanitize_slug(self.target_name)}"[:63]
                 self.collection = client.get_or_create_collection(
                     name=safe_col_name,
                     metadata={"hnsw:space": "cosine"}
                 )
                 logger.info(f"Initialized ChromaDB collection '{safe_col_name}' at {self.chroma_dir}")
+                if self.collection.count() == 0:
+                    # The index was built before chromadb was installed (the bundled demo, for example).
+                    self._load_local_vector_index()
                 return
             except Exception as e:
                 logger.debug(f"ChromaDB persistent client not available ({e}). Using embedded vector fallback.")
@@ -73,6 +150,37 @@ class VectorEmbedder:
 
         # Fallback local index file
         self._load_local_vector_index()
+
+    @staticmethod
+    def _upsert_chunks(collection: Any, chunks: List[Dict[str, Any]]) -> None:
+        collection.upsert(
+            ids=[c["id"] for c in chunks],
+            documents=[c["text"] for c in chunks],
+            embeddings=[c["embedding"] for c in chunks],
+            metadatas=[c["metadata"] for c in chunks],
+        )
+
+    def _collection_dimension(self) -> Optional[int]:
+        """Dimension of the vectors stored in ChromaDB, or None when the collection is empty."""
+        stored = self.collection.get(limit=1, include=["embeddings"]).get("embeddings")
+        return len(stored[0]) if stored is not None and len(stored) else None
+
+    def _swap_collection(self, chunks: List[Dict[str, Any]]) -> None:
+        """
+        Replace the collection by one with another vector dimension.
+
+        A ChromaDB collection keeps its first dimension for good, so the new vectors go into a second
+        collection, and the old one is deleted only when that is complete.
+        """
+        name = self.collection.name
+        staging = f"{name[:58]}_new"
+        if any(getattr(c, "name", c) == staging for c in self._client.list_collections()):
+            self._client.delete_collection(staging)
+        fresh = self._client.create_collection(name=staging, metadata={"hnsw:space": "cosine"})
+        self._upsert_chunks(fresh, chunks)
+        self._client.delete_collection(name)
+        fresh.modify(name=name)
+        self.collection = fresh
 
     @staticmethod
     def _coalesce_contiguous_units(units: List[Dict[str, Any]], source_id: str) -> List[Dict[str, Any]]:
@@ -153,8 +261,14 @@ class VectorEmbedder:
         documents: List[Dict[str, Any]],
         replace: bool = False,
         strict_backend: Optional[bool] = None,
+        require_provider_embeddings: bool = False,
     ) -> int:
-        """Window, sample, uniformly embed, and atomically store TARGET_PRIMARY chunks with provenance."""
+        """
+        Window, sample, uniformly embed, and atomically store TARGET_PRIMARY chunks with provenance.
+
+        With `require_provider_embeddings`, a failing embedding call raises EmbeddingUnavailableError before
+        anything is written, instead of building an offline index.
+        """
         enforce_strict = self.strict_backend if strict_backend is None else bool(strict_backend)
         if self.chroma_dir:
             self.chroma_dir.mkdir(parents=True, exist_ok=True)
@@ -281,6 +395,10 @@ class VectorEmbedder:
             embeddings_batch.append(emb)
             if getattr(provider_obj, "last_embed_was_fallback", False):
                 used_fallback = True
+                if require_provider_embeddings and active_embedding_model() != HASH_MODEL:
+                    raise EmbeddingUnavailableError(
+                        f"{provider_obj.display_name} could not create embeddings with '{active_embedding_model()}'."
+                    )
             elif getattr(provider_obj, "last_embed_model", None):
                 active_emb_model = str(getattr(provider_obj, "last_embed_model"))
 
@@ -292,14 +410,14 @@ class VectorEmbedder:
                     f"Inconsistent embedding dimensions within write batch ({sorted(dims_seen)}); "
                     "aborting write without modifying existing index."
                 )
-            if active_provider_id != "offline":
+            if active_embedding_model() != HASH_MODEL:
                 logger.warning(
                     "Embedding provider produced mixed dimensions or fell back mid-batch; "
                     "re-embedding batch uniformly in 128-dim offline lexical-hash space."
                 )
             embeddings_batch = [hash_embedding(cand["text"]) for cand in candidate_chunks]
             active_provider_id = "offline"
-            active_emb_model = "offline/lexical-feature-hash"
+            active_emb_model = HASH_MODEL
             dims_seen = {128}
 
         all_chunks: List[Dict[str, Any]] = []
@@ -315,13 +433,11 @@ class VectorEmbedder:
         if self.collection is not None:
             try:
                 old_ids = list(self.collection.get().get("ids", [])) if replace else []
-                if all_chunks:
-                    self.collection.upsert(
-                        ids=[c["id"] for c in all_chunks],
-                        documents=[c["text"] for c in all_chunks],
-                        embeddings=[c["embedding"] for c in all_chunks],
-                        metadatas=[c["metadata"] for c in all_chunks],
-                    )
+                if replace and all_chunks and self._collection_dimension() not in (None, batch_dim):
+                    self._swap_collection(all_chunks)
+                    old_ids = []
+                elif all_chunks:
+                    self._upsert_chunks(self.collection, all_chunks)
                 if replace and old_ids:
                     new_id_set = {c["id"] for c in all_chunks}
                     stale_ids = [oid for oid in old_ids if oid not in new_id_set]
@@ -371,8 +487,24 @@ class VectorEmbedder:
         q_emb = list(get_embedding(query))
         used_fb = bool(getattr(provider_obj, "last_embed_was_fallback", False))
         p_id = "offline" if used_fb else settings.active_provider
-        m_id = "offline/lexical-feature-hash" if used_fb else str(getattr(provider_obj, "last_embed_model", None) or settings.default_embedding_model)
+        m_id = HASH_MODEL if used_fb else str(getattr(provider_obj, "last_embed_model", None) or settings.default_embedding_model)
         return q_emb, {"provider_id": p_id, "embedding_model": m_id, "dimension": len(q_emb)}
+
+    def _warn_incompatible(self, q_model: str, q_dim: int) -> None:
+        """Tell the user once per process and index that searches use words only, and why."""
+        idx_model = str(self.index_meta.get("embedding_model") or "")
+        warn_key = (str(self.chroma_dir or ""), idx_model, self.index_meta.get("dimension"), q_model, q_dim)
+        if warn_key in VectorEmbedder._incompatible_warned:
+            return
+        VectorEmbedder._incompatible_warned.add(warn_key)
+        if q_model == HASH_MODEL and active_embedding_model() != HASH_MODEL:
+            # The index is fine; only the call for this question failed. A rebuild would not help.
+            logger.warning(
+                f"{settings.active_provider_name} could not create an embedding for this question, so simple word "
+                "search is used instead of semantic search. Check the API key, the model and the connection."
+            )
+            return
+        logger.warning(incompatible_index_message(self.target_name, self.chroma_dir, idx_model, q_model))
 
     def search_similar(self, query: str, top_k: int = 4) -> List[Dict[str, Any]]:
         """Find top-k chunks compatible with the active embedding space; returns [] on mismatch or <=0 similarity."""
@@ -390,20 +522,11 @@ class VectorEmbedder:
             q_model = str(q_space.get("embedding_model") or "")
             if (idx_dim and idx_dim != q_dim) or (idx_model and q_model and idx_model != q_model and "mock" not in q_model.lower()):
                 self.last_search_status = "INDEX_INCOMPATIBLE"
-                warn_key = (str(self.chroma_dir) if getattr(self, "chroma_dir", None) else "", idx_model, idx_dim, q_model, q_dim)
-                if warn_key not in VectorEmbedder._incompatible_warned:
-                    VectorEmbedder._incompatible_warned.add(warn_key)
-                    logger.warning(
-                        f"Vector index incompatible with active embedding space "
-                        f"(index={idx_model or '?'} dim={idx_dim} vs active={q_model or '?'} dim={q_dim}). "
-                        "Falling back to lexical search. Rebuild the vault with the active provider "
-                        "(who-twin build-vault; the bundled read-only demo needs WHO_ALLOW_DEMO_WRITE=1 or a copy "
-                        "under another name) or switch provider."
-                    )
+                self._warn_incompatible(q_model, q_dim)
                 return []
 
         # 1. Query ChromaDB if active
-        if self.collection is not None:
+        if self.collection is not None and not self.local_chunks:
             try:
                 results = self.collection.query(
                     query_embeddings=[query_emb],
@@ -426,7 +549,8 @@ class VectorEmbedder:
             except Exception as e:
                 if "dimension" in str(e).lower():
                     self.last_search_status = "INDEX_INCOMPATIBLE"
-                    logger.warning(f"ChromaDB embedding dimension mismatch: {e}")
+                    logger.debug(f"ChromaDB embedding dimension mismatch: {e}")
+                    self._warn_incompatible(str(q_space.get("embedding_model") or ""), q_dim)
                     return []
                 logger.debug(f"ChromaDB search query failed ({e}). Running local cosine search.")
 
@@ -453,11 +577,7 @@ class VectorEmbedder:
 
         if dim_mismatch_seen and not scored:
             self.last_search_status = "INDEX_INCOMPATIBLE"
-            idx_dims = sorted({len(c.get("embedding", [])) for c in valid_chunks})
-            logger.warning(
-                f"Local vector index dimension mismatch (index dims={idx_dims}, active query dim={q_dim}); "
-                "returning [] so callers fall back to lexical search."
-            )
+            self._warn_incompatible(str(q_space.get("embedding_model") or ""), q_dim)
             return []
 
         self.last_search_status = "OK"

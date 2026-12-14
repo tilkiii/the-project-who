@@ -408,4 +408,6 @@ def get_embedding(text: str, model: Optional[str] = None, provider_id: Optional[
         return provider.embed(text=text, model=model)
     except Exception as e:
         logger.debug(f"Embedding via '{provider.display_name}' failed ({e}). Using hash embedding.")
+        # Callers must know that this vector does not belong to the provider's embedding space.
+        setattr(provider, "last_embed_was_fallback", True)
         return hash_embedding(text)

@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 import typer
 from rich.panel import Panel
@@ -32,7 +32,7 @@ from who.vault.graph_analytics import GraphAnalytics
 from who.vault.graph_builder import GraphBuilder
 from who.vault.graph_store import GraphStore
 from who.vault.mindset_profiler import MindsetProfiler
-from who.vault.vector_embedder import VectorEmbedder
+from who.vault.vector_embedder import VectorEmbedder, embeddings_leave_this_computer, index_state
 
 
 def _parse_doc_metadata(fpath: Path, content: str) -> dict:
@@ -355,44 +355,8 @@ def topics(
         console.print()
 
 
-def build_vault(
-    target: str = typer.Option(..., "--target", "-t", help="Target individual name"),
-) -> None:
-    """Construct Knowledge Graph, execute graph analytics, embed vectors, and synthesize mindset."""
-    print_banner()
-    try:
-        dirs = settings.get_target_dirs(target, create=False)
-    except ProfileSlugCollisionError as exc:
-        console.print(f"[bold red]Error:[/bold red] {exc}")
-        raise typer.Exit(1)
-
-    # Read documents before creating target directories on missing profiles
-    doc_files = (
-        sorted(
-            list(dirs.raw_data_dir.glob("*.md")) + list(dirs.raw_data_dir.glob("*.txt")),
-            key=lambda p: p.name,
-        )
-        if dirs.raw_data_dir.exists()
-        else []
-    )
-    if not doc_files:
-        console.print("[bold red]No raw documents found.[/bold red] Run [cyan]who-twin harvest[/cyan] first.")
-        raise typer.Exit(1)
-    try:
-        dirs.ensure_exists()
-    except ProfileSlugCollisionError as exc:
-        console.print(f"[bold red]Error:[/bold red] {exc}")
-        raise typer.Exit(1)
-    console.print(f"[bold green]Constructing Multilayer Vault for:[/bold green] [bold cyan]{target}[/bold cyan]\n")
-
-    legacy_inv = inventory_legacy_raw_files(dirs)
-    if legacy_inv.get("legacy_excluded_files"):
-        n_excl = len(legacy_inv["legacy_excluded_files"])
-        console.print(
-            f"[yellow]Notice:[/yellow] {n_excl} legacy/non-primary file(s) excluded from Vault indexing "
-            f"(preserved on disk; see [cyan]{dirs.vault_dir / 'legacy_corpus_inventory.json'}[/cyan]).\n"
-        )
-
+def _load_target_documents(doc_files: List[Path], target: str) -> Tuple[List[dict], List[List[str]]]:
+    """Read the target's own passages (for the index and the graph) and candidate quotes per document."""
     documents = []
     quotes_by_doc: List[List[str]] = []
     for df in doc_files:
@@ -432,13 +396,59 @@ def build_vault(
                 quotes_by_doc.append(doc_quotes)
         except Exception:
             pass
+    return documents, quotes_by_doc
+
+
+def _print_empty_corpus(what: str) -> None:
+    console.print(
+        "[bold red]EMPTY_CORPUS:[/bold red] 0 passages attributed to the target in raw_data/. "
+        f"The {what} is not built from an empty corpus. Re-run [cyan]who-twin harvest[/cyan] with "
+        "--authorship self|interview or --chat-logs --target-alias."
+    )
+
+
+def build_vault(
+    target: str = typer.Option(..., "--target", "-t", help="Target individual name"),
+) -> None:
+    """Construct Knowledge Graph, execute graph analytics, embed vectors, and synthesize mindset."""
+    print_banner()
+    try:
+        dirs = settings.get_target_dirs(target, create=False)
+    except ProfileSlugCollisionError as exc:
+        console.print(f"[bold red]Error:[/bold red] {exc}")
+        raise typer.Exit(1)
+
+    # Read documents before creating target directories on missing profiles
+    doc_files = (
+        sorted(
+            list(dirs.raw_data_dir.glob("*.md")) + list(dirs.raw_data_dir.glob("*.txt")),
+            key=lambda p: p.name,
+        )
+        if dirs.raw_data_dir.exists()
+        else []
+    )
+    if not doc_files:
+        console.print("[bold red]No raw documents found.[/bold red] Run [cyan]who-twin harvest[/cyan] first.")
+        raise typer.Exit(1)
+    try:
+        dirs.ensure_exists()
+    except ProfileSlugCollisionError as exc:
+        console.print(f"[bold red]Error:[/bold red] {exc}")
+        raise typer.Exit(1)
+    console.print(f"[bold green]Constructing Multilayer Vault for:[/bold green] [bold cyan]{target}[/bold cyan]\n")
+
+    legacy_inv = inventory_legacy_raw_files(dirs)
+    if legacy_inv.get("legacy_excluded_files"):
+        n_excl = len(legacy_inv["legacy_excluded_files"])
+        console.print(
+            f"[yellow]Notice:[/yellow] {n_excl} legacy/non-primary file(s) excluded from Vault indexing "
+            f"(preserved on disk; see [cyan]{dirs.vault_dir / 'legacy_corpus_inventory.json'}[/cyan]).\n"
+        )
+
+    documents, quotes_by_doc = _load_target_documents(doc_files, target)
 
     if not documents:
-        console.print(
-            "[bold red]EMPTY_CORPUS:[/bold red] 0 passages attributed to the target in raw_data/. "
-            "The vault is not built from an empty corpus. Re-run [cyan]who-twin harvest[/cyan] with "
-            "--authorship self|interview or --chat-logs --target-alias."
-        )
+        _print_empty_corpus("vault")
         raise typer.Exit(1)
 
     # Round-robin stratified quote selection across all documents in chronological/filename order
@@ -518,6 +528,48 @@ def build_vault(
             f"• Location: [dim]{dirs.vault_dir}[/dim]",
             border_style="green",
         )
+    )
+
+
+def reindex(
+    target: str = typer.Option(..., "--target", "-t", help="Target individual name"),
+) -> None:
+    """Rebuild only the search index with the active AI provider (after switching providers, for example)."""
+    dirs = resolve_existing_target(target)
+    doc_files = sorted([*dirs.raw_data_dir.glob("*.md"), *dirs.raw_data_dir.glob("*.txt")], key=lambda p: p.name)
+    documents, _ = _load_target_documents(doc_files, target)
+    if not documents:
+        _print_empty_corpus("search index")
+        raise typer.Exit(1)
+    dirs.ensure_exists()  # refuses to change the bundled demo profile
+
+    before = index_state(dirs.chroma_dir)
+    if embeddings_leave_this_computer():
+        console.print(
+            f"[yellow]Note:[/yellow] {target}'s own passages are sent to {settings.active_provider_name} to build the index."
+        )
+    console.print(f"Building the search index for [bold cyan]{target}[/bold cyan] with {before['active_model']}...")
+    try:
+        ve = VectorEmbedder(target, chroma_dir=dirs.chroma_dir)
+        total = ve.add_documents(documents, replace=True, strict_backend=True, require_provider_embeddings=True)
+    except RuntimeError as exc:
+        console.print(f"[bold red]Error:[/bold red] {exc} The previous search index was kept.")
+        raise typer.Exit(1) from exc
+
+    # Read the files again: success is reported only for what is really on disk.
+    try:
+        meta = json.loads((dirs.chroma_dir / "vector_index_meta.json").read_text(encoding="utf-8"))
+        chunks = json.loads((dirs.chroma_dir / "local_vector_index.json").read_text(encoding="utf-8"))
+        saved = len(chunks) == total and all(len(c["embedding"]) == meta["dimension"] for c in chunks)
+        saved = saved and (ve.collection is None or ve.collection.count() == total)
+    except (OSError, ValueError, KeyError, TypeError):
+        saved = False
+    if not saved:
+        console.print(f"[bold red]Error:[/bold red] The search index could not be saved completely in {dirs.chroma_dir}. Run reindex again.")
+        raise typer.Exit(1)
+    console.print(
+        f"[bold green]Search index rebuilt:[/bold green] {total} passage(s), "
+        f"{before['index_model'] or 'no index'} -> {meta.get('embedding_model')}."
     )
 
 

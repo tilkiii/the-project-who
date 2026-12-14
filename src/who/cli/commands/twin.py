@@ -21,6 +21,7 @@ from who.engine.psych_insights import PsychInsights
 from who.engine.simulator import Simulator
 from who.engine.twin_chat import TwinChat
 from who.utils.logger import console, print_banner, print_probabilistic_claim
+from who.vault.vector_embedder import incompatible_index_message, index_state
 
 
 def evaluate_profile(
@@ -92,6 +93,9 @@ def evaluate_profile(
 
     console.print(table)
     console.print(f"\n[bold]Overall Scientific Integrity Rating:[/bold] [bold green]{score_pct}[/bold green] ([cyan]{results.get('evaluation_verdict')}[/cyan])\n")
+    if ret_status == "INDEX_INCOMPATIBLE":
+        state = index_state(dirs.chroma_dir)
+        console.print(incompatible_index_message(target, dirs.chroma_dir, state["index_model"], state["active_model"]) + "\n", style="yellow", markup=False)
 
 
 def explain(

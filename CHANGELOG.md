@@ -4,6 +4,20 @@ All notable changes to **`who??` (`the-project-who`)** are documented in this fi
 
 ## [Unreleased]
 
+## [1.6.2] - 2026-12-14
+
+### Added
+- **`who-twin reindex --target "Name"`** rebuilds only the search index with the active AI provider, for example after switching providers. The knowledge graph and the profile stay as they are. If the provider cannot create embeddings, the command fails and the old index is kept. It says when passages are sent to a cloud provider.
+- `who-twin targets` and `who-twin doctor` show profiles whose index does not match the active provider.
+
+### Changed
+- **The message about an incompatible index is in plain words:** what happened, what it changes (word search only) and the one command that fixes it. `evaluate-profile` prints it too. If only the embedding call for a question failed, the message says that instead of advising a rebuild.
+
+### Fixed
+- **With `chromadb` installed, switching to a model with another vector size could not be repaired.** `build-vault` reported success, but ChromaDB had refused the new vectors and semantic search stayed off. The new vectors now go into a second collection that replaces the old one when it is complete.
+- An index that was built before `chromadb` was installed, such as the bundled demo's, was silently ignored afterwards. It is used again until the next rebuild.
+- A failed embedding call of OpenAI-compatible providers (OpenAI, Ollama, Mistral) was not recognized, so an index of offline vectors could be saved under the provider's name. Such an index is now labeled as offline. `OPENAI_EMBEDDING_MODEL` and similar settings are recorded in the index; a profile built with such a setting before this version may ask for one `reindex`.
+
 ## [1.6.1] - 2026-12-14
 
 ### Fixed

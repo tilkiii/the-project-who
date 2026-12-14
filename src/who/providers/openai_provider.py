@@ -288,6 +288,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         if not target_model:
             # Fall back to hash embedding if provider has no embedding model
             from who.providers.offline_provider import hash_embedding
+            self.last_embed_was_fallback = True
             return hash_embedding(text)
 
         if target_model.startswith(f"{self.provider_id}/"):
@@ -309,4 +310,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         }
 
         data = self._post(endpoint, payload, headers)
-        return data["data"][0]["embedding"]
+        vector = data["data"][0]["embedding"]
+        self.last_embed_was_fallback = False
+        self.last_embed_model = target_model
+        return vector
