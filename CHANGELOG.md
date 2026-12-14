@@ -4,6 +4,14 @@ All notable changes to **`who??` (`the-project-who`)** are documented in this fi
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-14
+
+### Fixed
+- **Turkish claims about an English corpus no longer fail on synonyms.** "Değişiklik" was translated as "modification" while the subject wrote "revisions", so a true claim was only `PARTIALLY_SUPPORTED` and a false one could be `UNSUPPORTED` instead of contradicted. `explain` now asks the provider for other translations of the claim's nouns and adjectives, adds a small built-in dictionary, and compares each passage in the words that the passage uses. Only the claim is sent, never the corpus. Stance verbs, negations, names and numbers are never replaced, so the direction of a claim cannot change. The choices are listed in `translation_word_choices`.
+- **False support when only the last word was wrong.** "Rejects the unilateral ceasefire" was `SUPPORTED` by "I reject unilateral contract revisions", because the last word of an English claim and the first word of a Turkish one were not checked. It is now `PARTIALLY_SUPPORTED` with `ceasefire` as the unverified detail.
+- The claim's own verb ("They want ...") is no longer listed as an unverified detail, and "objects to" counts as opposition.
+- "Trust is never granted on goodwill" was read as if "trust" were a verb, so it could support "Gives trust based on goodwill" and contradict "Never grants trust on goodwill". Both directions are now correct.
+
 ## [1.6.0] - 2026-12-14
 
 ### Added

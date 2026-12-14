@@ -72,7 +72,7 @@ Traces any claim or behavioral assertion back to primary quotes, graph paths, an
 
 - `evidence_alignment_status`: `SUPPORTED`, `PARTIALLY_SUPPORTED`, `CONTRADICTED_BY_CORPUS`, `CONTESTED`, `TOPICAL_OVERLAP_ONLY`, `UNSUPPORTED` or `LANGUAGE_MISMATCH` (the claim is in another language than the corpus and could not be translated offline).
 - `atomic_claims`: the status of each part of a compound claim. `unverified_details`: details that no passage mentions.
-- `translated_claim`: the translation that was checked, or `None`.
+- `translated_claim`: the translation that was checked, or `None`. `translation_word_choices`: words of the translation that were compared as another equally good translation, because the passage uses that one (`{"modification": "revision"}`).
 
 #### `compose_outreach(goal: str, context: Optional[str] = None) -> Dict[str, Any]`
 Generates communication drafts aligned with the target's epistemic framing and stress-tests them against potential objections.

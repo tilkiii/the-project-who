@@ -15,6 +15,7 @@ def dirs():
     d = settings.get_target_dirs("CrossLang")
     (d.raw_data_dir / "a.md").write_text("---\nauthorship_mode: self\n---\n\n" + CORPUS + "\n", encoding="utf-8")
     translation._translate_cached.cache_clear()
+    translation._alternatives_cached.cache_clear()
     return d
 
 
@@ -51,7 +52,8 @@ def test_claim_is_translated_and_checked(dirs, fake_provider):
     assert res["original_claim"] == CLAIM
     assert res["translated_claim"] == answers["text"]
     # Only the user's claim is sent, never the corpus.
-    assert len(calls) == 1 and "reciprocal" not in calls[0]
+    # (1.6.1 makes a second call, for other translations of the same words.)
+    assert calls and all("reciprocal" not in c and "empirical" not in c for c in calls)
 
 
 def test_translated_opposite_is_contradicted(dirs, fake_provider):

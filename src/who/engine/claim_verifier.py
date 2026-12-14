@@ -52,6 +52,7 @@ def _en_pattern(stems: str) -> re.Pattern[str]:
 _EN_FOR_RE = _en_pattern(_EN_FOR)
 _EN_AGAINST_RE = _en_pattern(_EN_AGAINST)
 _EN_PARTICIPLE_RE = re.compile(r"(?:ed|en)$")
+_GIVE_RE = re.compile(r"^(?:giv(?:e|es|en|ing)|gave|grant(?:s|ed|ing)?|earn(?:s|ed|ing)?|gain(?:s|ed|ing)?)$")
 _BE = {"is", "are", "was", "were", "be", "been", "being"}
 
 # Turkish verbs are matched by stem; a negative suffix flips them ("istemez", "desteklemiyor").
@@ -119,6 +120,9 @@ def _predicate(toks: Sequence[str], i: int) -> Tuple[int, int, bool]:
         # "in support of", "the need for": a noun after an article or possessive is not a predicate.
         if i > 0 and toks[i - 1] in {"the", "a", "an", "this", "that", "his", "her", "their", "my", "our", "of", "in", "strategic"}:
             return 0, 0, False
+        # "Trust is never granted", "gives trust": the same word as a noun.
+        if (i + 1 < len(toks) and toks[i + 1] in _BE) or (i > 0 and _GIVE_RE.match(toks[i - 1])):
+            return 0, 0, False
         return 1, 1, False
     if _EN_AGAINST_RE.match(tok):
         if i > 0 and toks[i - 1] in {"the", "a", "an", "of"}:
@@ -127,6 +131,8 @@ def _predicate(toks: Sequence[str], i: int) -> Tuple[int, int, bool]:
     nxt = toks[i + 1] if i + 1 < len(toks) else ""
     if tok in _TR_FOR_NOUNS and _TR_LIGHT_VERB_RE.match(nxt):
         return (-1 if _TR_NEG_RE.search(nxt) else 1), 2, True
+    if tok in {"object", "objects", "objected"} and nxt == "to":
+        return -1, 2, False
     if tok in {"karşı", "karsi"} and re.match(r"^(?:ç[ıi]k|cik|dur)\w*$", nxt):
         return (1 if _TR_NEG_RE.search(nxt) else -1), 2, True
     if _TR_AGAINST_RE.match(tok):
@@ -214,6 +220,54 @@ def _overlap(a: Set[str], b: Set[str]) -> float:
     return shared / max(1, min(len(a), len(b), 3))
 
 
+def _words(text: str) -> Set[str]:
+    return {stem(t) for t in re.findall(r"[^\W_]+", normalize_text(text)) if len(t) >= 3 and t not in GLUE and t not in _AUX}
+
+
+def is_stance_word(tokens: Sequence[str], i: int) -> bool:
+    """True when the token at position i is a verb that states a stance ("wants", "rejects", "ister")."""
+    return bool(_predicate([normalize_text(t) for t in tokens], i)[0])
+
+
+def use_corpus_words(
+    claim: str, alternatives: Dict[str, List[str]], texts: Iterable[str], language: Optional[str]
+) -> Tuple[str, Dict[str, str]]:
+    """
+    Replace words of a translated claim that the given texts never use by an equally good translation that they do use.
+
+    Returns the claim and the replacements made. Stance verbs, negations, names and numbers are never touched,
+    and no replacement may bring one in, so the direction of the claim cannot change.
+    """
+    vocabulary = _words(" ".join(texts))
+
+    def known(text: str) -> bool:
+        words = _words(text)
+        if language == "tr":
+            return bool(words) and all(any(same_word(w, v) for v in vocabulary) for w in words)
+        return bool(words) and words <= vocabulary
+
+    def fixed(text: str, may_trust: bool = False) -> bool:
+        for tok in re.findall(r"[^\W_]+(?:'[^\W_]+)?", normalize_text(text)):
+            if tok in NEGATION_TOKENS or any(c.isdigit() for c in tok):
+                return True
+            # "trust" is also a noun: "güven verir" is "gives confidence" or "gives trust".
+            if is_stance_word([tok], 0) and not (may_trust and tok == "trust"):
+                return True
+        return False
+
+    used: Dict[str, str] = {}
+    for word in sorted(alternatives, key=len, reverse=True):
+        pattern = re.compile(rf"(?<!\w){re.escape(word)}(?!\w)", re.IGNORECASE)
+        found = pattern.search(claim)
+        if not found or known(word) or fixed(word) or (found.start() > 0 and found.group()[:1].isupper()):
+            continue
+        choice = next((a for a in alternatives[word] if known(a) and not fixed(a, may_trust=True)), None)
+        if choice:
+            claim = pattern.sub(lambda _m, c=choice: c, claim)
+            used[word] = choice
+    return claim, used
+
+
 _COORD_RE = re.compile(r"\s*(?:,\s*)?\b(?:and|but|ve|ama|fakat|ancak)\b\s+|\s*;\s*", re.IGNORECASE)
 
 
@@ -288,6 +342,15 @@ def compare(
         if about and all(_NEGATIVE_EVALUATION_RE.search(clause) for clause in about):
             return "topical"
     min_shared = 1 if len(c_prof.content) <= 2 else 2
+    shared = c_prof.content & s_prof.content
+    both_negated = shared & c_prof.negated & s_prof.negated
+    if (
+        c_prof.polarity * s_prof.polarity >= 0
+        and 2 * len(both_negated) >= len(shared) >= min_shared
+        and both_negated
+        and len(shared) / min(len(c_prof.content), len(s_prof.content)) >= min_ratio
+    ):
+        return "aligned"  # "never grants trust on goodwill" / "trust is never granted on goodwill"
     if stance_contradicts(c_prof, s_prof, min_shared=min_shared, min_ratio=min_ratio):
         return "contradicting"
     if stance_agrees(c_prof, s_prof, min_shared=min_shared, min_ratio=min_ratio):

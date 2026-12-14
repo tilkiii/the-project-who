@@ -8,13 +8,22 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
-from who.engine.claim_verifier import claim_language, compare, decompose, foreign_subject, passage_sentences, same_word
-from who.engine.stance import analyze_stance
+from who.engine.claim_verifier import (
+    claim_language,
+    compare,
+    decompose,
+    foreign_subject,
+    is_stance_word,
+    passage_sentences,
+    same_word,
+    use_corpus_words,
+)
+from who.engine.stance import analyze_stance, stem
 from who.utils.logger import get_logger
 from who.utils.text_cleaner import search_raw_corpus_paragraphs
-from who.utils.translation import corpus_language, primary_texts, translate, without_name
+from who.utils.translation import corpus_language, primary_texts, translate, translation_alternatives, without_name
 from who.vault.graph_store import GraphStore
 from who.vault.vector_embedder import VectorEmbedder
 
@@ -44,27 +53,33 @@ class ExplainabilityEngine:
         # translated. Offline that is impossible, and the result says so instead of "unsupported".
         original_claim = claim
         translated_claim = None
-        corpus_lang = corpus_language(primary_texts(self.dirs.raw_data_dir, self.target_name))
+        alternatives: Dict[str, List[str]] = {}
+        own_texts = primary_texts(self.dirs.raw_data_dir, self.target_name)
+        corpus_lang = corpus_language(own_texts)
         claim_lang = claim_language(without_name(claim, self.target_name))
         language_mismatch = bool(corpus_lang and claim_lang and corpus_lang != claim_lang)
         if language_mismatch:
             translated_claim = translate(claim, corpus_lang)
             if translated_claim:
+                alternatives = translation_alternatives(claim, translated_claim, corpus_lang)
                 claim = translated_claim
 
         # 2. Vector search for primary quote verification (with raw_data lexical fallback excluding target name noise)
-        vector_matches = self.vector_store.search_similar(claim, top_k=5)
-        if not any(m.get("similarity_score", 0.0) >= 0.40 for m in vector_matches) and self.dirs.raw_data_dir.exists():
-            vector_matches = search_raw_corpus_paragraphs(
-                self.dirs.raw_data_dir,
-                claim,
-                top_k=5,
-                target_name=self.target_name,
-            )
-        candidate_quotes = []
-        for m in vector_matches:
-            if m.get("similarity_score", 0.0) >= 0.40:
-                candidate_quotes.append((m.get("text", ""), m.get("metadata", {}).get("source_id", "corpus")))
+        #    A translated claim is also searched with the words that the corpus uses for the same thing.
+        candidate_quotes: List[tuple] = []
+        for query in dict.fromkeys([claim, use_corpus_words(claim, alternatives, own_texts, corpus_lang)[0]]):
+            vector_matches = self.vector_store.search_similar(query, top_k=5)
+            if not any(m.get("similarity_score", 0.0) >= 0.40 for m in vector_matches) and self.dirs.raw_data_dir.exists():
+                vector_matches = search_raw_corpus_paragraphs(
+                    self.dirs.raw_data_dir,
+                    query,
+                    top_k=5,
+                    target_name=self.target_name,
+                )
+            for m in vector_matches:
+                quote = (m.get("text", ""), m.get("metadata", {}).get("source_id", "corpus"))
+                if m.get("similarity_score", 0.0) >= 0.40 and quote not in candidate_quotes:
+                    candidate_quotes.append(quote)
 
         # 3. Knowledge Graph Path Tracing
         graph_trace_paths = self._find_graph_paths(claim)
@@ -77,7 +92,7 @@ class ExplainabilityEngine:
 
         # 6. Stance-aware alignment: only quotes that are lexically about the claim count as evidence.
         #    Vector similarity alone (dense embeddings rank *something* first for any query) is not evidence.
-        alignment = self._assess_claims(claim, [q for q, _ in candidate_quotes], dissonance_info)
+        alignment = self._assess_claims(claim, [q for q, _ in candidate_quotes], dissonance_info, alternatives)
         if language_mismatch and not translated_claim and alignment["status"] in ("UNSUPPORTED", "TOPICAL_OVERLAP_ONLY"):
             alignment = {**alignment, "status": "LANGUAGE_MISMATCH", "relevant_quote_indices": []}
         status = alignment["status"]
@@ -158,6 +173,7 @@ class ExplainabilityEngine:
             "target_name": self.target_name,
             "original_claim": original_claim,
             "translated_claim": translated_claim,
+            "translation_word_choices": alignment.get("word_choices", {}),
             "atomic_claims": alignment.get("claims", []),
             "calibrated_probabilistic_statement": calibrated_claim,
             "confidence_score": confidence_score,
@@ -209,6 +225,11 @@ class ExplainabilityEngine:
         """Return claim qualifiers/specifics that the aligned evidence does not mention."""
         tokens = re.findall(r"[^\W_]+", claim or "")
         details: List[str] = []
+        # The predicate comes first in an English claim and last in a Turkish one; every other content word
+        # must be evidenced, including the last one ("rejects the unilateral ceasefire").
+        lang = claim_language(claim)
+        first = 0 if lang == "tr" else 1
+        last = len(tokens) if lang == "en" else len(tokens) - 1
         for pos, tok in enumerate(tokens):
             low = tok.replace("İ", "i").replace("I", "ı").lower() if tok[:1] in "İI" else tok.lower()
             if low in ignore_terms or (len(tok) == 1 and not tok.isdigit()):
@@ -216,8 +237,7 @@ class ExplainabilityEngine:
             is_qualifier = low in cls._RESTRICTIVE_QUALIFIERS
             is_number = tok.isdigit()
             is_proper = pos > 0 and tok[:1].isupper()
-            # Inner content words (not the leading English / trailing Turkish predicate) are specifics too.
-            is_inner_content = 0 < pos < len(tokens) - 1 and bool(analyze_stance(tok).content)
+            is_inner_content = first <= pos < last and not is_stance_word(tokens, pos) and bool(analyze_stance(tok).content)
             if not (is_qualifier or is_number or is_proper or is_inner_content):
                 continue
             tok_content = set(analyze_stance(tok).content) or {low}
@@ -232,15 +252,16 @@ class ExplainabilityEngine:
         claim: str,
         supporting_quotes: List[str],
         dissonance_info: Dict[str, Any],
+        alternatives: Optional[Dict[str, List[str]]] = None,
     ) -> Dict[str, Any]:
         """Assess every atomic claim on its own and combine the results."""
         parts = decompose(claim)
         if len(parts) <= 1:
-            result = self._assess_evidence_alignment(claim, supporting_quotes, dissonance_info)
+            result = self._assess_evidence_alignment(claim, supporting_quotes, dissonance_info, alternatives)
             result["claims"] = [{"claim": claim, "status": result["status"]}]
             return result
 
-        results = [self._assess_evidence_alignment(p, supporting_quotes, dissonance_info) for p in parts]
+        results = [self._assess_evidence_alignment(p, supporting_quotes, dissonance_info, alternatives) for p in parts]
         statuses = [r["status"] for r in results]
         details: List[str] = []
         for part, r in zip(parts, results):
@@ -266,6 +287,7 @@ class ExplainabilityEngine:
             "contradicting_quotes_count": max(r["contradicting_quotes_count"] for r in results),
             "relevant_quote_indices": sorted({i for r in results for i in r["relevant_quote_indices"]}),
             "claims": [{"claim": p, "status": s} for p, s in zip(parts, statuses)],
+            "word_choices": {k: v for r in results for k, v in r.get("word_choices", {}).items()},
         }
 
     def _assess_evidence_alignment(
@@ -273,6 +295,7 @@ class ExplainabilityEngine:
         claim: str,
         supporting_quotes: List[str],
         dissonance_info: Dict[str, Any],
+        alternatives: Optional[Dict[str, List[str]]] = None,
     ) -> Dict[str, Any]:
         """Distinguish directional support from corpus contradiction and pure topical overlap."""
         if not supporting_quotes:
@@ -298,17 +321,26 @@ class ExplainabilityEngine:
         topical = 0
         relevant_idx: List[int] = []
         aligned_content: set = set()
+        aligned_sentences: List[str] = []
+        word_choices: Dict[str, str] = {}
+        lang = claim_language(claim)
         for idx, q in enumerate(supporting_quotes):
             verdict = None
             for sent in passage_sentences(q):
-                relation = compare(claim, sent, ignore_terms=target_words)
+                # Every sentence is compared in its own words, so that a statement for and one against the
+                # claim are both found when they use different synonyms.
+                worded, used = use_corpus_words(claim, alternatives or {}, [sent], lang)
+                relation = compare(worded, sent, ignore_terms=target_words)
                 if relation == "unrelated":
                     continue
+                if relation != "topical":
+                    word_choices.update(used)
                 if relation == "contradicting":
                     verdict = "contradicting"
                     break
                 if relation == "aligned":
                     verdict = "aligned"
+                    aligned_sentences.append(sent)
                     aligned_content |= set(analyze_stance(sent, ignore_terms=target_words).content)
                 elif verdict is None:
                     verdict = "topical"
@@ -337,11 +369,12 @@ class ExplainabilityEngine:
         # that the aligned passages never mention are not evidenced, so the claim is only partly supported.
         # Every part of the name is ignored here, however short ("X" in "Target X", "Al" in "Al Gore").
         name_parts = re.findall(r"[^\W_]+", (self.target_name or "").replace("İ", "i").lower())
+        claim, _ = use_corpus_words(claim, alternatives or {}, aligned_sentences, lang)
         unverified_details = self._unverified_claim_details(claim, aligned_content, name_parts) if status == "SUPPORTED" else []
         if status == "SUPPORTED":
             # "Partners require audits" is about someone else; "I require audits" does not show it.
             other = foreign_subject(claim, name_parts) - aligned_content
-            unverified_details = sorted(other - {d.lower() for d in unverified_details}) + unverified_details
+            unverified_details = sorted(other - {stem(d.lower()) for d in unverified_details}) + unverified_details
         if unverified_details:
             status = "PARTIALLY_SUPPORTED"
 
@@ -351,6 +384,7 @@ class ExplainabilityEngine:
             "aligned_quotes_count": aligned,
             "contradicting_quotes_count": contradicting,
             "relevant_quote_indices": relevant_idx,
+            "word_choices": word_choices,
         }
 
     def _check_cognitive_dissonance(self, claim: str) -> Dict[str, Any]:
