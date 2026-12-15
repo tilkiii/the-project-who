@@ -215,4 +215,4 @@ MIT. See [LICENSE](LICENSE).
 
 ## Thanks
 
-We thank Sude Naz Akcabağ for her contributions.
+We thank Kübranur Kılıç for her contributions.
