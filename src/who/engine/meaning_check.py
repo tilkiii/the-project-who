@@ -93,7 +93,8 @@ def missing_details(claim: str, quote: str, ignore_terms: Sequence[str] = ()) ->
 
 def judge_claim(claim: str, passages: Sequence[str], ignore_terms: Sequence[str] = ()) -> Optional[Dict[str, Any]]:
     """
-    Return {"verdict": "supports"|"contradicts", "index", "quote", "details"} or None when nothing is shown.
+    Return {"verdict": "supports"|"contradicts", "index", "quote", "details"}, {"verdict": "none"} when the
+    provider says that no passage settles the claim, or None when the check failed or was not confirmed.
 
     `index` is the position of the passage in `passages`; `details` lists what the quote does not mention.
     """
@@ -102,6 +103,8 @@ def judge_claim(claim: str, passages: Sequence[str], ignore_terms: Sequence[str]
     listed = "\n\n".join(f"PASSAGE {n}:\n{p}" for n, p in enumerate(passages, start=1))
     found = _ask_json(f"CLAIM: {claim}\n\n{listed}", _FIND_PROMPT)
     verdict, quote = found.get("verdict"), str(found.get("quote") or "").strip()
+    if verdict == "none":
+        return {"verdict": "none"}
     if verdict not in ("supports", "contradicts"):
         return None
     index = next((i for i, p in enumerate(passages) if _is_verbatim(quote, p)), None)

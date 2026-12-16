@@ -4,6 +4,17 @@ All notable changes to **`who??` (`the-project-who`)** are documented in this fi
 
 ## [Unreleased]
 
+## [1.6.4] - 2026-12-16
+
+### Fixed
+- **False support when only the verb was wrong.** "Sells customer addresses" was `SUPPORTED` by "I delete customer addresses after ninety days", because every other word matched and the verb was not checked. This affected `explain` and the `claim_checks` of `ask`, in English and Turkish. The claim's verb now needs evidence too: without it the claim is at most `PARTIALLY_SUPPORTED`, with the verb in `unverified_details`, unless the meaning check of the AI provider settles it. In "artırıp düşürmüyoruz" the final negation also covers the first verb. Offline, a true claim with a synonym ("Removes customer addresses") is now `PARTIALLY_SUPPORTED` as well.
+- **True claims reported as contradicted.**
+  - In "prefers short texts to long reports" (also "over" and "A'yı B'ye tercih eder") both things counted as wanted, so "I do not read long reports" looked like a conflict.
+  - "Does not keep addresses for long" conflicted with "I delete addresses after ninety days", because only one of them has a negation. A negation now counts only when the other text uses the denied verb.
+  - If the words look like a conflict but the provider finds no passage that says the opposite, the result is `TOPICAL_OVERLAP_ONLY`.
+- **Gemini calls could hang for minutes.** They had no time limit. A request now ends after 30 seconds, and after two unanswered requests the call stops with a clear message. `WHO_PROVIDER_TIMEOUT` (seconds, at least 10 for Gemini) now works for every provider. Claude calls are repeated once instead of twice.
+- A failed Gemini image request no longer writes the API key to the debug log.
+
 ## [1.6.3] - 2026-12-14
 
 ### Added

@@ -22,7 +22,7 @@ import base64
 import os
 from typing import Any, Dict, List, Optional
 
-from who.providers.base import BaseLLMProvider
+from who.providers.base import BaseLLMProvider, provider_timeout
 from who.utils.logger import get_logger
 
 logger = get_logger("who.providers.anthropic")
@@ -108,7 +108,8 @@ class AnthropicProvider(BaseLLMProvider):
         """Build the SDK client (separate method so tests can substitute a fake)."""
         import anthropic
 
-        return anthropic.Anthropic(api_key=self._get_api_key(), timeout=180.0)
+        # One repeat instead of the SDK's two, so that a silent server cannot hold the user for nine minutes.
+        return anthropic.Anthropic(api_key=self._get_api_key(), timeout=provider_timeout(180.0), max_retries=1)
 
     def _request_kwargs(self, model: str, max_tokens: int, system_prompt: Optional[str]) -> Dict[str, Any]:
         kwargs: Dict[str, Any] = {

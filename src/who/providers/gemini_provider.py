@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 
-from who.providers.base import BaseLLMProvider
+from who.providers.base import BaseLLMProvider, provider_timeout
 from who.utils.logger import get_logger
 
 logger = get_logger("who.providers.gemini")
@@ -31,6 +31,26 @@ CANDIDATE_GENERATION_MODELS = [
 
 # Short waits before a failed embedding call is repeated with the same model.
 _EMBED_RETRY_DELAYS = (1.0, 3.0)
+
+# Gemini normally answers in seconds, but a call sometimes hangs for minutes; a new one is then faster.
+_DEFAULT_TIMEOUT = 30.0
+_MIN_TIMEOUT = 10.0  # the API refuses shorter deadlines
+_MAX_TIMEOUTS = 2  # unanswered requests before the whole call gives up
+
+
+def _timeout() -> float:
+    return max(_MIN_TIMEOUT, provider_timeout(_DEFAULT_TIMEOUT))
+
+
+def _is_timeout(exc: Exception) -> bool:
+    return isinstance(exc, (httpx.TimeoutException, TimeoutError)) or getattr(exc, "code", None) == 504
+
+
+def _no_answer() -> RuntimeError:
+    return RuntimeError(
+        f"Google Gemini did not answer within {_timeout():.0f}s, {_MAX_TIMEOUTS} times in a row "
+        "(try again later, or set WHO_PROVIDER_TIMEOUT to wait longer)."
+    )
 
 
 class GeminiProvider(BaseLLMProvider):
@@ -75,7 +95,10 @@ class GeminiProvider(BaseLLMProvider):
             return
         try:
             from google import genai
-            self._client = genai.Client(api_key=api_key)
+            from google.genai import types
+
+            # Without a timeout the SDK waits for as long as the server keeps the connection open.
+            self._client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=int(_timeout() * 1000)))
         except Exception as e:
             logger.debug(f"google-genai SDK initialization note: {e}")
             self._client = None
@@ -112,6 +135,7 @@ class GeminiProvider(BaseLLMProvider):
                 trial_models.append(m)
 
         last_error: Optional[Exception] = None
+        timeouts = 0
 
         # 1. Try google-genai SDK with trial models
         if self._client is not None:
@@ -136,6 +160,9 @@ class GeminiProvider(BaseLLMProvider):
                 except Exception as e:
                     last_error = e
                     logger.debug(f"Gemini SDK generation with model '{target_model}' error: {e}")
+                    timeouts += _is_timeout(e)
+                    if timeouts >= _MAX_TIMEOUTS:
+                        raise _no_answer() from e
 
         # 2. REST fallback
         for target_model in trial_models:
@@ -154,6 +181,9 @@ class GeminiProvider(BaseLLMProvider):
                 last_error = e
                 safe_err = _KEY_PARAM_RE.sub("key=REDACTED", str(e))
                 logger.debug(f"Gemini REST fallback with model '{target_model}' error: {safe_err}")
+                timeouts += _is_timeout(e)
+                if timeouts >= _MAX_TIMEOUTS:
+                    raise _no_answer() from None  # the cause carries the request URL with the key
 
         detail = ""
         if last_error is not None:
@@ -190,6 +220,7 @@ class GeminiProvider(BaseLLMProvider):
         for m in CANDIDATE_GENERATION_MODELS:
             if m not in trial_models:
                 trial_models.append(m)
+        timeouts = 0
 
         # 1. Try google-genai SDK
         if self._client is not None:
@@ -214,6 +245,9 @@ class GeminiProvider(BaseLLMProvider):
                         return response.text
                 except Exception as e:
                     logger.debug(f"Gemini SDK vision generation with '{target_model}' error: {e}")
+                    timeouts += _is_timeout(e)
+                    if timeouts >= _MAX_TIMEOUTS:
+                        raise _no_answer() from e
 
         # 2. REST inlineData fallback
         b64_img = base64.b64encode(image_bytes).decode("ascii")
@@ -236,7 +270,7 @@ class GeminiProvider(BaseLLMProvider):
                 }
                 if system_prompt:
                     payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
-                with httpx.Client(timeout=30.0) as client:
+                with httpx.Client(timeout=_timeout()) as client:
                     resp = client.post(url, json=payload)
                     resp.raise_for_status()
                     data = resp.json()
@@ -247,7 +281,11 @@ class GeminiProvider(BaseLLMProvider):
                         if out:
                             return out
             except Exception as e:
-                logger.debug(f"Gemini REST vision fallback with '{target_model}' error: {e}")
+                safe_err = _KEY_PARAM_RE.sub("key=REDACTED", str(e))
+                logger.debug(f"Gemini REST vision fallback with '{target_model}' error: {safe_err}")
+                timeouts += _is_timeout(e)
+                if timeouts >= _MAX_TIMEOUTS:
+                    raise _no_answer() from None
 
         raise RuntimeError("All Gemini candidate models failed to generate vision content.")
 
@@ -271,7 +309,7 @@ class GeminiProvider(BaseLLMProvider):
         if system_prompt:
             payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
 
-        with httpx.Client(timeout=25.0) as client:
+        with httpx.Client(timeout=_timeout()) as client:
             resp = client.post(url, json=payload)
             resp.raise_for_status()
             data = resp.json()
@@ -303,6 +341,7 @@ class GeminiProvider(BaseLLMProvider):
         # Only this model: vectors of two models cannot be compared, even when they have the same size,
         # so another model must never stand in for it. A passing error is retried instead.
         last_err: Optional[Exception] = None
+        timeouts = 0
         if self._client is not None:
             for delay in (*_EMBED_RETRY_DELAYS, None):
                 try:
@@ -320,6 +359,10 @@ class GeminiProvider(BaseLLMProvider):
                 except Exception as e:
                     last_err = e
                     logger.debug(f"Gemini embed SDK with model '{preferred_model}' error: {e}")
+                    timeouts += _is_timeout(e)
+                    if timeouts >= _MAX_TIMEOUTS:
+                        last_err = _no_answer()
+                        break
                     code = getattr(e, "code", None)
                     if isinstance(code, int) and code < 500 and code not in (408, 429):
                         break  # a wrong key, model or request does not get better

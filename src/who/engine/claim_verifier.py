@@ -18,6 +18,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from who.engine.stance import (
     GLUE,
     NEGATION_TOKENS,
+    TR_NEG_SUFFIXES,
     analyze_stance,
     normalize_text,
     stem,
@@ -34,7 +35,7 @@ LANGUAGE_MISMATCH = "LANGUAGE_MISMATCH"
 
 _EN_FOR = (
     "require|demand|support|accept|endorse|approve|advocate|favor|favour|embrace|welcome|insist|value|prefer|"
-    "trust|want|need|expect|encourage|defend|promote|recommend|agree|allow"
+    "trust|want|need|expect|encourage|defend|promote|recommend|agree|allow|prioritize|prioritise|emphasize|emphasise"
 )
 _EN_AGAINST = (
     "reject|refuse|oppose|avoid|dismiss|condemn|distrust|resist|forbid|ban|veto|ignore|discourage|abandon|"
@@ -90,11 +91,90 @@ _DISPREFERRED_RE = re.compile(r"\b(?:rather\s+than|instead\s+of)\b(.*)$")
 _DISPREFERRED_TR_RE = re.compile(r"^(.*)\byerine\b")
 
 
+_PREFER_OVER_RE = re.compile(r"\bprefer(?:s|red|ring)?\s+(?!to\b)(.+?)\s+(over|to)\s+(.+)$")
+# "prefers talking to people": this "to" belongs to the word before it and compares nothing.
+_TAKES_TO_RE = re.compile(r"\b(?:talk|speak|listen|writ|go|travel|return|mov|respond|reply|access|attention|clos)(?:e|es|s|ing)?$")
+_TR_ACCUSATIVE_RE = re.compile(r"\w{3,}[ıiuü]$")
+# Only endings that are clearly a dative: "kahve" and "çorba" end like one, but are what is preferred.
+_TR_DATIVE_RE = re.compile(r"\w{2,}(?:lara|lere|[yğ][ae]|[ıiuü]n[ae])$")
+_TR_PLURAL_DATIVE_RE = re.compile(r"\w{2,}(?:lara|lere)$")
+
+
+def _contents(tokens: Iterable[str]) -> Set[str]:
+    return {c for t in tokens if (c := _content(t))}
+
+
+def _less_preferred(clause: str) -> Set[str]:
+    """
+    Content of B in "prefers A to B", "prefers A over B", "A'yı B'ye tercih eder" and "B'lere A'yı tercih eder".
+
+    B is what the subject wants less, so it must not be read as something the subject wants.
+    """
+    norm = normalize_text(clause)
+    m = _PREFER_OVER_RE.search(norm)
+    if m and not (m.group(2) == "to" and _TAKES_TO_RE.search(m.group(1))):
+        wanted = _contents(_TOKEN_RE.findall(m.group(1)))
+        return _contents(_TOKEN_RE.findall(m.group(3))) - wanted if wanted else set()
+    toks = [t for t in _TOKEN_RE.findall(norm) if t != ","]
+    end = next((i for i, t in enumerate(toks) if t == "tercih"), 0)
+    if end < 2:
+        return set()
+    before = toks[:end]
+    if _TR_DATIVE_RE.match(before[-1]):
+        cut = max((i for i, t in enumerate(before[:-1]) if _TR_ACCUSATIVE_RE.match(t)), default=-1) + 1
+        wanted_toks, other = before[:cut], before[cut:]
+    else:
+        cut = max((i for i, t in enumerate(before[:-1]) if _TR_PLURAL_DATIVE_RE.match(t)), default=-1) + 1
+        wanted_toks, other = before[cut:], before[:cut]
+    wanted = _contents(wanted_toks)
+    return _contents(other) - wanted if wanted else set()
+
+
 def _dispreferred(sentence: str) -> Set[str]:
-    """Content of "rather than X" / "X yerine": mentioned as the alternative the subject does not want."""
+    """Content of "rather than X" / "X yerine" / "prefer Y to X": the alternative the subject does not want."""
     norm = normalize_text(sentence)
     m = _DISPREFERRED_RE.search(norm) or _DISPREFERRED_TR_RE.search(norm)
-    return {c for t in _TOKEN_RE.findall(m.group(1)) if (c := _content(t))} if m else set()
+    return _contents(_TOKEN_RE.findall(m.group(1))) if m else _less_preferred(norm)
+
+
+def _negated_heads(text: str) -> List[Tuple[str, bool]]:
+    """The word that each negation denies, usually the verb, and whether it is a Turkish verb root."""
+    heads: List[Tuple[str, bool]] = []
+    for clause in _HARD_BREAK_RE.split(normalize_text(text)):
+        toks = [t for t in _TOKEN_RE.findall(clause) if t != ","]
+        for i, tok in enumerate(toks):
+            if tok in {"değil", "degil", "yok", "yoktur", "olmayan"}:
+                heads += [(toks[i - 1], False)] if i else []
+            elif tok in NEGATION_TOKENS:
+                head = next((t for t in toks[i + 1 :] if t not in _AUX and t not in GLUE and not t.endswith("ly")), None)
+                if head and tok not in {"asla", "hiç", "hic", "hayır", "hayir", "olmaz"}:
+                    heads.append((head, False))
+            elif len(tok) >= 5 and tok.endswith(TR_NEG_SUFFIXES):
+                root = tok[: -max(len(s) for s in TR_NEG_SUFFIXES if tok.endswith(s))]
+                if len(root) >= 3:
+                    heads.append((root, True))
+                elif i:
+                    heads.append((toks[i - 1], False))
+    return heads
+
+
+def _denies_shared_word(claim: str, sentence: str) -> bool:
+    """
+    False when the denied verb of one text does not occur in the other.
+
+    "does not keep addresses for long" and "I delete addresses after ninety days" share their topic, and only
+    one has a negation, but it denies "keep", about which the other says nothing.
+    """
+    heads = [(h, root, sentence) for h, root in _negated_heads(claim)] + [(h, root, claim) for h, root in _negated_heads(sentence)]
+    if not heads:
+        return True
+    for head, is_root, other in heads:
+        for tok in _TOKEN_RE.findall(normalize_text(other)):
+            if stem(tok) == stem(head) or same_word(tok, head) or (is_root and tok.startswith(head)):
+                return True
+            if _GIVE_RE.match(tok) and _GIVE_RE.match(head):
+                return True
+    return False
 
 
 @dataclass
@@ -182,6 +262,8 @@ def extract_stances(sentence: str, ignore_terms: Iterable[str] = ()) -> List[Sta
                     c = _content(t)
                     if c:
                         (conditions if in_condition else target).add(c)
+            if pol > 0:
+                target = target - _less_preferred(clause) or target
             subject = set() if (is_tr or passive) else {c for t in before if (c := _content(t))}
             out.append(Stance(pol, target - ignore, conditions - ignore, subject - ignore - _FIRST_PERSON))
             prev_end = i + width
@@ -227,6 +309,45 @@ def _words(text: str) -> Set[str]:
 def is_stance_word(tokens: Sequence[str], i: int) -> bool:
     """True when the token at position i is a verb that states a stance ("wants", "rejects", "ister")."""
     return bool(_predicate([normalize_text(t) for t in tokens], i)[0])
+
+
+_PLAIN_VERBS = _BE | _AUX | {"having", "doing", "am"}
+_TR_LIGHT_ROOT_RE = re.compile(r"^(?:e[td]|ol|yap|var|yok|değil|degil)")
+_TR_CONVERB_RE = re.compile(r"\w{2,}[ıiuü]p$")
+_TR_TENSE_RE = re.compile(r"(?:[ıiuü]yor|[aeıiuü]?r|m[ae]z|[dt][ıiuü]|m[ıiuü]ş|[ae]c[ae]k|m[ae]kt[ae])(?:d[ıiuü]r|l[ae]r)?$")
+
+
+def missing_predicate(claim: str, sentences: Iterable[str], language: Optional[str], ignore_terms: Iterable[str] = ()) -> Optional[str]:
+    """
+    Return the claim's verb when none of the sentences uses it, else None.
+
+    "I delete customer addresses" shares every other word with "Sells customer addresses" but does not show it.
+    Stance verbs are compared by direction elsewhere; "is", "has" and "does" say nothing by themselves.
+    """
+    sentences = list(sentences)
+    # "Sells customer addresses" has no word that tells its language; the passage then does.
+    language = language or claim_language(" ".join(sentences)) or "en"
+    tokens = re.findall(r"[^\W_]+(?:'[^\W_]+)?", claim or "")
+    ignore = set(ignore_terms)
+    order = range(len(tokens)) if language == "en" else range(len(tokens) - 1, -1, -1)
+    pos = next((i for i in order if normalize_text(tokens[i]) not in ignore | _PLAIN_VERBS | _FIRST_PERSON), None)
+    if pos is None or len(tokens) < 2 or extract_stances(claim, ignore):
+        return None
+    verb = normalize_text(tokens[pos])
+    if len(verb) < 3 or verb in NEGATION_TOKENS or (language != "en" and _TR_LIGHT_ROOT_RE.match(verb)):
+        return None
+    root = _TR_TENSE_RE.sub("", verb) if language != "en" else verb
+    for sentence in sentences:
+        words = _TOKEN_RE.findall(normalize_text(sentence))
+        for i, tok in enumerate(words):
+            # "artırıp düşürmüyoruz": the negation at the end also covers the verb in "-ıp".
+            if language != "en" and _TR_CONVERB_RE.match(tok) and any(_TR_NEG_RE.search(w) for w in words[i + 1 :]):
+                continue
+            if stem(tok) == stem(verb) or same_word(stem(tok), stem(verb)):
+                return None
+            if language != "en" and tok.startswith(root if len(root) >= 3 else verb):
+                return None
+    return tokens[pos]
 
 
 def use_corpus_words(
@@ -314,11 +435,15 @@ def compare(
     """Compare one atomic claim with one passage sentence: aligned, contradicting, topical or unrelated."""
     c_prof = analyze_stance(claim, ignore_terms=ignore_terms)
     s_prof = analyze_stance(sentence, ignore_terms=ignore_terms)
+    less_wanted = _less_preferred(claim)
+    if less_wanted and c_prof.content - less_wanted:
+        c_prof.content -= less_wanted
+        c_prof.negated -= less_wanted
     if "tr" in (_language(claim), _language(sentence)):
         c_prof.content = _canonical(c_prof.content, s_prof.content)
         c_prof.negated = _canonical(c_prof.negated, s_prof.content)
     if not (c_prof.content & s_prof.content):
-        return "unrelated"
+        return "topical" if less_wanted and _overlap(less_wanted, s_prof.content) >= 0.5 else "unrelated"
     c_stances = extract_stances(claim, ignore_terms)
     rejected_alternative = _dispreferred(sentence)
     if c_stances:
@@ -352,6 +477,8 @@ def compare(
     ):
         return "aligned"  # "never grants trust on goodwill" / "trust is never granted on goodwill"
     if stance_contradicts(c_prof, s_prof, min_shared=min_shared, min_ratio=min_ratio):
+        if c_prof.polarity * s_prof.polarity >= 0 and not c_stances and not extract_stances(sentence, ignore_terms):
+            return "contradicting" if _denies_shared_word(claim, sentence) else "topical"
         return "contradicting"
     if stance_agrees(c_prof, s_prof, min_shared=min_shared, min_ratio=min_ratio):
         return "aligned"
@@ -402,10 +529,13 @@ def verify_claim(claim: str, passages: Sequence[str], ignore_terms: Sequence[str
         return {"claim": claim, "status": LANGUAGE_MISMATCH, "passage_indices": []}
     aligned: List[int] = []
     contradicting: List[int] = []
+    aligned_sentences: List[str] = []
     for idx, passage in enumerate(passages):
         if passage not in usable:
             continue
-        verdicts = [compare(claim, s, ignore_terms) for s in passage_sentences(passage)]
+        sentences = passage_sentences(passage)
+        verdicts = [compare(claim, s, ignore_terms) for s in sentences]
+        aligned_sentences += [s for s, v in zip(sentences, verdicts) if v == "aligned"]
         if "contradicting" in verdicts and "aligned" not in verdicts:
             contradicting.append(idx)
         elif "aligned" in verdicts:
@@ -413,7 +543,9 @@ def verify_claim(claim: str, passages: Sequence[str], ignore_terms: Sequence[str
     if contradicting and not aligned:
         status = CONTRADICTED
     elif aligned:
-        status = PARTIALLY_SUPPORTED if foreign_subject(claim, ignore_terms) or contradicting else SUPPORTED
+        weak = foreign_subject(claim, ignore_terms) or contradicting
+        weak = weak or missing_predicate(claim, aligned_sentences, claim_language(claim), ignore_terms)
+        status = PARTIALLY_SUPPORTED if weak else SUPPORTED
     else:
         status = UNSUPPORTED
     return {"claim": claim, "status": status, "passage_indices": aligned or contradicting}

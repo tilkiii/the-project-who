@@ -4,8 +4,18 @@ Base class for LLM and Embedding Providers in who??.
 
 from __future__ import annotations
 
+import os
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional
+
+
+def provider_timeout(default: float) -> float:
+    """Seconds to wait for one answer: WHO_PROVIDER_TIMEOUT when it is a positive number, else the default."""
+    try:
+        value = float(os.getenv("WHO_PROVIDER_TIMEOUT", "").strip() or 0)
+    except ValueError:
+        value = 0.0
+    return value if value > 0 else default
 
 
 class BaseLLMProvider(ABC):

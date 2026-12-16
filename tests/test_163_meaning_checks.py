@@ -162,7 +162,6 @@ def test_support_needs_a_real_quote_and_a_second_yes(judge):
         [_found(), {"verdict": "unclear"}],
         [_found(), {"verdict": "false"}],
         [_found(), "no json"],
-        [{"verdict": "none", "quote": ""}],
         ["(Offline fallback: the configured provider failed)"],
         ["[1, 2]"],
     ],
@@ -170,6 +169,11 @@ def test_support_needs_a_real_quote_and_a_second_yes(judge):
 def test_anything_less_shows_nothing(judge, replies):
     judge[1].extend(replies)
     assert meaning.judge_claim("Publicly discloses safety incidents", [NEAR_MISS]) is None
+
+
+def test_the_provider_may_say_that_nothing_settles_it(judge):
+    judge[1].append({"verdict": "none", "quote": ""})
+    assert meaning.judge_claim("Publicly discloses safety incidents", [NEAR_MISS]) == {"verdict": "none"}
 
 
 def test_the_word_check_can_veto_the_provider(judge):

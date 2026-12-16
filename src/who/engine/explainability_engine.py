@@ -16,6 +16,7 @@ from who.engine.claim_verifier import (
     decompose,
     foreign_subject,
     is_stance_word,
+    missing_predicate,
     passage_sentences,
     same_word,
     use_corpus_words,
@@ -129,7 +130,18 @@ class ExplainabilityEngine:
             if quotes and self._passages_may_be_sent():
                 name_parts = re.findall(r"[^\W_]+", (self.target_name or "").replace("İ", "i").lower())
                 meaning = judge_claim(original_claim, quotes, name_parts)
-        if meaning:
+        if meaning and meaning["verdict"] == "none":
+            if alignment["status"] == "CONTRADICTED_BY_CORPUS":
+                # The words looked like a conflict, but nothing the subject wrote says the opposite.
+                alignment = {
+                    **alignment,
+                    "status": "TOPICAL_OVERLAP_ONLY",
+                    "contradicting_quotes_count": 0,
+                    "claims": [{"claim": original_claim, "status": "TOPICAL_OVERLAP_ONLY"}],
+                }
+            else:
+                meaning = None
+        elif meaning:
             supports = meaning["verdict"] == "supports"
             if supports and alignment["status"] == "CONTRADICTED_BY_CORPUS":
                 status = "CONTESTED"  # the two checks disagree
@@ -229,7 +241,7 @@ class ExplainabilityEngine:
             "translation_word_choices": alignment.get("word_choices", {}),
             "atomic_claims": alignment.get("claims", []),
             "evidence_check": "meaning" if meaning else "words",
-            "deciding_quote": meaning["quote"] if meaning else None,
+            "deciding_quote": meaning.get("quote") if meaning else None,
             "calibrated_probabilistic_statement": calibrated_claim,
             "confidence_score": confidence_score,
             "confidence_rating_str": f"{int(confidence_score * 100)}%",
@@ -462,6 +474,9 @@ class ExplainabilityEngine:
             # "Partners require audits" is about someone else; "I require audits" does not show it.
             other = foreign_subject(claim, name_parts) - aligned_content
             unverified_details = sorted(other - {stem(d.lower()) for d in unverified_details}) + unverified_details
+            verb = missing_predicate(claim, aligned_sentences, lang, name_parts)
+            if verb and verb not in unverified_details:
+                unverified_details.append(verb)
         if unverified_details:
             status = "PARTIALLY_SUPPORTED"
 

@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 
-from who.providers.base import BaseLLMProvider
+from who.providers.base import BaseLLMProvider, provider_timeout
 from who.utils.logger import get_logger
 
 logger = get_logger("who.providers.openai_compatible")
@@ -73,12 +73,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
 
     def _timeout(self) -> float:
         """Seconds to wait for an answer; a local model may first have to be loaded into memory."""
-        raw = os.getenv("WHO_PROVIDER_TIMEOUT", "").strip()
-        try:
-            value = float(raw) if raw else 0.0
-        except ValueError:
-            value = 0.0
-        return value if value > 0 else (300.0 if self.is_local else 60.0)
+        return provider_timeout(300.0 if self.is_local else 60.0)
 
     def _post(self, endpoint: str, payload: Dict[str, Any], headers: Dict[str, str]) -> Dict[str, Any]:
         """
