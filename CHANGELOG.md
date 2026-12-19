@@ -4,6 +4,18 @@ All notable changes to **`who??` (`the-project-who`)** are documented in this fi
 
 ## [Unreleased]
 
+## [1.6.5] - 2026-12-19
+
+Found with 40 claims that another AI model wrote from the fictional demo person's passages alone, without seeing the code.
+
+### Fixed
+- **Support by words is now checked for meaning too.** "Requires captains to explain a cancelled crossing" shares nearly every word with "Every captain may cancel a crossing without explaining it", so it was `SUPPORTED`. When the AI provider may see the passages, it now reviews word-level support as well. If it shows the opposite, the result is `CONTESTED`. If it finds no passage that states the claim, the result is `PARTIALLY_SUPPORTED`. Offline nothing changes.
+- **Forms of one English word now count as one** ("explain" / "explaining", "cancel" / "cancelled"), as Turkish forms already did.
+- **A true claim was reported as contradicted** when both texts deny something different: "keeps passenger decks camera-free" against "cameras watch the engine room, never the passenger deck". "-free" and "free of" now count as a denial, and two denials of different things are no longer a conflict of words.
+- **Compound claims are checked part by part** ("lets children ride free and refuses to charge tourists more"). Each part needs its own quote. A part that no passage shows makes the claim `PARTIALLY_SUPPORTED`.
+- **The meaning check no longer credits the person with what others proposed** ("they suggested charging tourists more" is not "she suggested it").
+- **A failed meaning check was silent.** When the provider did not answer (for example a used-up daily Gemini quota), `explain` quietly fell back to the word check. The result now says `"evidence_check": "words (meaning check failed)"`, and `who-twin explain` prints a warning.
+
 ## [1.6.4] - 2026-12-16
 
 ### Fixed

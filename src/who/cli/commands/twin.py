@@ -120,6 +120,12 @@ def explain(
         statement=res.get("required_phrasing"),
     )
 
+    if res.get("evidence_check") == "words (meaning check failed)":
+        console.print(
+            "[yellow]The AI provider did not answer (quota or network), so only the words were compared. "
+            "Run it again later for the meaning check.[/yellow]"
+        )
+
     dissonance = res.get("cognitive_dissonance_analysis", {})
     if dissonance.get("has_dissonance_tension"):
         console.print(Panel(

@@ -21,7 +21,7 @@ from who.engine.claim_verifier import (
     same_word,
     use_corpus_words,
 )
-from who.engine.meaning_check import judge_claim
+from who.engine.meaning_check import ProviderFailures, judge_parts
 from who.engine.stance import analyze_stance, stem
 from who.utils.logger import get_logger
 from who.utils.text_cleaner import search_raw_corpus_paragraphs
@@ -124,12 +124,14 @@ class ExplainabilityEngine:
             other = self._assess_claims(other_wording, quotes, dissonance_info, other_alternatives)
             alignment = self._combine_wordings(alignment, other)
 
-        # 7. Words alone do not settle it: compare the meaning, with a verbatim quote as proof.
+        # 7. Words alone do not settle it: compare the meaning, with a verbatim quote as proof. Support by
+        #    words is checked too: "may cancel without explaining" shares every word with "requires an explanation".
         meaning = None
-        if alignment["status"] in _UNDECIDED and not dissonance_info.get("has_dissonance_tension"):
+        failures_before = ProviderFailures.count
+        if alignment["status"] in _UNDECIDED + ("SUPPORTED",) and not dissonance_info.get("has_dissonance_tension"):
             if quotes and self._passages_may_be_sent():
                 name_parts = re.findall(r"[^\W_]+", (self.target_name or "").replace("İ", "i").lower())
-                meaning = judge_claim(original_claim, quotes, name_parts)
+                meaning = judge_parts(original_claim, quotes, name_parts)
         if meaning and meaning["verdict"] == "none":
             if alignment["status"] == "CONTRADICTED_BY_CORPUS":
                 # The words looked like a conflict, but nothing the subject wrote says the opposite.
@@ -139,12 +141,22 @@ class ExplainabilityEngine:
                     "contradicting_quotes_count": 0,
                     "claims": [{"claim": original_claim, "status": "TOPICAL_OVERLAP_ONLY"}],
                 }
+            elif alignment["status"] == "SUPPORTED":
+                # The words match, but the provider finds no passage that says it ("has a captain's diploma" next
+                # to "I look at diplomas last when I hire captains"). Words alone then show only a part.
+                alignment = {
+                    **alignment,
+                    "status": "PARTIALLY_SUPPORTED",
+                    "claims": [{"claim": original_claim, "status": "PARTIALLY_SUPPORTED"}],
+                }
             else:
                 meaning = None
         elif meaning:
             supports = meaning["verdict"] == "supports"
             if supports and alignment["status"] == "CONTRADICTED_BY_CORPUS":
                 status = "CONTESTED"  # the two checks disagree
+            elif not supports and alignment["status"] == "SUPPORTED":
+                status = "CONTESTED"
             elif supports:
                 status = "PARTIALLY_SUPPORTED" if meaning["details"] else "SUPPORTED"
             else:
@@ -155,7 +167,7 @@ class ExplainabilityEngine:
                 "unverified_details": meaning["details"] if status == "PARTIALLY_SUPPORTED" else [],
                 "aligned_quotes_count": int(supports),
                 "contradicting_quotes_count": int(not supports),
-                "relevant_quote_indices": [meaning["index"]],
+                "relevant_quote_indices": meaning.get("indices", [meaning["index"]]),
                 "claims": [{"claim": original_claim, "status": status}],
             }
         if language_mismatch and not translated_claim and alignment["status"] in ("UNSUPPORTED", "TOPICAL_OVERLAP_ONLY"):
@@ -240,7 +252,9 @@ class ExplainabilityEngine:
             "translated_claim": translated_claim,
             "translation_word_choices": alignment.get("word_choices", {}),
             "atomic_claims": alignment.get("claims", []),
-            "evidence_check": "meaning" if meaning else "words",
+            # "words (meaning check failed)": the provider was asked but did not answer (quota, network), so the
+            # result is only what the words show. Repeat later for the meaning check.
+            "evidence_check": "meaning" if meaning else "words" if ProviderFailures.count == failures_before else "words (meaning check failed)",
             "deciding_quote": meaning.get("quote") if meaning else None,
             "calibrated_probabilistic_statement": calibrated_claim,
             "confidence_score": confidence_score,

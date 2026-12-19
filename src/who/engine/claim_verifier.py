@@ -426,6 +426,14 @@ def _language(text: str) -> str:
     return claim_language(text) or "mixed"
 
 
+_FREE_OF_RE = re.compile(r"\b([^\W_]+)-free\b|\bfree of\b", re.IGNORECASE)
+
+
+def _spell_out_negation(text: str) -> str:
+    """ "camera-free decks" and "free of cameras" deny cameras, like "decks without cameras"."""
+    return _FREE_OF_RE.sub(lambda m: f"without {m.group(1)}" if m.group(1) else "without", text)
+
+
 def compare(
     claim: str,
     sentence: str,
@@ -433,15 +441,16 @@ def compare(
     min_ratio: float = 0.34,
 ) -> str:
     """Compare one atomic claim with one passage sentence: aligned, contradicting, topical or unrelated."""
+    claim, sentence = _spell_out_negation(claim), _spell_out_negation(sentence)
     c_prof = analyze_stance(claim, ignore_terms=ignore_terms)
     s_prof = analyze_stance(sentence, ignore_terms=ignore_terms)
     less_wanted = _less_preferred(claim)
     if less_wanted and c_prof.content - less_wanted:
         c_prof.content -= less_wanted
         c_prof.negated -= less_wanted
-    if "tr" in (_language(claim), _language(sentence)):
-        c_prof.content = _canonical(c_prof.content, s_prof.content)
-        c_prof.negated = _canonical(c_prof.negated, s_prof.content)
+    # Forms of one word count as one: "explain" / "explaining", "cancel" / "cancelled", "denetim" / "denetimleri".
+    c_prof.content = _canonical(c_prof.content, s_prof.content)
+    c_prof.negated = _canonical(c_prof.negated, s_prof.content)
     if not (c_prof.content & s_prof.content):
         return "topical" if less_wanted and _overlap(less_wanted, s_prof.content) >= 0.5 else "unrelated"
     c_stances = extract_stances(claim, ignore_terms)
@@ -478,6 +487,10 @@ def compare(
         return "aligned"  # "never grants trust on goodwill" / "trust is never granted on goodwill"
     if stance_contradicts(c_prof, s_prof, min_shared=min_shared, min_ratio=min_ratio):
         if c_prof.polarity * s_prof.polarity >= 0 and not c_stances and not extract_stances(sentence, ignore_terms):
+            if c_prof.negated and s_prof.negated and not c_prof.negated & s_prof.negated:
+                # Each denies something else: "cameras in the engine room, never on the passenger deck" and
+                # "keeps the passenger deck camera-free". Words cannot tell these apart from a real conflict.
+                return "topical"
             return "contradicting" if _denies_shared_word(claim, sentence) else "topical"
         return "contradicting"
     if stance_agrees(c_prof, s_prof, min_shared=min_shared, min_ratio=min_ratio):
