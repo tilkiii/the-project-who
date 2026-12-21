@@ -4,6 +4,13 @@ All notable changes to **`who??` (`the-project-who`)** are documented in this fi
 
 ## [Unreleased]
 
+## [1.6.6] - 2026-12-21
+
+### Fixed
+- **True claims that need two or three passages** ("bakes at night and gives the leftovers away") could not be shown by meaning, because the provider had to find one passage that says everything. It may now cite up to three passages, and every quote must really be in one of them. When two parts of a claim rest on the same sentence, it is shown once.
+- **The second question saw the quote without its passage.** "I never finish one" does not say "a crossword" on its own, so the provider answered "unclear" and a true claim stayed unproven. The confirmation now sees the quoted sentences together with the passages they come from, and still no other passage.
+- **A failed claim embedding was silent.** When the provider could not embed the claim (quota, network), passages were found by words only, and the result did not say so. The result now has `"passage_search": "words (embedding failed)"`, and `who-twin explain` prints a warning.
+
 ## [1.6.5] - 2026-12-19
 
 Found with 40 claims that another AI model wrote from the fictional demo person's passages alone, without seeing the code.

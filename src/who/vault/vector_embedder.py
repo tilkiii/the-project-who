@@ -119,6 +119,7 @@ class VectorEmbedder:
         self.collection = None
         self._client: Any = None
         self.local_chunks: List[Dict[str, Any]] = []
+        self.last_query_embedding_failed = False
         self.index_meta: Dict[str, Any] = {}
         self.last_backend_write_ok: Optional[bool] = None
         self.last_search_status: str = "IDLE"
@@ -529,6 +530,10 @@ class VectorEmbedder:
 
         query_emb, q_space = self._get_query_embedding_and_space(query)
         q_dim = len(query_emb)
+        # The provider could not embed this question (quota, network): the search falls back to words.
+        self.last_query_embedding_failed = (
+            q_space.get("embedding_model") == HASH_MODEL and active_embedding_model() != HASH_MODEL
+        )
 
         # Pre-check recorded index metadata if present (catches both model and dim mismatches)
         if self.index_meta and self.index_meta.get("dimension"):

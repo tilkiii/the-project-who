@@ -90,11 +90,13 @@ class ExplainabilityEngine:
         # 2. Vector search for primary quote verification (with raw_data lexical fallback excluding target name noise)
         #    A translated claim is also searched with the words that the corpus uses for the same thing.
         candidate_quotes: List[tuple] = []
+        embedding_failed = False
         queries = [claim, use_corpus_words(claim, alternatives, own_texts, corpus_lang)[0]]
         if other_wording:
             queries += [other_wording, use_corpus_words(other_wording, other_alternatives, own_texts, other_lang)[0]]
         for query in dict.fromkeys(queries):
             vector_matches = self.vector_store.search_similar(query, top_k=5)
+            embedding_failed = embedding_failed or bool(getattr(self.vector_store, "last_query_embedding_failed", False))
             if not any(m.get("similarity_score", 0.0) >= 0.40 for m in vector_matches) and self.dirs.raw_data_dir.exists():
                 vector_matches = search_raw_corpus_paragraphs(
                     self.dirs.raw_data_dir,
@@ -254,6 +256,10 @@ class ExplainabilityEngine:
             "atomic_claims": alignment.get("claims", []),
             # "words (meaning check failed)": the provider was asked but did not answer (quota, network), so the
             # result is only what the words show. Repeat later for the meaning check.
+            # "words (embedding failed)": the provider could not embed the claim, so passages were found by words.
+            "passage_search": (
+                "words (embedding failed)" if embedding_failed else "words" if active_embedding_model() == HASH_MODEL else "semantic"
+            ),
             "evidence_check": "meaning" if meaning else "words" if ProviderFailures.count == failures_before else "words (meaning check failed)",
             "deciding_quote": meaning.get("quote") if meaning else None,
             "calibrated_probabilistic_statement": calibrated_claim,

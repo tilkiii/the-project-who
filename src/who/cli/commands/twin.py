@@ -120,6 +120,11 @@ def explain(
         statement=res.get("required_phrasing"),
     )
 
+    if res.get("passage_search") == "words (embedding failed)":
+        console.print(
+            "[yellow]The AI provider could not embed the claim (quota or network), so passages were found by "
+            "words only and some may be missing. Run it again later.[/yellow]"
+        )
     if res.get("evidence_check") == "words (meaning check failed)":
         console.print(
             "[yellow]The AI provider did not answer (quota or network), so only the words were compared. "
