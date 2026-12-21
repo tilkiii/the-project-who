@@ -48,12 +48,23 @@ who-twin providers
 who-twin init --yes --provider offline --target "Subject A" --docs-dir ./texts --authorship self
 ```
 
+Step by step, the same is:
+
+```bash
+who-twin harvest     --target "Subject A" --docs-dir ./texts --authorship self
+who-twin learn       --target "Subject A"
+who-twin build-vault --target "Subject A"
+```
+
+`--authorship self` says that the person wrote these texts. Put interviews in a separate folder and harvest them on their own with `--authorship interview`; each answer must start with the person's name and each question with `Interviewer:`. Without `--authorship`, documents are kept as context only.
+
 ## Quick CLI Usage
 
 Once installed, the `who-twin` command (or `python -m who.cli`) is available in your shell. The old `who` command still works for now but is deprecated, because it clashes with the system `who` command on Linux and macOS:
 
-### 1. List Available Profiles
+### 1. Add the Demo Profile and List Profiles
 ```bash
+who-twin demo      # adds the fictional Target X; not needed in a git checkout
 who-twin targets
 ```
 

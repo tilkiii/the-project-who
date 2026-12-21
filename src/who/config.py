@@ -179,6 +179,15 @@ class TargetDirectories(BaseModel):
         return self
 
 
+def _demo_profile_dir() -> Path:
+    """The fictional Target X profile: shipped inside the package, or the original in a source checkout."""
+    packaged = Path(__file__).resolve().parent / "demo_profile" / "target_x"
+    return packaged if packaged.is_dir() else Path(__file__).resolve().parents[2] / "profiles" / "target_x"
+
+
+DEMO_PROFILE_DIR = _demo_profile_dir()
+
+
 def _default_profiles_dir() -> Path:
     """Resolve profiles directory cleanly from PROFILES_DIR, CWD, or editable repo root."""
     env_dir = (os.getenv("PROFILES_DIR") or "").strip()
@@ -400,7 +409,7 @@ def call_llm_vision(
 
 def get_embedding(text: str, model: Optional[str] = None, provider_id: Optional[str] = None) -> List[float]:
     """
-    Generate normalized vector embeddings via the active provider (e.g. Gemini text-embedding-004,
+    Generate normalized vector embeddings via the active provider (e.g. gemini-embedding-001,
     OpenAI text-embedding-3-small) or fallback to hash-based pseudo embedding.
     """
     provider = provider_manager.get_provider(provider_id)

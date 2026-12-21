@@ -23,7 +23,7 @@ from who.cli.commands.harvest import (
     sync_accounts,
 )
 from who.cli.commands.network import network
-from who.cli.commands.setup import init
+from who.cli.commands.setup import demo, init
 from who.cli.commands.system import doctor, mcp, providers, purge, targets
 from who.cli.commands.twin import (
     arena,
@@ -79,6 +79,7 @@ def main_callback(
 
 # Guided setup
 app.command(name="init")(clean_errors(init))
+app.command(name="demo")(clean_errors(demo))
 
 # Register Harvest & OSINT Commands
 app.command(name="harvest")(clean_errors(harvest))

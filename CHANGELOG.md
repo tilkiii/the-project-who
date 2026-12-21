@@ -4,6 +4,26 @@ All notable changes to **`who??` (`the-project-who`)** are documented in this fi
 
 ## [Unreleased]
 
+## [1.6.8] - 2026-12-22
+
+### Added
+
+- **`who-twin demo`** adds the fictional Target X profile to your profiles folder. The demo is now part of the PyPI package, so who?? can be tried without your own texts. An existing `target_x` profile is not changed without `--force`.
+
+### Fixed
+
+- **Texts that are not UTF-8 are read correctly.** Turkish files saved by older Windows programs (cp1254) and UTF-16 files were stored with broken letters, without a warning. who?? now detects the encoding of imported documents, chats and exports and says so when a file was not UTF-8. Harvest such files again to repair a profile.
+- **Two files with the same name no longer overwrite each other** when they are harvested from different folders. This affected documents, scanned images, social texts and above all WhatsApp exports, which are all called `_chat.txt`. Harvesting the same file again still updates it. A hash of the file's location is stored, never the location itself.
+- **`revoke-source --file-name`** asks for the exact source when several were imported from files with the same name, instead of removing all of them.
+- **The harvest command in the README quick start works.** It lacked `--authorship`, so the next step ended with an empty profile.
+
+### Changed
+
+- **New default models.** Gemini: `gemini-3.5-flash-lite`, because Google offers the 2.5 models only to projects that already used them. OpenAI: `gpt-6-luna`, because `gpt-4o-mini` closes on 2027-01-14. OpenRouter: `google/gemini-3.5-flash-lite`. `GEMINI_MODEL`, `OPENAI_MODEL` and `OPENROUTER_MODEL` still choose another one. The embedding models are the same, so no index has to be rebuilt.
+- A Gemini model that a key cannot use is tried once per run, not before every answer, and who?? says which model it uses instead.
+- An answer that Gemini cut off at the output limit counts as a failed call and is not shown as an answer.
+- The question about who wrote the texts is in English like the rest of the command line.
+
 ## [1.6.7] - 2026-12-22
 
 ### Fixed

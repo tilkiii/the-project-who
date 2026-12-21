@@ -23,6 +23,7 @@ import httpx
 
 from who.config import call_llm_vision
 from who.harvest.ocr_processor import OCRProcessor
+from who.utils.local_files import raw_file_for, read_local_text, source_origin
 from who.utils.logger import get_logger
 from who.utils.text_cleaner import clean_text, redact_pii, sanitize_slug
 
@@ -385,7 +386,7 @@ class SocialContextIngestor:
         playlist_title = path.stem.replace("_", " ").strip()
 
         if suffix == ".csv":
-            raw_csv = path.read_text(encoding="utf-8-sig", errors="replace")
+            raw_csv = read_local_text(path)[0]
             reader = csv.DictReader(io.StringIO(raw_csv))
             for row in reader:
                 norm = {str(k).strip().lower(): str(v).strip() for k, v in row.items() if k is not None and v is not None}
@@ -413,7 +414,7 @@ class SocialContextIngestor:
                 if title or artist:
                     tracks.append({"artist": artist, "title": title, "genre": genre})
         elif suffix == ".json":
-            data = json.loads(path.read_text(encoding="utf-8-sig", errors="replace"))
+            data = json.loads(read_local_text(path)[0])
             raw_items: List[Any] = []
             if isinstance(data, dict):
                 playlist_title = str(data.get("name") or data.get("playlist_name") or playlist_title)
@@ -463,7 +464,7 @@ class SocialContextIngestor:
                 if title or artist:
                     tracks.append({"artist": artist, "title": title, "genre": genre})
         else:
-            raw_txt = path.read_text(encoding="utf-8-sig", errors="replace")
+            raw_txt = read_local_text(path)[0]
             for raw_line in raw_txt.splitlines():
                 stripped = raw_line.strip()
                 if stripped.lower().startswith(("# playlist:", "playlist:")):
@@ -563,14 +564,14 @@ class SocialContextIngestor:
         plat = self._infer_platform(effective_key, platform)
         if path.suffix.lower() == ".json":
             try:
-                parsed = json.loads(path.read_text(encoding="utf-8-sig", errors="replace"))
+                parsed = json.loads(read_local_text(path)[0])
                 extracted = self._extract_json_social_posts(parsed, target_name=self.target_name)
                 raw_content = "\n\n".join(extracted)
             except Exception as exc:
                 logger.warning(f"Failed parsing JSON social export {path.name}: {exc}")
                 raw_content = ""
         else:
-            raw_content = path.read_text(encoding="utf-8-sig", errors="replace")
+            raw_content = read_local_text(path)[0]
 
         cleaned = redact_pii(clean_text(raw_content))
         if not cleaned:
@@ -586,11 +587,14 @@ class SocialContextIngestor:
         self.dirs.raw_data_dir.mkdir(parents=True, exist_ok=True)
         h = hashlib.md5(effective_key.encode("utf-8")).hexdigest()[:10]
         safe_stem = sanitize_slug(path.stem)[:40] or "post"
-        out_path = Path(self.dirs.raw_data_dir) / f"social_{h}_{safe_stem}.md"
+        out_path = raw_file_for(
+            Path(self.dirs.raw_data_dir), f"social_{h}_{safe_stem}.md", source_origin(path), cleaned
+        )
         out_path.write_text(
             (
                 f"---\n"
                 f"file_name: {effective_key}\n"
+                f"source_origin: {source_origin(path)}\n"
                 f"platform: {plat}\n"
                 f"source_type: social_public_text\n"
                 f"visibility: public_persona\n"
@@ -776,7 +780,7 @@ class SocialContextIngestor:
                     results.append(self.ingest_social_screenshot(fpath, source_key=rel_key))
                 elif ext == ".json":
                     try:
-                        parsed = json.loads(fpath.read_text(encoding="utf-8-sig", errors="replace"))
+                        parsed = json.loads(read_local_text(fpath, quiet=True)[0])
                     except Exception:
                         parsed = None
                     if self._looks_like_spotify_json(parsed) or any(k in rel_key.lower() for k in ("spotify", "playlist")):
@@ -784,7 +788,7 @@ class SocialContextIngestor:
                     else:
                         results.append(self.ingest_social_text_file(fpath, source_key=rel_key))
                 elif ext in text_exts:
-                    raw = fpath.read_text(encoding="utf-8-sig", errors="replace")
+                    raw = read_local_text(fpath, quiet=True)[0]
                     has_playlist_header = any(
                         re.match(r"^(?:#\s*)?playlist\s*:", ln.strip(), re.IGNORECASE)
                         for ln in raw.splitlines()

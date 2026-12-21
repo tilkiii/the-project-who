@@ -13,6 +13,7 @@ import sys
 import tarfile
 import tempfile
 import venv
+import zipfile
 from pathlib import Path
 
 ALLOWED_PROFILE_FILES = {
@@ -59,6 +60,16 @@ def sdist_problems(names: list[str]) -> list[str]:
     return problems
 
 
+def wheel_problems(names: list[str]) -> list[str]:
+    """The wheel holds the whole demo profile and no other one."""
+    prefix = "who/demo_profile/"
+    wanted = {f.replace("profiles/", prefix, 1) for f in ALLOWED_PROFILE_FILES if "target_x" in f}
+    found = {n for n in names if n.startswith(prefix) and not n.endswith("/")}
+    return [f"missing in the wheel: {n}" for n in sorted(wanted - found)] + [
+        f"unexpected file in the wheel: {n}" for n in sorted(found - wanted)
+    ]
+
+
 def use_wheel(wheel: Path, work: Path) -> list[str]:
     """Install the wheel into a new environment, build a small profile and ask about it."""
     env = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY") and k != "PYTHONPATH"}
@@ -88,6 +99,10 @@ def use_wheel(wheel: Path, work: Path) -> list[str]:
         run(who_twin, "learn", "--target", PERSON)
         run(who_twin, "build-vault", "--target", PERSON)
         out = run(python, "-c", EXPLAIN, json.dumps([PERSON, list(EXPECTED)]))
+        run(who_twin, "demo")
+        demo = run(who_twin, "explain", "--target", "Target X", "--claim", "Prioritizes empirical verification")
+        if "SUPPORTED" not in demo or "UNSUPPORTED" in demo:
+            problems.append(f"explain on the demo profile does not find support:\n{demo}")
     except RuntimeError as exc:
         return [*problems, str(exc)]
     got = json.loads(next(line for line in out.splitlines() if line.startswith("RESULT "))[len("RESULT "):])
@@ -107,6 +122,8 @@ def main(argv: list[str] | None = None) -> int:
     else:
         with tarfile.open(sdists[0], "r:gz") as tf:
             problems = sdist_problems(tf.getnames())
+        with zipfile.ZipFile(wheels[0]) as zf:
+            problems += wheel_problems(zf.namelist())
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             problems += use_wheel(wheels[0], Path(tmp))
     for p in problems:

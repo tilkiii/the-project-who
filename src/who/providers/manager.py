@@ -38,10 +38,10 @@ class ProviderManager:
         self.register(
             OpenAICompatibleProvider(
                 provider_id="openai",
-                display_name="OpenAI (GPT-4o / GPT-4o-mini)",
+                display_name="OpenAI (GPT)",
                 env_keys=["OPENAI_API_KEY"],
                 base_url="https://api.openai.com/v1",
-                default_model="gpt-4o-mini",
+                default_model="gpt-6-luna",
                 default_embedding_model="text-embedding-3-small",
             )
         )
@@ -77,7 +77,7 @@ class ProviderManager:
                 display_name="OpenRouter (Multi-model Gateway)",
                 env_keys=["OPENROUTER_API_KEY"],
                 base_url="https://openrouter.ai/api/v1",
-                default_model="google/gemini-2.5-flash",
+                default_model="google/gemini-3.5-flash-lite",
                 default_embedding_model="",
                 extra_headers={"HTTP-Referer": "https://github.com/tilkiii/the-project-who", "X-Title": "who??"},
             )

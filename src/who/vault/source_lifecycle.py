@@ -554,6 +554,15 @@ class SourceLifecycleManager:
             self._save_manifest_payload(payload)
         return sources
 
+    def _raw_files_imported_as(self, file_name: str) -> List[str]:
+        """raw_data/ files whose source file had this name; several folders can hold a file with the same name."""
+        found = []
+        for path in sorted(Path(self.dirs.raw_data_dir).glob("*.md")):
+            meta, _, _ = parse_yaml_frontmatter_and_body(path.read_text(encoding="utf-8", errors="replace"))
+            if meta.get("file_name") == file_name:
+                found.append(path.name)
+        return found
+
     def list_sources(self, include_revoked: bool = False) -> List[Dict[str, Any]]:
         """Sync manifest with disk and return active (or all) manifest entries."""
         entries = self.sync_manifest_with_disk()
@@ -649,6 +658,13 @@ class SourceLifecycleManager:
 
         raw_dir = Path(self.dirs.raw_data_dir)
         if raw_dir.exists():
+            if sel_fname and not raw_paths_to_delete:
+                same_name = self._raw_files_imported_as(sel_fname)
+                if len(same_name) > 1:
+                    raise ValueError(
+                        f"{len(same_name)} sources were imported from a file named '{sel_fname}': {', '.join(same_name)}. "
+                        "Give one of these names, or its source id from `who-twin sources`."
+                    )
             for df in sorted(list(raw_dir.glob("*.md")) + list(raw_dir.glob("*.txt")), key=lambda p: p.name):
                 safe_df = self._resolve_contained_raw_path(df.name)
                 try:

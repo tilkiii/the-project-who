@@ -98,12 +98,12 @@ def harvest(
         and os.getenv("WHO_NON_INTERACTIVE", "").strip() != "1"
     ):
         console.print(
-            "[yellow]Yüklenen belge/URL'lerin yazarı kim?[/yellow] "
-            "[1] Tamamı hedefin kendi yazısı (`self`)  "
-            "[2] Röportaj/Diyalog (`interview`)  "
-            "[3] Başkasının yazısı / Karışık — sadece bağlam olarak tut (`unknown`) [varsayılan: 3]"
+            f"[yellow]Who wrote these texts?[/yellow] "
+            f"(1) {target} wrote all of them (self)  "
+            f"(2) interviews with {target} (interview)  "
+            "(3) someone else, or mixed: keep as context only (unknown)"
         )
-        choice = typer.prompt("Seçiminiz [1/2/3]", default="3", show_default=False).strip()
+        choice = typer.prompt("Choice (1/2/3)", default="3").strip()
         if choice == "1":
             authorship_mode = "self"
         elif choice == "2":

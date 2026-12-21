@@ -4,7 +4,7 @@
 
 You give it articles, transcripts, captions, documents or chat exports. It builds a local profile, and you can ask questions about the person, check a claim against the corpus, chat with the twin, or simulate a reaction to a scenario, each with the sources it relied on.
 
-**What it is not:** it is not a mind reader, a clinical assessment, or a surveillance tool. It only knows what is in the texts you give it. Its outputs are probabilistic summaries of those texts, not predictions about a real person, and several scores (for example the offline simulation and the Arena agreement metrics) are hand-tuned heuristics.
+**What it is not:** it is not a mind reader, a clinical assessment, or a surveillance tool. It analyses a person's character from their own texts and from cognitive-science literature, and predicts how they would respond. Every prediction is grounded in their own words, but none is certain. It only knows what is in the texts you give it, and several scores (for example the offline simulation and the Arena agreement metrics) are hand-tuned heuristics.
 
 ---
 

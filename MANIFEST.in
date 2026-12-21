@@ -1,4 +1,5 @@
 include README.md CHANGELOG.md LICENSE pyproject.toml requirements.txt requirements-ml.txt CODE_OF_CONDUCT.md CONTRIBUTING.md SECURITY.md
+include setup.py
 include tests/conftest.py
 recursive-include tests *.py
 recursive-include benchmarks *.py *.json *.jsonl

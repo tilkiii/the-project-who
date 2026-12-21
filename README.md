@@ -67,7 +67,7 @@ cd the-project-who
 pip install -e .
 ```
 
-Installing from source includes the Target X demo profile. `pip install the-project-who` also works, but starts with an empty `profiles/` folder.
+Installing from source includes the Target X demo profile. `pip install the-project-who` also works; run `who-twin demo` once to add the demo profile to your `profiles/` folder.
 
 This installs the `who-twin` command. If it is not found on your `PATH` (common on Windows), `python -m who.cli` does the same thing.
 
@@ -115,7 +115,8 @@ A few practical notes:
 who-twin doctor
 who-twin targets
 
-# Try the demo profile
+# Try the demo profile (the first line is only needed after pip install the-project-who)
+who-twin demo
 who-twin explain  --target "Target X" --claim "Prioritizes empirical verification"
 who-twin ask      --target "Target X" --prompt "What does this person require before trusting a proposal?"
 who-twin chat     --target "Target X"
@@ -125,11 +126,13 @@ who-twin simulate --target "Target X" --scenario "A partner wants to change the 
 who-twin init
 
 # Or step by step, from documents you have the right to use
-who-twin harvest     --target "Subject A" --docs-dir ./texts
+who-twin harvest     --target "Subject A" --docs-dir ./texts --authorship self
 who-twin learn       --target "Subject A"
 who-twin build-vault --target "Subject A"
 who-twin evaluate-profile --target "Subject A"
 ```
+
+**Tell it who wrote the texts.** who?? does not guess: without `--authorship`, documents are kept as context only and no profile can be built from them. Use `self` for the person's own texts. Put interviews in a separate folder and harvest them on their own with `--authorship interview`; each answer must start with the person's name and each question with `Interviewer:`. Texts by others about the person are `third_party`, which keeps them as context.
 
 **After switching AI providers,** run `who-twin reindex --target "Subject A"`. A search index only works with the embedding model that built it. Until you rebuild it, the tool says so and uses simple word search, which can miss passages that say the same thing in other words. `who-twin targets` shows which profiles need it. With a cloud provider this sends the person's own passages to that provider.
 
@@ -202,7 +205,7 @@ Each source keeps its provenance. In dialogues, the subject's lines are kept apa
 
 - **Only as good as the texts.** A short or one-sided corpus gives a thin, one-sided twin. Public texts show a public persona.
 - **Not clinical.** The scores are lexical and statistical indicators from text. They are not psychological diagnoses.
-- **Not predictions.** Simulations describe what the person's own texts support, not what they will do.
+- **Predictions, not certainties.** Answers and simulations predict how the person would respond, based on their own words and the literature. The real person may act differently.
 - **Use texts you have the right to use:** public material, research corpora, your own writing, or data from people who agreed to it. Do not use `who??` for covert monitoring or to profile private individuals without consent. See [SECURITY.md](SECURITY.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
 ## Documentation

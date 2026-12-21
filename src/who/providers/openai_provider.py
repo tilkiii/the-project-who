@@ -107,10 +107,17 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                     continue
                 raise RuntimeError(self._error_message(resp.status_code, detail, str(payload.get("model", ""))))
 
+    def _reasoning(self, model: str) -> Dict[str, Any]:
+        """gpt-6-luna reasons by default, which is slow and uses up the token limit; no other service gets the field."""
+        return {"reasoning_effort": "none"} if self.provider_id == "openai" and model.startswith("gpt-6-luna") else {}
+
     @staticmethod
     def _adapt_payload(payload: Dict[str, Any], detail: str) -> bool:
         """Adjust parameters the model says it does not support; False when there is nothing to adjust."""
         low = detail.lower()
+        if "reasoning_effort" in low and "temperature" not in low and "reasoning_effort" in payload:
+            payload.pop("reasoning_effort")
+            return True
         if "max_completion_tokens" in low and "max_tokens" in payload:
             payload["max_completion_tokens"] = payload.pop("max_tokens")
             return True
@@ -208,6 +215,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             "messages": messages,
             "temperature": temperature,
             "max_tokens": max_tokens,
+            **self._reasoning(target_model),
         }
 
         data = self._post(endpoint, payload, headers)
@@ -262,6 +270,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             "messages": messages,
             "temperature": temperature,
             "max_tokens": max_tokens,
+            **self._reasoning(target_model),
         }
 
         data = self._post(endpoint, payload, headers)

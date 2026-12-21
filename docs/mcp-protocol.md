@@ -40,7 +40,7 @@ from who.mcp_server import MCPServer, get_tool_schemas
 mcp = MCPServer()
 client = Anthropic()
 resp = client.messages.create(
-    model="claude-3-5-haiku-20241022",
+    model="claude-haiku-5-5",
     max_tokens=512,
     tools=get_tool_schemas("anthropic"),
     messages=[{"role": "user", "content": "Get Target X's cognitive profile and key operational rules."}],
@@ -61,7 +61,7 @@ from who.mcp_server import MCPServer, get_tool_schemas
 mcp = MCPServer()
 client = OpenAI()
 resp = client.chat.completions.create(
-    model="gpt-4o-mini",
+    model="gpt-6-luna",
     tools=get_tool_schemas("openai"),
     messages=[{"role": "user", "content": "Ask Target X's digital twin how they evaluate empirical claims."}],
 )

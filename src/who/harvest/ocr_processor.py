@@ -9,6 +9,7 @@ import hashlib
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from who.utils.local_files import raw_file_for, source_origin
 from who.utils.logger import get_logger
 from who.utils.provenance import normalize_authorship_mode
 from who.utils.text_cleaner import clean_text
@@ -153,14 +154,15 @@ class OCRProcessor:
             return
         self.output_dir.mkdir(parents=True, exist_ok=True)
         h = hashlib.md5(identifier.encode()).hexdigest()[:10]
-        safe_name = f"ocr_{h}_{Path(identifier).stem}.md"
-        out_path = self.output_dir / safe_name
+        origin = source_origin(record["source_path"])
+        out_path = raw_file_for(self.output_dir, f"ocr_{h}_{Path(identifier).stem}.md", origin, record.get("content", ""))
         conf_val = record.get("mean_confidence")
         conf_str = "null" if conf_val is None else str(conf_val)
         with open(out_path, "w", encoding="utf-8") as f:
             f.write(
                 f"---\nwho_provenance: trusted_v1\n"
                 f"image_name: {record.get('image_name')}\n"
+                f"source_origin: {origin}\n"
                 f"confidence: {conf_str}\n"
                 f"source_type: {record.get('source_type')}\n"
                 f"authorship_mode: {record.get('authorship_mode', 'unknown')}\n"

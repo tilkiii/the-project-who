@@ -12,6 +12,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from who.utils.local_files import raw_file_for, read_local_text, source_origin
 from who.utils.logger import get_logger
 from who.utils.text_cleaner import redact_pii
 
@@ -85,8 +86,7 @@ class DialogueHarvester:
     def parse_whatsapp(self, file_path: Path | str) -> List[Dict[str, Any]]:
         """Parse WhatsApp chat export (.txt)."""
         path = Path(file_path)
-        with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
-            lines = f.readlines()
+        lines = read_local_text(path)[0].splitlines()
 
         # Regex patterns for WhatsApp:
         # [DD/MM/YYYY, HH:MM:SS] Name: message
@@ -118,13 +118,12 @@ class DialogueHarvester:
                 # Multi-line message continuation
                 turns[-1]["text"] += "\n" + line_str
 
-        return self._build_pairs_and_save(turns, path.stem, "whatsapp")
+        return self._build_pairs_and_save(turns, path, "whatsapp")
 
     def parse_telegram(self, file_path: Path | str) -> List[Dict[str, Any]]:
         """Parse Telegram chat history exported as JSON."""
         path = Path(file_path)
-        with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
-            data = json.load(f)
+        data = json.loads(read_local_text(path)[0])
 
         messages = data.get("messages", [])
         turns: List[Dict[str, str]] = []
@@ -153,13 +152,12 @@ class DialogueHarvester:
                     "text": text.strip(),
                 })
 
-        return self._build_pairs_and_save(turns, path.stem, "telegram")
+        return self._build_pairs_and_save(turns, path, "telegram")
 
     def parse_vtt(self, file_path: Path | str) -> List[Dict[str, Any]]:
         """Parse Zoom, Teams, or WebVTT transcript (.vtt or .txt)."""
         path = Path(file_path)
-        with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
-            content = f.read()
+        content = read_local_text(path)[0]
 
         # WebVTT timestamp pattern: 00:00:00.000 --> 00:00:04.000
         # Line format: Speaker: text
@@ -178,13 +176,12 @@ class DialogueHarvester:
                 elif turns:
                     turns[-1]["text"] += " " + ln
 
-        return self._build_pairs_and_save(turns, path.stem, "zoom_teams_vtt")
+        return self._build_pairs_and_save(turns, path, "zoom_teams_vtt")
 
     def parse_email_thread(self, file_path: Path | str) -> List[Dict[str, Any]]:
         """Parse email thread text files."""
         path = Path(file_path)
-        with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
-            content = f.read()
+        content = read_local_text(path)[0]
 
         # Split emails on "From:" lines
         email_blocks = re.split(r"(?m)^From:\s*", content)
@@ -215,7 +212,7 @@ class DialogueHarvester:
             if text:
                 turns.append({"timestamp": "", "speaker": speaker, "text": text})
 
-        return self._build_pairs_and_save(turns, path.stem, "email_thread")
+        return self._build_pairs_and_save(turns, path, "email_thread")
 
     def parse_file(self, file_path: Path | str) -> List[Dict[str, Any]]:
         """Auto-detect format and parse dialogue logs."""
@@ -227,8 +224,7 @@ class DialogueHarvester:
             return self.parse_vtt(path)
         else:
             # Check content preview
-            with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
-                head = f.read(800)
+            head = read_local_text(path, quiet=True)[0][:800]
             if "WEBVTT" in head:
                 return self.parse_vtt(path)
             elif re.search(r"(?m)^From:\s*", head) and re.search(r"(?m)^(?:Subject|To|Date|Sent):\s*", head):
@@ -237,12 +233,14 @@ class DialogueHarvester:
                 return self.parse_whatsapp(path)
 
     def _build_pairs_and_save(
-        self, turns: List[Dict[str, str]], stem: str, source_type: str
+        self, turns: List[Dict[str, str]], path: Path, source_type: str
     ) -> List[Dict[str, Any]]:
         """Convert turns into context-response pairs and diarized markdown."""
+        stem = path.stem
+        origin = source_origin(path)
         pairs: List[Dict[str, Any]] = []
         diarized_markdown_lines: List[str] = [
-            f"---\nwho_provenance: trusted_v1\nsource_type: {source_type}\nvisibility: private_dialogue\n---\n\n# Diarized Dialogue: {stem} ({source_type})\n"
+            f"---\nwho_provenance: trusted_v1\nsource_origin: {origin}\nsource_type: {source_type}\nvisibility: private_dialogue\n---\n\n# Diarized Dialogue: {stem} ({source_type})\n"
         ]
 
         for i in range(len(turns)):
@@ -276,12 +274,12 @@ class DialogueHarvester:
         if self.output_dir:
             self.output_dir.mkdir(parents=True, exist_ok=True)
             # 1. Save diarized markdown
-            md_path = self.output_dir / f"dialogue_{stem}.md"
-            with open(md_path, "w", encoding="utf-8") as f:
-                f.write("\n".join(diarized_markdown_lines))
+            markdown = "\n".join(diarized_markdown_lines)
+            md_path = raw_file_for(self.output_dir, f"dialogue_{stem}.md", origin, markdown)
+            md_path.write_text(markdown, encoding="utf-8")
 
             # 2. Save dialogue pairs JSON
-            pairs_path = self.output_dir / f"dialogue_pairs_{stem}.json"
+            pairs_path = self.output_dir / f"dialogue_pairs_{md_path.stem[len('dialogue_'):]}.json"
             with open(pairs_path, "w", encoding="utf-8") as f:
                 json.dump(pairs, f, indent=2, ensure_ascii=False)
 

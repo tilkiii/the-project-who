@@ -29,6 +29,7 @@ from bs4 import BeautifulSoup
 
 from who.harvest.social_context_ingestor import SocialContextIngestor
 from who.utils.entity_validator import is_strict_entity_match
+from who.utils.local_files import read_local_text
 from who.utils.logger import get_logger
 from who.utils.provenance import (
     extract_target_primary_passages,
@@ -1224,7 +1225,7 @@ class SpotifyAdapter:
         if not path.exists() or not path.is_file():
             raise FileNotFoundError(f"Spotify streaming history file not found: {path}")
 
-        data = json.loads(path.read_text(encoding="utf-8-sig", errors="replace"))
+        data = json.loads(read_local_text(path)[0])
         if not isinstance(data, list):
             return None
 
@@ -1302,7 +1303,7 @@ class SpotifyAdapter:
 
         if path.suffix.lower() == ".json":
             try:
-                parsed = json.loads(path.read_text(encoding="utf-8-sig", errors="replace"))
+                parsed = json.loads(read_local_text(path)[0])
             except Exception:
                 parsed = None
             if self.is_streaming_history_data(parsed, path.name):
@@ -1415,7 +1416,7 @@ class SocialMediaAdapter:
     ) -> List[Dict[str, Any]]:
         """Parse X / Twitter official archive `tweets.js` (`window.YTD.tweets.part0 = [...]`) or JSON."""
         path = Path(file_path)
-        raw = path.read_text(encoding="utf-8-sig", errors="replace").strip()
+        raw = read_local_text(path)[0].strip()
         stripped = re.sub(r"^\s*window\.YTD\.[A-Za-z0-9_.]+\s*=\s*", "", raw, count=1).strip().rstrip(";")
         data = json.loads(stripped)
         if not isinstance(data, list):
@@ -1457,7 +1458,7 @@ class SocialMediaAdapter:
     ) -> List[Dict[str, Any]]:
         """Parse Meta/Instagram export JSON (`posts_1.json` / `content/posts_1.json`)."""
         path = Path(file_path)
-        data = json.loads(path.read_text(encoding="utf-8-sig", errors="replace"))
+        data = json.loads(read_local_text(path)[0])
         items: List[Any] = []
         if isinstance(data, list):
             items = data
@@ -1525,7 +1526,7 @@ class SocialMediaAdapter:
     ) -> List[Dict[str, Any]]:
         """Parse LinkedIn official `Shares.csv` (`Date`, `ShareCommentary`)."""
         path = Path(file_path)
-        raw_csv = path.read_text(encoding="utf-8-sig", errors="replace")
+        raw_csv = read_local_text(path)[0]
         reader = csv.DictReader(io.StringIO(raw_csv))
         posts: List[str] = []
         for row in reader:
@@ -1577,7 +1578,7 @@ class SocialMediaAdapter:
     ) -> List[Dict[str, Any]]:
         """Parse TikTok official `user_data.json` (`Video` / `Post` -> `Videos` / `VideoList` `Desc` + `Date`)."""
         path = Path(file_path)
-        data = json.loads(path.read_text(encoding="utf-8-sig", errors="replace"))
+        data = json.loads(read_local_text(path)[0])
         video_items: List[Dict[str, Any]] = []
         if isinstance(data, dict):
             for top_key in ("Video", "Post", "Activity"):
@@ -1736,7 +1737,7 @@ class SocialMediaAdapter:
         path = Path(file_path)
         posts: List[str] = []
         if path.suffix.lower() == ".csv":
-            raw_csv = path.read_text(encoding="utf-8-sig", errors="replace")
+            raw_csv = read_local_text(path)[0]
             for row in csv.DictReader(io.StringIO(raw_csv)):
                 norm = {str(k).strip().lower(): str(v).strip() for k, v in row.items() if k is not None and v is not None}
                 title = norm.get("title") or ""
@@ -1749,7 +1750,7 @@ class SocialMediaAdapter:
                 dt_str = norm.get("date") or norm.get("created_utc") or ""
                 posts.append(f"[{dt_str}] {combined}" if dt_str else combined)
         else:
-            payload = json.loads(path.read_text(encoding="utf-8-sig", errors="replace"))
+            payload = json.loads(read_local_text(path)[0])
             posts = cls._parse_reddit_json_payload(payload, max_items=500)
 
         return cls._save_social_posts(
@@ -1795,7 +1796,7 @@ class SocialMediaAdapter:
             return cls.ingest_reddit_export(path, target_name, raw_data_dir, account_id=account_id, authorship=authorship)
 
         if path.suffix.lower() == ".json":
-            data = json.loads(path.read_text(encoding="utf-8-sig", errors="replace"))
+            data = json.loads(read_local_text(path)[0])
             if isinstance(data, dict) and any(k in data for k in ("Video", "Post")):
                 return cls.ingest_tiktok_export(path, target_name, raw_data_dir, account_id=account_id, authorship=authorship)
             if isinstance(data, dict) and isinstance(data.get("data"), dict) and "children" in data["data"]:
@@ -1818,7 +1819,7 @@ class SocialMediaAdapter:
                 authorship=authorship,
             )
 
-        raw_txt = path.read_text(encoding="utf-8-sig", errors="replace")
+        raw_txt = read_local_text(path)[0]
         return cls._save_social_posts(
             posts=[raw_txt],
             platform=plat_low if plat_low != "auto" else "other_social",
@@ -2034,7 +2035,7 @@ class MultiPlatformAdapterHub:
         if ext in (".vtt", ".srt", ".json3") or (
             plat_low in ("youtube", "yt") and ext in (".vtt", ".srt", ".json3", ".txt")
         ):
-            raw_cap = fpath.read_text(encoding="utf-8-sig", errors="replace")
+            raw_cap = read_local_text(fpath)[0]
             m_bracket = re.search(r"\[([A-Za-z0-9_-]{6,20})\]", fpath.stem)
             vid = m_bracket.group(1) if m_bracket else sanitize_slug(fpath.stem.split(".")[0])[:24]
             rec = self.youtube_adapter.ingest_youtube_transcript(
@@ -2083,7 +2084,7 @@ class MultiPlatformAdapterHub:
             return [sp_rec] if sp_rec else []
 
         if ext == ".csv":
-            header_line = fpath.read_text(encoding="utf-8-sig", errors="replace").splitlines()[:1]
+            header_line = read_local_text(fpath, quiet=True)[0].splitlines()[:1]
             hdr_low = (header_line[0] if header_line else "").lower()
             if "sharecommentary" in hdr_low:
                 return self.social_adapter.ingest_linkedin_export(
@@ -2098,7 +2099,7 @@ class MultiPlatformAdapterHub:
 
         if ext == ".json":
             try:
-                parsed = json.loads(fpath.read_text(encoding="utf-8-sig", errors="replace"))
+                parsed = json.loads(read_local_text(fpath, quiet=True)[0])
             except Exception:
                 return []
             if self.spotify_adapter.is_streaming_history_data(parsed, fpath.name) or SocialContextIngestor._looks_like_spotify_json(parsed):

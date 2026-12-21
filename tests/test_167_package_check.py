@@ -43,3 +43,16 @@ def test_the_release_waits_only_for_workflows_that_run_on_every_push():
         triggers = (WORKFLOWS / name).read_text(encoding="utf-8").split("\njobs:")[0]
         assert re.search(r"push:\s+branches: \[main\]", triggers), name
         assert "paths" not in triggers, name
+
+
+def test_the_wheel_gets_exactly_the_demo_files(check):
+    """setup.py copies the demo into the wheel; its list, the sdist list and the files in git must agree."""
+    listed = set(re.findall(r'^    "(.+)",$', (ROOT / "setup.py").read_text(encoding="utf-8"), re.M))
+    assert {f"profiles/target_x/{f}" for f in listed} == {f for f in check.ALLOWED_PROFILE_FILES if "target_x" in f}
+    assert all((ROOT / "profiles" / "target_x" / f).is_file() for f in listed)
+    wheel = [f"who/demo_profile/target_x/{f}" for f in listed]
+    assert check.wheel_problems(wheel) == []
+    assert check.wheel_problems(wheel[1:] + ["who/demo_profile/real_person/a.md"]) == [
+        f"missing in the wheel: {wheel[0]}",
+        "unexpected file in the wheel: who/demo_profile/real_person/a.md",
+    ]

@@ -9,6 +9,7 @@ import hashlib
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from who.utils.local_files import raw_file_for, read_local_text, source_origin
 from who.utils.logger import get_logger
 from who.utils.provenance import (
     format_provenance_markdown,
@@ -62,10 +63,7 @@ class DocumentIngestor:
 
         # 2. Native fallbacks by file type
         if not content_markdown:
-            if doc_type in (".txt", ".md", ".csv", ".json"):
-                with open(path, "r", encoding="utf-8", errors="replace") as f:
-                    content_markdown = f.read()
-            elif doc_type in (".html", ".htm"):
+            if doc_type in (".html", ".htm"):
                 content_markdown = self._parse_html_fallback(path)
             elif doc_type == ".docx":
                 content_markdown = self._parse_docx_fallback(path)
@@ -74,8 +72,7 @@ class DocumentIngestor:
             elif doc_type == ".pptx":
                 content_markdown = self._parse_pptx_fallback(path)
             else:
-                with open(path, "r", encoding="utf-8", errors="replace") as f:
-                    content_markdown = f.read()
+                content_markdown = read_local_text(path)[0]
 
         clean_md = clean_text(content_markdown) if content_markdown.strip() else ""
         eff_target = target_name if target_name is not None else self.target_name
@@ -181,7 +178,7 @@ class DocumentIngestor:
         """Fallback HTML parser stripping scripts/styles/navigation and keeping readable text."""
         try:
             from bs4 import BeautifulSoup
-            raw_html = path.read_text(encoding="utf-8", errors="replace")
+            raw_html = read_local_text(path, html=True)[0]
             soup = BeautifulSoup(raw_html, "html.parser")
             for tag in soup(["script", "style", "noscript", "nav", "footer", "header"]):
                 tag.decompose()
@@ -259,8 +256,6 @@ class DocumentIngestor:
             return
         self.output_dir.mkdir(parents=True, exist_ok=True)
         h = hashlib.md5(identifier.encode()).hexdigest()[:10]
-        safe_name = f"doc_{h}_{Path(identifier).stem}.md"
-        out_path = self.output_dir / safe_name
         auth_mode = record.get("authorship_mode", "unknown")
         spk = record.get("speaker", "ATTRIBUTION_UNKNOWN")
         passages = record.get("passages") or []
@@ -268,9 +263,12 @@ class DocumentIngestor:
             body_out = format_provenance_markdown(passages)
         else:
             body_out = record.get("content", "")
+        origin = source_origin(record["source_path"])
+        out_path = raw_file_for(self.output_dir, f"doc_{h}_{Path(identifier).stem}.md", origin, body_out)
         with open(out_path, "w", encoding="utf-8") as f:
             f.write(
                 f"---\nwho_provenance: trusted_v1\nfile_name: {record.get('file_name')}\n"
+                f"source_origin: {origin}\n"
                 f"source_type: {record.get('source_type')}\n"
                 f"authorship_mode: {auth_mode}\n"
                 f"speaker: {spk}\n---\n\n"

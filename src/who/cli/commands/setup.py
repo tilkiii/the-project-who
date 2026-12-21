@@ -7,6 +7,7 @@ from __future__ import annotations
 import inspect
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
@@ -16,7 +17,7 @@ from typer.models import ParameterInfo
 
 from who.cli.commands.harvest import harvest
 from who.cli.commands.vault import build_vault, learn
-from who.config import settings
+from who.config import DEMO_PROFILE_DIR, ProfileSlugCollisionError, settings
 from who.providers.manager import provider_manager
 from who.utils.logger import console, print_banner
 
@@ -115,6 +116,28 @@ def _configure_provider(provider: str, interactive: bool) -> None:
         )
     if provider != "offline" and provider_manager.detect_active_provider().provider_id != provider:
         console.print(f"[yellow]{provider} is not reachable right now; who?? runs in offline mode until it is.[/yellow]")
+
+
+def demo(
+    force: bool = typer.Option(False, "--force", help="Restore the demo files in an existing target_x profile"),
+) -> None:
+    """Add the fictional Target X demo profile to your profiles folder, to try who?? without your own texts."""
+    destination = settings.profiles_dir / "target_x"
+    if not DEMO_PROFILE_DIR.is_dir():
+        console.print(f"[bold red]Error:[/bold red] The demo profile is missing from this installation ({DEMO_PROFILE_DIR}).")
+        raise typer.Exit(1)
+    if destination.exists() and (not force or destination.resolve() == DEMO_PROFILE_DIR.resolve()):
+        console.print(f"Target X is already in {destination}; nothing was changed.")
+    else:
+        stored_name = settings.get_target_dirs("Target X", create=False).target_name  # refuses a profile of someone else
+        if stored_name != "Target X":
+            raise ProfileSlugCollisionError(f"{destination} belongs to '{stored_name}'.")
+        shutil.copytree(DEMO_PROFILE_DIR, destination, dirs_exist_ok=True)
+        console.print(f"[green]Added[/green] the fictional demo profile Target X to {destination}")
+    console.print("\nTry:")
+    console.print('  [cyan]who-twin explain --target "Target X" --claim "Prioritizes empirical verification"[/cyan]')
+    console.print('  [cyan]who-twin ask --target "Target X" --prompt "What does this person require before trusting a proposal?"[/cyan]')
+    console.print('  [cyan]who-twin chat --target "Target X"[/cyan]')
 
 
 def init(
