@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from who.config import call_llm, settings
 from who.engine.claim_verifier import compare, decompose
@@ -111,6 +111,31 @@ def missing_details(claim: str, quote: str, ignore_terms: Sequence[str] = ()) ->
     return details
 
 
+# "Drinks tea instead of coffee" says yes to one thing and no to another. The word check gives a claim one direction
+# only, so "I never drink coffee" looks like its opposite. Its veto would reject the very quote that shows the claim.
+_CONTRAST_RE = re.compile(
+    r"\b(?:instead|rather than|yerine|(?:but|and) not)\b|,\s*not\b|\bdeğil,?\s+[^\W\d_]{2,}", re.IGNORECASE
+)
+
+
+def _confirm(claim: str, quote: str, context: str) -> Optional[str]:
+    """"true", "false" or "unclear" for the claim by the quote alone, read in its passage; None without an answer."""
+    verdict = _ask_json(f"STATEMENT: {quote}\nCONTEXT:\n{context}\nCLAIM: {claim}", _CONFIRM_PROMPT).get("verdict")
+    return verdict if verdict in ("true", "false", "unclear") else None
+
+
+def conflict_is_real(claim: str, statements: Sequence[Tuple[str, str]]) -> bool:
+    """
+    False only when the provider says of every (sentence, passage) that it does not state the opposite of the claim.
+
+    The word check takes "I never drink coffee" for a conflict with "drinks tea instead of coffee".
+    Without a clear answer, or with too many sentences to ask about, the conflict stands.
+    """
+    if not statements or len(statements) > _MAX_QUOTES:
+        return True
+    return any(_confirm(claim, sentence, passage) not in ("true", "unclear") for sentence, passage in statements)
+
+
 def judge_claim(claim: str, passages: Sequence[str], ignore_terms: Sequence[str] = ()) -> Optional[Dict[str, Any]]:
     """
     Return {"verdict": "supports"|"contradicts", "index", "quote", "details"}, {"verdict": "none"} when the
@@ -138,10 +163,10 @@ def judge_claim(claim: str, passages: Sequence[str], ignore_terms: Sequence[str]
     # The second question sees only the quoted sentences and the passages they come from, not the others:
     # "I never finish one" needs the sentence before it to be about crosswords, not a whole corpus to choose from.
     context = "\n\n".join(passages[i] for i in dict.fromkeys(indices))
-    confirmed = _ask_json(f"STATEMENT: {quote}\nCONTEXT:\n{context}\nCLAIM: {claim}", _CONFIRM_PROMPT).get("verdict")
+    confirmed = _confirm(claim, quote, context)
     if confirmed != ("true" if verdict == "supports" else "false"):
         return None
-    if verdict == "supports" and any(compare(claim, q, ignore_terms) == "contradicting" for q in quotes):
+    if verdict == "supports" and not _CONTRAST_RE.search(claim) and any(compare(claim, q, ignore_terms) == "contradicting" for q in quotes):
         return None
     details = missing_details(claim, quote, ignore_terms) if verdict == "supports" else []
     result = {"verdict": verdict, "index": indices[0], "quote": quote, "details": details}
@@ -151,7 +176,10 @@ def judge_claim(claim: str, passages: Sequence[str], ignore_terms: Sequence[str]
 
 
 # "Lets children ride free and refuses to charge tourists more": the second part has its own verb.
-_SPLIT_RE = re.compile(r",?\s+(?:and|while)\s+(?=[^\W\d_]{3,}(?:s|ing)\b)", re.IGNORECASE)
+# With a comma and a pronoun ("..., and she doesn't sell them") a new clause starts whatever the verb looks like.
+_SPLIT_RE = re.compile(
+    r",\s+(?:and|while|but)\s+(?:he|she)\s+|,?\s+(?:and|while)\s+(?=[^\W\d_]{3,}(?:s|ing)\b)", re.IGNORECASE
+)
 
 
 def claim_parts(claim: str) -> List[str]:

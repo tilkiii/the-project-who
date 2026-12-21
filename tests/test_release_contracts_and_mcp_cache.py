@@ -145,7 +145,9 @@ def test_conftest_subprocess_isolation_and_packaging_alignment(tmp_path: Path):
 
     release_wf = (_REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     assert "softprops/action-gh-release" in release_wf
-    assert "profiles/target_x/vault/chroma/local_vector_index.json" in release_wf
+    assert "python scripts/check_package.py dist" in release_wf
+    package_check = (_REPO_ROOT / "scripts" / "check_package.py").read_text(encoding="utf-8")
+    assert "profiles/target_x/vault/chroma/local_vector_index.json" in package_check
 
     changelog = (_REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     assert "## [1.3.2]" in changelog

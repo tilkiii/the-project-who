@@ -4,6 +4,25 @@ All notable changes to **`who??` (`the-project-who`)** are documented in this fi
 
 ## [Unreleased]
 
+## [1.6.7] - 2026-12-22
+
+### Fixed
+- **True claims were called contested because of a conflict that only the words showed.** "Drinks tea instead of coffee at breakfast" looked like a conflict with "I never drink coffee at breakfast. Tea is what I drink." Such mixed results never reached the meaning check, and a claim that the meaning check had shown stayed contested. Now the claim is checked by meaning, and each supposedly conflicting sentence gets its own question. If the provider says that a sentence really states the opposite, or gives no clear answer, the result stays `CONTESTED`.
+- **"..., and she doesn't ..." is now split into its own part**, so each half of a long claim can be shown by its own passage.
+- **Claims with a contrast** ("instead of", "rather than", "yerine", "değil") could not be shown by the very sentence that states them, because the word check rejected it. For these claims the provider's two answers decide. For every other claim the word check can still reject a quote.
+- **Other people's words in an interview were stored as the subject's.** With `--authorship interview`, the introduction, the second paragraph of a question and the reporter's closing lines counted as the subject's own words when they had no speaker label. Now an unlabelled paragraph after an answer belongs to the subject only if it speaks in the first person, and an interview without any label is not taken as the subject's words. `harvest` says how to label the turns. **Harvest interview sources again:** files stored by earlier versions keep the wrong labels.
+- **Turkish denials were read the wrong way round.** "Toplantıya geç kalmaz" was contradicted by "Asla toplantıya geç kalmam", and "toplantıya geç kalır" agreed with it. A negative verb at the end of a clause now denies the clause once, with or without "asla", "hiç" or "hiçbir zaman", and more negative endings are recognised ("-mıyoruz", "-medik", "-mezler", "-meyeceğim").
+
+### Changed
+- **Unconfirmed support is at most partial.** When the AI provider was asked and gave no confirmed answer (the call failed, the quote was not verbatim, or its two answers differ), matching words alone gave `SUPPORTED`. The result is now `PARTIALLY_SUPPORTED`. Offline nothing changes.
+
+### CI
+- **The built wheel is installed and used on every push**, outside the repository: a small profile is built and asked about. Before, only its file list was checked, and only at release time.
+- **The tests for the Gemini SDK and ChromaDB now run in CI.** They were skipped there, because the packages were not installed. In that job a skipped test is a failure.
+- **Tests cannot reach the network.** An attempt fails the test.
+- **A release is refused** unless CI, lint and commit hygiene are green on `main` for the same commit.
+- Faster installs and parallel tests. Every push tests all Python versions on Linux and two on Windows; the other Windows versions and macOS run weekly.
+
 ## [1.6.6] - 2026-12-21
 
 ### Fixed

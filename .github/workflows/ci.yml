@@ -1,36 +1,102 @@
 name: CI
 
+# Every push: all Python versions on Linux, two of them on Windows, the optional packages, and the built wheel.
+# Once a week: the remaining Windows versions and macOS, also to notice new dependency releases.
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A run on main is never cancelled or replaced: the release needs a finished run for its commit.
+  group: ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   test:
     name: Test (Python ${{ matrix.python-version }} on ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest]
         python-version: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
-
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v6
+        include:
+          - { os: windows-latest, python-version: "3.11" }
+          - { os: windows-latest, python-version: "3.15" }
+    steps: &test-steps
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
-          cache: "pip"
-
-      - name: Install dependencies
+      - name: Install
         run: |
-          python -m pip install --upgrade pip setuptools wheel
-          python -m pip install -e ".[dev]"
+          python -m pip install -q uv
+          python -m uv pip install --system -e ".[test]"
+      - name: Test
+        run: python -m pytest -q -n auto
 
-      - name: Run test suite
+  weekly:
+    name: Weekly (Python ${{ matrix.python-version }} on ${{ matrix.os }})
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest]
+        python-version: ["3.10", "3.12", "3.13", "3.14"]
+        include:
+          - { os: macos-latest, python-version: "3.11" }
+          - { os: macos-latest, python-version: "3.15" }
+    steps: *test-steps
+
+  optional-packages:
+    name: Tests with Gemini SDK, ChromaDB and PDF
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      WHO_REQUIRE_CHROMA: "1"
+      WHO_NO_SKIPS: "1" # a test that is skipped here runs nowhere
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install
         run: |
-          python -m pytest tests/ -v
+          python -m pip install -q uv
+          python -m uv pip install --system -e ".[test,gemini]" "chromadb>=0.4.24" "pypdf>=4.0.0"
+      - name: Unit tests
+        run: python -m pytest -q -n auto
+      - name: ChromaDB, PDF/DOCX and graph budget contracts
+        run: python -m pytest -q integration_tests/test_chroma_contract.py integration_tests/test_documents_and_graph_budgets.py
+
+  package:
+    name: Built package works
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Build and check
+        run: |
+          python -m pip install -q uv
+          python -m uv pip install --system build twine
+          python -m build --installer uv
+          python -m twine check --strict dist/*
+          python scripts/check_package.py dist

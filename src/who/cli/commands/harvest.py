@@ -398,6 +398,11 @@ def harvest(
             f"Add --chat-logs or --authorship self|interview sources before running[/yellow] "
             f"[cyan]who-twin learn --target \"{target}\"[/cyan].\n"
         )
+        if authorship_mode == "interview":
+            console.print(
+                f"[yellow]An interview needs speaker labels: start each answer with \"{target}:\" and each question "
+                f"with \"Interviewer:\". Text without a label is not taken as {target}'s own words.[/yellow]\n"
+            )
 
 
 def hunt(

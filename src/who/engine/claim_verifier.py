@@ -19,6 +19,7 @@ from who.engine.stance import (
     GLUE,
     NEGATION_TOKENS,
     TR_NEG_SUFFIXES,
+    _is_tr_negated,
     analyze_stance,
     normalize_text,
     stem,
@@ -149,13 +150,23 @@ def _negated_heads(text: str) -> List[Tuple[str, bool]]:
                 head = next((t for t in toks[i + 1 :] if t not in _AUX and t not in GLUE and not t.endswith("ly")), None)
                 if head and tok not in {"asla", "hiç", "hic", "hayır", "hayir", "olmaz"}:
                     heads.append((head, False))
-            elif len(tok) >= 5 and tok.endswith(TR_NEG_SUFFIXES):
+            elif _is_tr_negated(tok):
                 root = tok[: -max(len(s) for s in TR_NEG_SUFFIXES if tok.endswith(s))]
                 if len(root) >= 3:
                     heads.append((root, True))
-                elif i:
-                    heads.append((toks[i - 1], False))
+                elif before := [t for t in toks[:i] if t not in NEGATION_TOKENS and t not in _AUX]:
+                    heads.append((before[-1], False))
     return heads
+
+
+def _tr_root_forms(root: str) -> Tuple[str, ...]:
+    """The root as other endings change it: "git-mem" / "gid-er", "söyle-mem" / "söyl-üyorum"."""
+    forms = [root]
+    if root.endswith("t"):
+        forms.append(root[:-1] + "d")
+    if len(root) >= 4 and root[-1] in "ae":
+        forms.append(root[:-1])
+    return tuple(forms)
 
 
 def _denies_shared_word(claim: str, sentence: str) -> bool:
@@ -170,7 +181,7 @@ def _denies_shared_word(claim: str, sentence: str) -> bool:
         return True
     for head, is_root, other in heads:
         for tok in _TOKEN_RE.findall(normalize_text(other)):
-            if stem(tok) == stem(head) or same_word(tok, head) or (is_root and tok.startswith(head)):
+            if stem(tok) == stem(head) or same_word(tok, head) or (is_root and tok.startswith(_tr_root_forms(head))):
                 return True
             if _GIVE_RE.match(tok) and _GIVE_RE.match(head):
                 return True

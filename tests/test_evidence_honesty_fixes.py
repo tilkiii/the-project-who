@@ -388,6 +388,7 @@ def test_gemini_error_redacts_api_key(monkeypatch):
 
     prov = GeminiProvider()
     monkeypatch.setattr(prov, "_client", None, raising=False)
+    monkeypatch.setattr(prov, "_init_sdk", lambda: None)  # with the SDK installed this test asked Google
     monkeypatch.setenv("GEMINI_API_KEY", "AIzaFAKEKEY123")
 
     def _rest(**kw):

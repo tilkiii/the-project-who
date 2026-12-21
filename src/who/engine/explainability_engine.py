@@ -21,7 +21,7 @@ from who.engine.claim_verifier import (
     same_word,
     use_corpus_words,
 )
-from who.engine.meaning_check import ProviderFailures, judge_parts
+from who.engine.meaning_check import ProviderFailures, conflict_is_real, judge_parts
 from who.engine.stance import analyze_stance, stem
 from who.utils.logger import get_logger
 from who.utils.text_cleaner import search_raw_corpus_paragraphs
@@ -129,11 +129,21 @@ class ExplainabilityEngine:
         # 7. Words alone do not settle it: compare the meaning, with a verbatim quote as proof. Support by
         #    words is checked too: "may cancel without explaining" shares every word with "requires an explanation".
         meaning = None
+        meaning_asked = False
         failures_before = ProviderFailures.count
-        if alignment["status"] in _UNDECIDED + ("SUPPORTED",) and not dissonance_info.get("has_dissonance_tension"):
+        if alignment["status"] in _UNDECIDED + ("SUPPORTED", "CONTESTED") and not dissonance_info.get("has_dissonance_tension"):
             if quotes and self._passages_may_be_sent():
                 name_parts = re.findall(r"[^\W_]+", (self.target_name or "").replace("İ", "i").lower())
+                meaning_asked = True
                 meaning = judge_parts(original_claim, quotes, name_parts)
+        if meaning_asked and meaning is None and alignment["status"] == "SUPPORTED":
+            # Asked, but no confirmed answer: the call failed, the quote was not verbatim or the two answers differ.
+            # Matching words alone are then not enough for full support.
+            alignment = {
+                **alignment,
+                "status": "PARTIALLY_SUPPORTED",
+                "claims": [{"claim": original_claim, "status": "PARTIALLY_SUPPORTED"}],
+            }
         if meaning and meaning["verdict"] == "none":
             if alignment["status"] == "CONTRADICTED_BY_CORPUS":
                 # The words looked like a conflict, but nothing the subject wrote says the opposite.
@@ -155,9 +165,11 @@ class ExplainabilityEngine:
                 meaning = None
         elif meaning:
             supports = meaning["verdict"] == "supports"
-            if supports and alignment["status"] == "CONTRADICTED_BY_CORPUS":
-                status = "CONTESTED"  # the two checks disagree
-            elif not supports and alignment["status"] == "SUPPORTED":
+            if supports and alignment["status"] in ("CONTRADICTED_BY_CORPUS", "CONTESTED") and conflict_is_real(
+                original_claim, [(s, quotes[i]) for i, s in alignment.get("contradicting_sentences", [])]
+            ):
+                status = "CONTESTED"  # one passage for the claim and one against it
+            elif not supports and alignment["status"] in ("SUPPORTED", "CONTESTED"):
                 status = "CONTESTED"
             elif supports:
                 status = "PARTIALLY_SUPPORTED" if meaning["details"] else "SUPPORTED"
@@ -223,6 +235,11 @@ class ExplainabilityEngine:
             req_phrase = (
                 f"Observed passages in {src_label} discuss overlapping topics for {calibrated_claim}, "
                 f"without clear directional stance confirmation (Confidence Score: {int(confidence_score * 100)}%)."
+            )
+        elif status == "PARTIALLY_SUPPORTED" and not alignment.get("unverified_details"):
+            req_phrase = (
+                f"Observed evidence from {src_label} uses the words of {calibrated_claim}, but the meaning check did "
+                f"not confirm that it says so. Confidence Score: {int(confidence_score * 100)}%."
             )
         elif status == "PARTIALLY_SUPPORTED":
             req_phrase = (
@@ -308,6 +325,9 @@ class ExplainabilityEngine:
             "aligned_quotes_count": a["aligned_quotes_count"] + b["aligned_quotes_count"],
             "contradicting_quotes_count": a["contradicting_quotes_count"] + b["contradicting_quotes_count"],
             "relevant_quote_indices": sorted({*a["relevant_quote_indices"], *b["relevant_quote_indices"]}),
+            "contradicting_sentences": list(
+                dict.fromkeys([*a.get("contradicting_sentences", []), *b.get("contradicting_sentences", [])])
+            ),
             "word_choices": {**a.get("word_choices", {}), **b.get("word_choices", {})},
         }
 
@@ -405,6 +425,7 @@ class ExplainabilityEngine:
             "aligned_quotes_count": max(r["aligned_quotes_count"] for r in results),
             "contradicting_quotes_count": max(r["contradicting_quotes_count"] for r in results),
             "relevant_quote_indices": sorted({i for r in results for i in r["relevant_quote_indices"]}),
+            "contradicting_sentences": list(dict.fromkeys(x for r in results for x in r.get("contradicting_sentences", []))),
             "claims": [{"claim": p, "status": s} for p, s in zip(parts, statuses)],
             "word_choices": {k: v for r in results for k, v in r.get("word_choices", {}).items()},
         }
@@ -441,6 +462,7 @@ class ExplainabilityEngine:
         relevant_idx: List[int] = []
         aligned_content: set = set()
         aligned_sentences: List[str] = []
+        contradicting_sentences: List[tuple] = []
         word_choices: Dict[str, str] = {}
         lang = claim_language(claim)
         for idx, q in enumerate(supporting_quotes):
@@ -456,6 +478,7 @@ class ExplainabilityEngine:
                     word_choices.update(used)
                 if relation == "contradicting":
                     verdict = "contradicting"
+                    contradicting_sentences.append((idx, sent))
                     break
                 if relation == "aligned":
                     verdict = "aligned"
@@ -506,6 +529,7 @@ class ExplainabilityEngine:
             "aligned_quotes_count": aligned,
             "contradicting_quotes_count": contradicting,
             "relevant_quote_indices": relevant_idx,
+            "contradicting_sentences": contradicting_sentences,
             "word_choices": word_choices,
         }
 

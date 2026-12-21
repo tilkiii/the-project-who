@@ -307,6 +307,38 @@ def inventory_legacy_raw_files(dirs: Any) -> Dict[str, Any]:
     return report
 
 
+# "I", "we" and Turkish first-person verbs and possessives: signs that an unlabelled paragraph goes on with an answer.
+_FIRST_PERSON_RE = re.compile(
+    r"\b(?:i|i'm|i've|i'd|i'll|we|we're|we've|my|our|me|us|ben|biz|benim|bizim|bana|bize|beni|bizi|bence|kendim|kendimiz)\b"
+)
+# The past tense is "-tım" only after a voiceless consonant ("yaptım"), else "-dım": "eğitim" and "artık" are no verbs.
+_FIRST_PERSON_TR_VERB_RE = re.compile(
+    r"\w{2,}(?:[ıiuü]yor(?:um|uz)|[ae]r[ıi]m|[ıiuü]r[ıiuü]m|[ae]r[ıi]z|[ıiuü]r[ıiuü]z|m[ae]m|m[ae]y[ıi]z|"
+    r"(?:(?<=[çfhkpsşt])t|(?<![çfhkpsşt])d)[ıiuü][mk]|[ae]c[ae]ğ[ıi][mz])"
+)
+# Nouns and adjectives that still look like such a verb.
+_TR_NOT_FIRST_PERSON_RE = re.compile(
+    r"tamam|hamam|yardım|yatırım|indirim|bildirim|kaldırım|yıldırım|oturum|tasarım|aktarım|onarım|çıkarım|"
+    r"sandık|fındık|tanıdık|\w*(?:istik|astik|ostik|ustik|aktik|optik|eptik)"
+)
+
+
+def _sounds_first_person(text: str) -> bool:
+    """True when somebody speaks about themselves outside quotation marks."""
+    outside = re.sub(r"[\"“”«»][^\"“”«»]*[\"“”«»]", " ", text.replace("’", "'"))
+    if _FIRST_PERSON_RE.search(outside.replace("İ", "i").lower()):
+        return True
+    # "Acele etmem." is too short to be recognised as Turkish, but it has no English word either.
+    if detect_passage_language(text) != "tr" and has_english_function_word(text):
+        return False
+    # The Turkish verb ends its clause; elsewhere the same endings belong to nouns ("yönetim anlayışı").
+    for sentence in re.split(r"[.!?…;,\n]+", outside.replace("İ", "i").replace("I", "ı").lower()):
+        last = re.findall(r"\w+", sentence)[-1:]
+        if last and _FIRST_PERSON_TR_VERB_RE.fullmatch(last[0]) and not _TR_NOT_FIRST_PERSON_RE.fullmatch(last[0]):
+            return True
+    return False
+
+
 def segment_passages_with_provenance(
     text: str,
     *,
@@ -393,6 +425,8 @@ def segment_passages_with_provenance(
     body_lines = body_text.splitlines()
     # Pre-scan for whether the document looks like a multi-speaker transcript/interview
     explicit_speaker_prefixes = 0
+    labelled_target = labelled_other = False
+    label_counts: Dict[str, int] = {}
     for raw_line in body_lines:
         stripped = raw_line.strip()
         if not stripped or stripped.startswith(("#", "---", "[")):
@@ -402,6 +436,17 @@ def segment_passages_with_provenance(
             lbl = _normalize_speaker_label(m.group(1))
             if lbl not in _NON_SPEAKER_STRUCTURAL_LABELS:
                 explicit_speaker_prefixes += 1
+                label_counts[lbl] = label_counts.get(lbl, 0) + 1
+                if lbl in _INTERVIEWER_ROLES:
+                    labelled_other = True
+                elif lbl in _ANSWER_ROLES or _is_target_alias_match(m.group(1).strip(), target_name):
+                    labelled_target = True
+    # In an interview, a paragraph without a label is not simply the subject's: it may be the introduction, the
+    # reporter's narration or the rest of a question.
+    is_interview = effective_mode == "interview" or (effective_mode == "auto" and labelled_other and explicit_speaker_prefixes >= 2)
+    has_labels = labelled_target or labelled_other
+    name_words = re.findall(r"[^\W_]+", target_name or "")
+    full_name_re = re.compile(r"(?<!\w)" + r"\s+".join(map(re.escape, name_words)) + r"(?!\w)") if len(name_words) > 1 else None
 
     passages: List[Dict[str, Any]] = []
     in_non_target_block = False
@@ -411,6 +456,7 @@ def segment_passages_with_provenance(
     turn_seq = 0
     contiguous_target_group = 0
     prev_emitted_speaker: Optional[str] = None
+    last_turn: Optional[str] = None  # who had the last labelled turn: "target", "other" or nobody yet
 
     def _emit_passage(
         *,
@@ -442,12 +488,16 @@ def segment_passages_with_provenance(
             "text": text_val,
         })
 
+    after_blank = True
+    unknown_paragraph = False
     for offset, raw_line in enumerate(body_lines):
         line_no = body_start_line + offset
         line = raw_line.strip()
         if not line or line == "---":
             in_non_target_block = False
+            after_blank = True
             continue
+        starts_paragraph, after_blank = after_blank, False
 
         if line.startswith("#"):
             in_non_target_block = False
@@ -529,6 +579,7 @@ def segment_passages_with_provenance(
             norm_prefix = _normalize_speaker_label(raw_prefix)
             if norm_prefix not in _NON_SPEAKER_STRUCTURAL_LABELS and remainder:
                 if norm_prefix in _INTERVIEWER_ROLES:
+                    last_turn, unknown_paragraph = "other", False
                     in_non_target_block = True
                     active_non_target_tag = "INTERLOCUTOR_CONTEXT"
                     active_non_target_basis = "interviewer_question"
@@ -541,6 +592,7 @@ def segment_passages_with_provenance(
                     continue
 
                 if norm_prefix in _ANSWER_ROLES:
+                    last_turn, unknown_paragraph = "target", False
                     in_non_target_block = False
                     _emit_passage(
                         line_no=line_no,
@@ -551,6 +603,7 @@ def segment_passages_with_provenance(
                     continue
 
                 if target_name and _is_target_alias_match(raw_prefix, target_name):
+                    last_turn, unknown_paragraph = "target", False
                     in_non_target_block = False
                     _emit_passage(
                         line_no=line_no,
@@ -561,6 +614,9 @@ def segment_passages_with_provenance(
                     continue
 
                 if target_name and (effective_mode == "interview" or explicit_speaker_prefixes >= 2):
+                    # "Two things matter: ..." looks like a label once; the label of a speaker comes back.
+                    if label_counts.get(norm_prefix, 0) > 1:
+                        last_turn, unknown_paragraph = "other", False
                     in_non_target_block = True
                     active_non_target_tag = "INTERLOCUTOR_CONTEXT"
                     active_non_target_basis = "other_named_speaker"
@@ -596,6 +652,25 @@ def segment_passages_with_provenance(
                 text_val=clean_quote_stripped,
             )
             continue
+
+        if is_interview:
+            if starts_paragraph:
+                if last_turn == "target":
+                    named = bool(full_name_re and full_name_re.search(clean_txt))  # "Ada Kaya then left."
+                    unknown_paragraph = named or not _sounds_first_person(clean_txt)
+                else:
+                    # The introduction, the rest of a question, or an interview without any label. Only where no
+                    # answer has a label can the paragraph after a question be the answer.
+                    unknown_paragraph = labelled_target or last_turn is None or not has_labels
+            if unknown_paragraph:
+                rest_of_question = last_turn == "other"
+                _emit_passage(
+                    line_no=line_no,
+                    speaker="INTERLOCUTOR_CONTEXT" if rest_of_question else "ATTRIBUTION_UNKNOWN",
+                    attribution_basis="unlabelled_after_question" if rest_of_question else "unlabelled_in_interview",
+                    text_val=clean_txt,
+                )
+                continue
 
         if effective_mode == "unknown" or (effective_mode == "auto" and unmarked_prose_default == "unknown"):
             spk_default = "ATTRIBUTION_UNKNOWN"

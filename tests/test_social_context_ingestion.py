@@ -260,7 +260,7 @@ def test_social_text_and_json_pii_redaction(tmp_path: Path):
     assert "source_type: social_public_text" in content
     assert "private.user@example.com" not in content
     assert "+90 532 555 0199" not in content
-    assert "[REDACTED_EMAIL]" in content or "[REDACTED_PHONE]" in content
+    assert "[REDACTED_EMAIL]" in content and "[REDACTED_PHONE]" in content
 
 
 def test_social_screenshot_vision_and_offline_honesty(tmp_path: Path):

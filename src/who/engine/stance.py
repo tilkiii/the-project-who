@@ -25,7 +25,12 @@ NEGATION_TOKENS = {
 TR_NEG_SUFFIXES = (
     "mez", "maz", "miyor", "mıyor", "muyor", "müyor", "miyorum", "mıyorum",
     "medi", "madı", "medim", "madım", "mem", "mam", "meyiz", "mayız",
+    "mezler", "mazlar", "miyoruz", "mıyoruz", "muyoruz", "müyoruz", "muyorum", "müyorum",
+    "miyorlar", "mıyorlar", "muyorlar", "müyorlar", "medik", "madık", "mediler", "madılar",
+    "meyecek", "mayacak", "meyeceğim", "mayacağım", "meyeceğiz", "mayacağız",
 )
+# These only look like a negative verb.
+_TR_NOT_NEGATED = {"tamam", "namaz", "hamam", "komedi", "yaramaz"}
 
 POSITIVE_VERBS = {
     "support", "supports", "supported", "supporting", "accept", "accepts", "accepted",
@@ -74,7 +79,7 @@ def stem(token: str) -> str:
 
 
 def _is_tr_negated(tok: str) -> bool:
-    return len(tok) >= 5 and tok.endswith(TR_NEG_SUFFIXES)
+    return len(tok) >= 5 and tok.endswith(TR_NEG_SUFFIXES) and tok not in _TR_NOT_NEGATED
 
 
 @dataclass
@@ -92,14 +97,18 @@ def analyze_stance(sentence: str, ignore_terms: Optional[Iterable[str]] = None) 
 
     * A negation token negates the next few tokens of its own clause. If it reaches a stance verb first,
       it flips that verb ("do not reject" -> positive) and stops, so it does not also negate the object.
-    * Turkish negative verb suffixes flip a preceding stance verb ("kabul etmem") or negate the previous term.
+    * Turkish negative verb suffixes flip a preceding stance verb ("kabul etmem"). A negative verb at the end of a
+      clause denies the whole clause ("toplantıya geç kalmam"); "asla" and "hiç" next to it add no second negation.
     """
     ignore = {stem(t) for t in (ignore_terms or [])}
     prof = StanceProfile()
     pol_sum = 0
-    for clause in _CLAUSE_SPLIT_RE.split(normalize_text(sentence)):
+    # "hiçbir zaman" is one adverb: "zaman" is not a topic here.
+    for clause in _CLAUSE_SPLIT_RE.split(re.sub(r"\bhi[çc] ?bir zaman\b", "asla", normalize_text(sentence))):
         toks = _TOKEN_RE.findall(clause)
         scope = 0
+        clause_terms: Set[str] = set()
+        clause_denied = False
         for i, tok in enumerate(toks):
             is_neg = tok in NEGATION_TOKENS
             if is_neg:
@@ -118,6 +127,8 @@ def analyze_stance(sentence: str, ignore_terms: Optional[Iterable[str]] = None) 
                     # Undo the previous verb's contribution and add its negation
                     prev_pol = 1 if prev in POSITIVE_VERBS else -1
                     pol_sum -= 2 * prev_pol
+                elif i == len(toks) - 1:
+                    clause_denied = True
                 elif prev and len(prev) >= 4 and prev not in GLUE:
                     prof.negated.add(stem(prev))
                 continue
@@ -126,10 +137,13 @@ def analyze_stance(sentence: str, ignore_terms: Optional[Iterable[str]] = None) 
                 if st in ignore:
                     continue
                 prof.content.add(st)
+                clause_terms.add(st)
                 if scope > 0:
                     prof.negated.add(st)
             if scope > 0:
                 scope -= 1
+        if clause_denied:
+            prof.negated |= clause_terms
     prof.polarity = (pol_sum > 0) - (pol_sum < 0)
     return prof
 

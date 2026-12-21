@@ -82,7 +82,7 @@ def test_graph_analytics(tmp_path: Path):
     assert (tmp_path / "relationship_strengths.json").exists()
 
     path = ga.find_shortest_path("Alice", "NodeB")
-    assert path == ["Alice", "NodeB"] or len(path) >= 2
+    assert path[0] == "Alice" and path[-1] == "NodeB"
     store.close()
 
 

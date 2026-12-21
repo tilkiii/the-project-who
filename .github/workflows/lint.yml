@@ -6,10 +6,14 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   lint:
     name: Code Quality Check
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -18,12 +22,10 @@ jobs:
         uses: actions/setup-python@v6
         with:
           python-version: "3.11"
-          cache: "pip"
 
-      - name: Install linters
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install ruff
+      # The same range as in pyproject.toml: a new ruff release must not turn an unchanged commit red.
+      - name: Install ruff
+        run: python -m pip install -q "ruff>=0.17,<0.18"
 
       - name: Run Ruff lint & import hygiene check
         run: ruff check src tests integration_tests examples benchmarks scripts --output-format=github

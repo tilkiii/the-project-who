@@ -15,7 +15,7 @@ runner = CliRunner()
 def test_cli_help():
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
-    assert "Enterprise-Grade Multimodal OSINT Engine" in result.output or "who" in result.output
+    assert all(command in result.output for command in ("harvest", "learn", "build-vault", "explain", "ask"))
 
 
 def test_cli_harvest_and_pipeline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

@@ -2,7 +2,7 @@
 who - Evidence-grounded cognitive digital twin and behavioral modeling toolkit for AI agents.
 """
 
-__version__ = "1.6.6"
+__version__ = "1.6.7"
 __author__ = "Mucteba Özdemir"
 
 from who.agent.sdk import (

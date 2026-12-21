@@ -45,10 +45,10 @@ def test_legacy_main_prints_notice_to_stderr_only(monkeypatch, capsys):
 
 
 def test_module_entrypoint_uses_who_twin_prog_name():
-    env = dict(os.environ, WHO_PROVIDER="offline", PROFILES_DIR=str(REPO_ROOT / "profiles"))
+    env = dict(os.environ, WHO_PROVIDER="offline", PROFILES_DIR=str(REPO_ROOT / "profiles"), PYTHONIOENCODING="utf-8")
     proc = subprocess.run(
         [sys.executable, "-m", "who.cli", "--help"],
-        capture_output=True, text=True, cwd=str(REPO_ROOT), env=env, timeout=60,
+        capture_output=True, text=True, encoding="utf-8", cwd=str(REPO_ROOT), env=env, timeout=60,
     )
     assert proc.returncode == 0
     assert "who-twin" in proc.stdout

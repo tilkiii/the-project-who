@@ -120,7 +120,9 @@ def _words_say(engine, monkeypatch, status):
         ([_found("contradicts", TOURS), {"verdict": "false"}], "CONTESTED"),
         ([_found("supports", TOURS), {"verdict": "true"}], "SUPPORTED"),
         ([{"verdict": "none"}], "PARTIALLY_SUPPORTED"),
-        (["no json"], "SUPPORTED"),
+        (["no json"], "PARTIALLY_SUPPORTED"),
+        ([_found("supports", "A sentence that nobody wrote anywhere.")], "PARTIALLY_SUPPORTED"),
+        ([_found("supports", TOURS), {"verdict": "unclear"}], "PARTIALLY_SUPPORTED"),
     ],
 )
 def test_support_by_words_is_reviewed(engine, judge, monkeypatch, replies, status):
@@ -138,7 +140,7 @@ def test_a_failed_provider_is_reported(engine, judge, monkeypatch):
 
     monkeypatch.setattr(meaning, "call_llm", broken)
     res = engine.explain_claim("Lets guides cancel tours without a reason")
-    assert res["evidence_alignment_status"] == "SUPPORTED"
+    assert res["evidence_alignment_status"] == "PARTIALLY_SUPPORTED"
     assert res["evidence_check"] == "words (meaning check failed)"
 
     monkeypatch.setattr(meaning, "call_llm", lambda *a, **k: "No quotes.\n\n(Offline fallback: the configured provider failed: 429.)")
