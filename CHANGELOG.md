@@ -23,6 +23,7 @@ All notable changes to **`who??` (`the-project-who`)** are documented in this fi
 - A Gemini model that a key cannot use is tried once per run, not before every answer, and who?? says which model it uses instead.
 - An answer that Gemini cut off at the output limit counts as a failed call and is not shown as an answer.
 - The question about who wrote the texts is in English like the rest of the command line.
+- **New README** with a cover image, real program output and a shorter start. Its images and links also work on the PyPI page. An old terminal image that showed invented results is gone.
 
 ## [1.6.7] - 2026-12-22
 

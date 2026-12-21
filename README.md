@@ -1,144 +1,139 @@
-<div align="center">
+<p align="center">
+  <img src="https://raw.githubusercontent.com/tilkiii/the-project-who/main/assets/who_hero.svg" width="100%" alt="who??: a digital twin built from a person's own words, with the quote behind every answer. Three claims are checked against a passage: one is contradicted, one is supported, one has no evidence." />
+</p>
 
-<img src="assets/logo.svg" alt="who?? logo" width="120" height="120" />
+<p align="center">
+  <a href="https://pypi.org/project/the-project-who/"><img src="https://img.shields.io/pypi/v/the-project-who?color=123A44&label=PyPI" alt="PyPI version" /></a>
+  <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/Python-3.10%2B-123A44" alt="Python 3.10 or newer" /></a>
+  <a href="https://github.com/tilkiii/the-project-who/actions/workflows/ci.yml"><img src="https://github.com/tilkiii/the-project-who/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status" /></a>
+  <a href="https://github.com/tilkiii/the-project-who/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-123A44" alt="MIT license" /></a>
+</p>
 
-# who??
+<p align="center">
+  <a href="#quick-start">Quick start</a> &nbsp;&nbsp;
+  <a href="#build-a-twin-from-your-own-texts">Your own texts</a> &nbsp;&nbsp;
+  <a href="#use-it-from-python-or-an-ai-agent">Python and MCP</a> &nbsp;&nbsp;
+  <a href="#limits-and-responsible-use">Limits</a> &nbsp;&nbsp;
+  <a href="#documentation">Documentation</a>
+</p>
 
-**Build a "digital twin" of a person from their own words, and every answer it gives points back to the exact passage it came from.**
+`who??` reads texts a person wrote or said, such as articles, interviews, captions and chat exports, and builds a local profile of how they think and argue. You can then:
 
-[![PyPI version](https://img.shields.io/pypi/v/the-project-who.svg)](https://pypi.org/project/the-project-who/)
-[![CI](https://github.com/tilkiii/the-project-who/actions/workflows/ci.yml/badge.svg)](https://github.com/tilkiii/the-project-who/actions/workflows/ci.yml)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![MCP Server](https://img.shields.io/badge/MCP-server-purple.svg)](https://modelcontextprotocol.io)
+- **Check a claim** about the person and see the sentences that support or contradict it.
+- **Ask questions** and get answers tied to quotes from their texts.
+- **Chat with the twin**, or **simulate a reaction** to a situation, and see which passages it relied on.
 
-</div>
+It runs on your computer and works from the command line, from Python, or inside AI agents through MCP.
 
----
+## See it work
 
-## What it does
+The project comes with **Target X**, a fictional person with a one-page corpus. This is real output, produced without an AI provider or an API key:
 
-You give `who??` texts a person wrote or said: articles, interview transcripts, video captions, documents, chat exports. It builds a local profile from them, and then you can:
+<p align="center">
+  <img src="https://raw.githubusercontent.com/tilkiii/the-project-who/main/assets/who_explain.svg" width="100%" alt="Terminal output of who-twin explain for the claim 'Prioritizes empirical verification'. Evidence status: SUPPORTED. Confidence score: 17%. The matching sentence from systems_doctrine.md is quoted in full." />
+</p>
 
-- **Ask questions about the person** and get answers tied to quotes from their own texts.
-- **Check a claim** ("this person prioritizes empirical evidence") against the corpus and see which passages support it.
-- **Chat with the twin** or **simulate a reaction** to a scenario, with the sources it relied on.
+The same command separates three cases:
 
-Everything is stored on your machine in `profiles/<name>/`. You can use it from the command line, from Python, or as an MCP server for Claude Desktop, Claude Code, Cursor and other agents.
+| Claim about Target X | Result | Why |
+|:--|:--|:--|
+| Prioritizes empirical verification | `SUPPORTED` 17% | "I require empirical verification…" |
+| Trusts proposals based on goodwill and rhetoric alone | `CONTRADICTED BY CORPUS` 3% | "Strategic trust is never granted on rhetoric or goodwill…" |
+| Enjoys baking sourdough bread | `UNSUPPORTED` 0% | The texts say nothing about it |
 
-**What it is not:** who?? builds a character analysis from a person's own texts and from cognitive-science literature, and uses it to predict how they would respond. Every prediction is grounded in their own words, but none is certain. It is not a mind reader, not a clinical diagnosis tool, and not a surveillance tool.
-
-## A real example
-
-The repository ships with **Target X**, a fictional demo profile built from a single short document ([`profiles/target_x/raw_data/systems_doctrine.md`](profiles/target_x/raw_data/systems_doctrine.md)). Target X is not a real person.
-
-The output below is a real run of the tool on that demo profile, in offline mode (no API key):
-
-```console
-$ who-twin explain --target "Target X" --claim "Prioritizes empirical verification"
-
-                                   Probabilistic Behavioral Finding
-┌────────────────────┬────────────────────────────────────────────────────────────────────────────────┐
-│ Evidence Status    │ SUPPORTED                                                                      │
-│ Observed Pattern   │ The data suggests a plausible alignment with: Prioritizes empirical            │
-│                    │ verification                                                                   │
-│ Confidence Score   │ 17% (Derived from 1 primary quotes and 1 verified sources)                     │
-│ Assessment         │ Based on observed evidence from systems_doctrine.md, the data suggests a       │
-│                    │ plausible alignment with Prioritizes empirical verification. Confidence Score: │
-│                    │ 17% (Derived from 1 supporting primary quotes).                                │
-│ Evidence Sources   │ • Based on observed evidence from systems_doctrine.md                          │
-│ Primary Quotes     │   "Strategic trust is never granted on rhetoric or goodwill; I require         │
-│                    │ empirical verification, transparent audit checkpoints, and symmetric           │
-│                    │ skin-in-the-game commitments before endorsing any institutional or technical   │
-│                    │ proposal. Theoretical assertions without empirical grounding or probabilistic  │
-│                    │ bounds are rejected until expected utility and failure modes are quantified."  │
-└────────────────────┴────────────────────────────────────────────────────────────────────────────────┘
-```
-
-The quote is copied word for word from the source document. *Evidence Status* says whether the subject's own words support the claim, contradict it, or do not address it; only sentences that actually support the claim count as evidence, so on-topic passages that merely share vocabulary are not listed. The 17% is deliberately modest: the demo corpus is one page long and offline mode uses a lexical matcher. A claim the corpus does not address (for example "Enjoys baking sourdough bread") is reported as UNSUPPORTED with 0%, and one it contradicts ("Trusts proposals based on goodwill and rhetoric alone") as CONTRADICTED BY CORPUS. With an AI provider and a larger corpus, the tool can say more, and it says how much evidence it had.
-
-## Install
-
-Python 3.10 or newer.
-
-```bash
-git clone https://github.com/tilkiii/the-project-who.git
-cd the-project-who
-pip install -e .
-```
-
-Installing from source includes the Target X demo profile. `pip install the-project-who` also works; run `who-twin demo` once to add the demo profile to your `profiles/` folder.
-
-This installs the `who-twin` command. If it is not found on your `PATH` (common on Windows), `python -m who.cli` does the same thing.
-
-> [!NOTE]
-> Earlier versions used the command `who`. That name clashes with the built-in `who` command on Linux and macOS, so it was renamed to `who-twin`. `who` still works for now but prints a deprecation notice and will be removed in a future release.
-
-Optional extras:
-
-```bash
-pip install -e ".[gemini]"            # Google Gemini support
-pip install -e ".[local-embeddings]"  # better local semantic search (recommended with Claude)
-pip install -e ".[full]"              # ChromaDB, Neo4j, scholarly, yt-dlp
-pip install -e ".[ml]"                # heavy local ML: Docling, PaddleOCR, BERTopic, Crawl4AI
-pip install -e ".[dev]"               # pytest, ruff, mypy
-```
-
-## Choose an AI provider
-
-`who??` runs without any API key, but then it is limited (see below). For natural-language answers, chat and the ensemble simulation, copy `.env.example` to `.env` and fill in **one** provider key.
-
-```ini
-# Google Gemini (has a free tier). Needs: pip install -e ".[gemini]"
-GEMINI_API_KEY=your_key
-# WHO_PROVIDER=gemini
-
-# Anthropic Claude
-ANTHROPIC_API_KEY=your_key
-# WHO_PROVIDER=anthropic
-```
-
-If several keys are set and `WHO_PROVIDER` is not, the tool picks the first one it finds in this order: **Claude, Gemini, OpenAI, Groq, DeepSeek, OpenRouter, Mistral, Ollama** (local). Set `WHO_PROVIDER` to choose explicitly. Run `who-twin providers` to see which one is active.
-
-A few practical notes:
-
-- **Claude** has no embedding API. Install `.[local-embeddings]` for good semantic search, otherwise search falls back to a simple lexical method.
-- **Gemini** provides both text generation and embeddings.
-- **Ollama** runs fully locally with no key. If you set `WHO_PROVIDER=ollama` and it is not running, the tool uses offline mode and never switches to a cloud provider.
-
-**What works without any key:** text cleaning, speaker separation, lexical and statistical features, the concept graph, quote search, and `explain` (as in the example above). Chat, open questions and simulations still run, but they return short template answers built from the corpus instead of real generated text, and they say so.
+The percentages are low on purpose. They reflect how much evidence there is, and here it is a single page. A sentence that only shares words with the claim does not count as evidence.
 
 ## Quick start
 
+You need Python 3.10 or newer.
+
 ```bash
-# See what is installed and which profiles exist
-who-twin doctor
-who-twin targets
-
-# Try the demo profile (the first line is only needed after pip install the-project-who)
+pip install the-project-who
 who-twin demo
-who-twin explain  --target "Target X" --claim "Prioritizes empirical verification"
-who-twin ask      --target "Target X" --prompt "What does this person require before trusting a proposal?"
-who-twin chat     --target "Target X"
-who-twin simulate --target "Target X" --scenario "A partner wants to change the contract alone, with no audit." --monte-carlo
+who-twin explain --target "Target X" --claim "Prioritizes empirical verification"
+```
 
-# Guided setup: pick a provider, add a folder of texts, build the first profile
+`who-twin demo` copies the Target X profile into `profiles/` in the current folder. If your terminal cannot find `who-twin`, which is common on Windows, use `python -m who.cli` instead.
+
+## Build a twin from your own texts
+
+The guided setup asks for a provider, a name, a folder of texts and who wrote them, then builds the profile:
+
+```bash
 who-twin init
+```
 
-# Or step by step, from documents you have the right to use
+You can also run the steps yourself:
+
+```bash
 who-twin harvest     --target "Subject A" --docs-dir ./texts --authorship self
 who-twin learn       --target "Subject A"
 who-twin build-vault --target "Subject A"
-who-twin evaluate-profile --target "Subject A"
+who-twin ask         --target "Subject A" --prompt "What matters most to this person?"
 ```
 
-**Tell it who wrote the texts.** who?? does not guess: without `--authorship`, documents are kept as context only and no profile can be built from them. Use `self` for the person's own texts. Put interviews in a separate folder and harvest them on their own with `--authorship interview`; each answer must start with the person's name and each question with `Interviewer:`. Texts by others about the person are `third_party`, which keeps them as context.
+`--authorship` says whose words the files contain. Keep each kind in its own folder and run `harvest` once per folder:
 
-**After switching AI providers,** run `who-twin reindex --target "Subject A"`. A search index only works with the embedding model that built it. Until you rebuild it, the tool says so and uses simple word search, which can miss passages that say the same thing in other words. `who-twin targets` shows which profiles need it. With a cloud provider this sends the person's own passages to that provider.
+| Value | Use it for |
+|:--|:--|
+| `self` | Texts the person wrote |
+| `interview` | Interviews and dialogues. Start each answer with the person's name and each question with `Interviewer:`; only the person's own lines count as evidence |
+| `third_party` | Texts by others about the person, kept as context only |
 
-`who-twin --help` lists every command.
+If you leave `--authorship` out, `harvest` asks you. In a script it cannot ask, so the texts are kept as context only and are not used to build the profile.
 
-### From Python
+<details>
+<summary><b>Supported sources</b></summary>
+<br />
+
+| Source | Formats |
+|:--|:--|
+| Documents | PDF, DOCX, PPTX, Markdown, TXT, images (with local OCR) |
+| Transcripts and chats | WebVTT and SRT captions, Zoom and Teams transcripts, WhatsApp `.txt`, Telegram `.json`, email threads |
+| Public channels | YouTube captions and channel feeds, blogs, Substack, Medium, RSS and Atom |
+| Your own platform exports | X/Twitter, Instagram, LinkedIn, TikTok, Reddit, Spotify |
+| Literature | arXiv, PubMed, Semantic Scholar, Crossref |
+
+Every source keeps a record of where it came from. `who-twin revoke-source` removes a source and everything derived from it.
+
+</details>
+
+<details>
+<summary><b>Main commands</b></summary>
+<br />
+
+| Command | What it does |
+|:--|:--|
+| `explain` | Checks a claim against the texts |
+| `ask` | Answers a question about the person, with evidence |
+| `chat` | Opens a conversation with the twin |
+| `simulate` | Simulates a reaction to a scenario |
+| `targets` | Lists your profiles and their state |
+| `sources` / `revoke-source` | Lists sources, or removes one |
+| `reindex` | Rebuilds the search index after you change provider |
+| `providers` / `doctor` | Shows the active provider, or checks the installation |
+| `purge` | Deletes a profile and its data |
+
+`who-twin --help` lists the rest. The old command name `who` still works but is deprecated, because it clashes with a system command on Linux and macOS.
+
+</details>
+
+## Choose an AI provider
+
+`who??` works without a provider, but chat, open questions and simulations then return short template answers. For full answers, put one key in a `.env` file in the folder you work in. `who-twin init` can do this for you.
+
+| Provider | Setting | Good to know |
+|:--|:--|:--|
+| Google Gemini | `GEMINI_API_KEY` | Install with `pip install "the-project-who[gemini]"` |
+| OpenAI | `OPENAI_API_KEY` | Covers both answers and search |
+| Anthropic Claude | `ANTHROPIC_API_KEY` | Add `[local-embeddings]` for good search, because Claude has no embedding API |
+| Ollama | `WHO_PROVIDER=ollama` | Runs on your computer, needs no key and never switches to a cloud provider |
+
+Groq, DeepSeek, OpenRouter, Mistral and vLLM are supported too. If you set several keys, choose one with `WHO_PROVIDER`. After changing provider, run `who-twin reindex --target "Subject A"`. All settings are described in [`.env.example`](https://github.com/tilkiii/the-project-who/blob/main/.env.example).
+
+**Privacy:** profiles stay in `profiles/` on your computer. With a cloud provider, the passages needed for an answer or for the search index are sent to that provider. Offline mode and Ollama send no texts to anyone. When a provider is active, `learn` also searches public paper databases and may send up to two topic keywords; `--no-research` turns that off.
+
+## Use it from Python or an AI agent
 
 ```python
 from who import CognitiveTwin
@@ -149,73 +144,65 @@ finding = twin.explain("Prioritizes empirical verification")
 print(finding["confidence_rating_str"], finding["evidence_sources"])
 
 answer = twin.ask("What does this person require before trusting a proposal?")
-reply = twin.chat("Would you sign a contract with no audit clause?")
-
-# Needs an AI provider (returns status REQUIRES_LLM_PROVIDER offline)
-sim = twin.simulate_ensemble("A partner wants to change the contract alone, with no audit.")
+print(answer["answer"])
 ```
 
-More in [`examples/`](examples/) and the [SDK reference](docs/sdk-reference.md).
-
-### As an MCP server
-
-Add this to your MCP client config (Claude Desktop, Claude Code, Cursor):
+To give an MCP client such as Claude Desktop, Claude Code or Cursor access to your twins, add this to its configuration:
 
 ```json
 {
   "mcpServers": {
-    "who": {
-      "command": "who-twin",
-      "args": ["mcp"]
-    }
+    "who": { "command": "who-twin", "args": ["mcp"] }
   }
 }
 ```
 
-If your MCP client cannot find `who-twin`, use the full path to it, or `"command": "python"` with `"args": ["-m", "who.cli", "mcp"]`. The server exposes seven tools: `who_list_targets`, `who_get_profile`, `who_chat`, `who_simulate`, `who_explain`, `who_academic_research` and `who_compose_outreach`. Details in [MCP protocol](docs/mcp-protocol.md).
+The server offers seven tools, described in the [MCP guide](https://github.com/tilkiii/the-project-who/blob/main/docs/mcp-protocol.md). More Python examples are in [`examples/`](https://github.com/tilkiii/the-project-who/tree/main/examples).
 
-You can also export the same tools as function-calling schemas for OpenAI, Anthropic, Gemini or Ollama with `who.mcp_server.get_tool_schemas(...)`.
+## How it works
 
-## How the simulation works
+1. **Separate the speakers.** Each passage is labelled with who said it, so an interviewer's question is not mistaken for the person's opinion.
+2. **Build the profile.** The person's passages go into a search index and a concept graph, along with language and topic statistics.
+3. **Find the evidence.** For each question or claim, the closest passages are retrieved.
+4. **Check before answering.** A claim needs a sentence that actually supports it. With an AI provider, the meaning is checked as well as the words, and every quote must match the source text exactly.
 
-`simulate --monte-carlo` (or `twin.simulate_ensemble` in Python) does not invent a personality. With an AI provider it runs an **evidence-bootstrap ensemble**:
+<details>
+<summary><b>How simulations work</b></summary>
+<br />
 
-1. It finds the person's own passages that relate to the scenario.
-2. It draws several random subsets of those passages.
-3. For each subset, the model reacts to the scenario using only those passages and picks a stance: accept, counter, concede, walk away, or "not enough evidence". It must cite the passages it used.
-4. The results are combined into a stance distribution, an agreement score, and the passages behind each stance.
+With an AI provider, `who-twin simulate --monte-carlo` finds the passages related to your scenario and draws several random subsets of them. For each subset, the model picks a stance (accept, counter, concede, walk away or not enough evidence) and must cite the passages it used. The result is the spread of stances and how far they agree.
 
-High agreement means the person's texts point one way. A spread means the texts are mixed or thin on that topic. **It is not a probability that the real person will act that way.**
+High agreement means the texts point one way. It is not the probability that the real person will act that way. Without a provider, the command falls back to an experimental heuristic.
 
-Without a provider, `--monte-carlo` falls back to an older heuristic sweep, which is experimental.
-
-## Supported sources
-
-| Source | Formats |
-|---|---|
-| Documents | PDF, DOCX, PPTX, Markdown, TXT, images (with local OCR) |
-| Transcripts and chats | WebVTT / SRT captions, Zoom and Teams transcripts, WhatsApp `.txt`, Telegram `.json`, email threads |
-| Public channels | YouTube captions and channel feeds, blogs, Substack, Medium, RSS / Atom |
-| Your own platform exports | X/Twitter, Instagram, LinkedIn, TikTok, Reddit, Spotify |
-| Literature | arXiv, PubMed, Semantic Scholar, Crossref |
-
-Each source keeps its provenance. In dialogues, the subject's lines are kept apart from the other speakers' lines, so the twin is not built from words someone else said. A source can be removed later with `revoke-source`, which also removes everything derived from it.
+</details>
 
 ## Limits and responsible use
 
-- **Only as good as the texts.** A short or one-sided corpus gives a thin, one-sided twin. Public texts show a public persona.
-- **Not clinical.** The scores are lexical and statistical indicators from text. They are not psychological diagnoses.
-- **Predictions, not certainties.** Answers and simulations predict how the person would respond, based on their own words and the literature. The real person may act differently.
-- **Use texts you have the right to use:** public material, research corpora, your own writing, or data from people who agreed to it. Do not use `who??` for covert monitoring or to profile private individuals without consent. See [SECURITY.md](SECURITY.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+`who??` is in beta. It analyses a person's character from their own texts and from cognitive-science literature, and predicts how they would respond. The predictions are grounded in their words, but none is certain.
+
+- **It is only as good as the texts.** A short or one-sided corpus gives a one-sided twin, and public texts show a public persona.
+- **It is not a clinical tool.** Scores are statistical indicators from text, not psychological diagnoses.
+- **It is not a surveillance tool.** Use public material, research corpora, your own writing, or texts from people who agreed. Do not profile private individuals without their consent.
+
+See the [security policy](https://github.com/tilkiii/the-project-who/blob/main/SECURITY.md) and the [code of conduct](https://github.com/tilkiii/the-project-who/blob/main/CODE_OF_CONDUCT.md).
 
 ## Documentation
 
-[Getting started](docs/getting-started.md) · [Architecture](docs/architecture.md) · [SDK reference](docs/sdk-reference.md) · [MCP protocol](docs/mcp-protocol.md) · [Academic agent](docs/academic-agent.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
+| Guide | What is in it |
+|:--|:--|
+| [Getting started](https://github.com/tilkiii/the-project-who/blob/main/docs/getting-started.md) | Installation, setup and everyday commands |
+| [Python SDK](https://github.com/tilkiii/the-project-who/blob/main/docs/sdk-reference.md) | Classes, methods and return values |
+| [MCP server](https://github.com/tilkiii/the-project-who/blob/main/docs/mcp-protocol.md) | Tools and client configuration |
+| [Architecture](https://github.com/tilkiii/the-project-who/blob/main/docs/architecture.md) | How the parts fit together |
+| [Literature research](https://github.com/tilkiii/the-project-who/blob/main/docs/academic-agent.md) | Searching and rating academic papers |
+| [Changelog](https://github.com/tilkiii/the-project-who/blob/main/CHANGELOG.md) | What changed in each version |
+
+## Contributing
+
+Bug reports and pull requests are welcome. Start with the [contributing guide](https://github.com/tilkiii/the-project-who/blob/main/CONTRIBUTING.md), or [open an issue](https://github.com/tilkiii/the-project-who/issues).
+
+Thanks to Kübranur Kılıç for her contributions.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
-
-## Thanks
-
-We thank Kübranur Kılıç for her contributions.
+[MIT](https://github.com/tilkiii/the-project-who/blob/main/LICENSE)
