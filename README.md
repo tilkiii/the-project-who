@@ -33,15 +33,15 @@ The project comes with **Target X**, a fictional person with a one-page corpus. 
   <img src="https://raw.githubusercontent.com/tilkiii/the-project-who/main/assets/who_explain.svg" width="100%" alt="Terminal output of who-twin explain for the claim 'Prioritizes empirical verification'. Evidence status: SUPPORTED. Confidence score: 17%. The matching sentence from systems_doctrine.md is quoted in full." />
 </p>
 
-The same command separates three cases:
+Every claim gets one of three answers:
 
-| Claim about Target X | Result | Why |
+| Claim about Target X | Answer | What the person's text says |
 |:--|:--|:--|
-| Prioritizes empirical verification | `SUPPORTED` 17% | "I require empirical verification…" |
-| Trusts proposals based on goodwill and rhetoric alone | `CONTRADICTED BY CORPUS` 3% | "Strategic trust is never granted on rhetoric or goodwill…" |
-| Enjoys baking sourdough bread | `UNSUPPORTED` 0% | The texts say nothing about it |
+| Prioritizes empirical verification | **Supported** (17%) | It says so: "I require empirical verification…" |
+| Trusts proposals based on goodwill and rhetoric alone | **Contradicted** (3%) | It says the opposite: "Strategic trust is never granted on rhetoric or goodwill…" |
+| Enjoys baking sourdough bread | **No evidence** (0%) | It does not mention this, so `who??` does not guess |
 
-The percentages are low on purpose. They reflect how much evidence there is, and here it is a single page. A sentence that only shares words with the claim does not count as evidence.
+The percentage shows how strong the evidence is, not how likely the claim is to be true. It is low here because Target X has only one page of text.
 
 ## Quick start
 
