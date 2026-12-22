@@ -32,4 +32,4 @@ def requires_provider(command: str, **extra: Any) -> Dict[str, Any]:
 
 def provider_failed(error: Exception, **extra: Any) -> Dict[str, Any]:
     """The result of a command whose provider call failed. No offline text takes its place."""
-    return {"status": PROVIDER_FAILED, "message": f"{error} Nothing was generated; try again later.", **extra}
+    return {"status": PROVIDER_FAILED, "message": f"{str(error).rstrip('. ')}. Nothing was generated; try again later.", **extra}

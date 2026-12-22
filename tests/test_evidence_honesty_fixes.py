@@ -121,7 +121,7 @@ def test_explain_cli_shows_evidence_status(target_x):
     assert res.exit_code == 0, res.output
     # 1.7.0: plain answer and passage counts instead of the status code and a percentage.
     assert "No evidence" in res.output
-    assert "0 passages for, 0 against, from 0 sources" in res.output
+    assert "0 passages for, 0 against" in res.output
     assert "%" not in res.output
 
 

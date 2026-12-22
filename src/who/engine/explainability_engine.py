@@ -19,6 +19,7 @@ from who.engine.claim_verifier import (
     missing_predicate,
     passage_sentences,
     same_word,
+    split_actions,
     use_corpus_words,
 )
 from who.engine.meaning_check import ProviderFailures, conflict_is_real, judge_parts
@@ -378,15 +379,18 @@ class ExplainabilityEngine:
     }
 
     @classmethod
-    def _unverified_claim_details(cls, claim: str, evidence_content: set, ignore_terms: List[str]) -> List[str]:
+    def _unverified_claim_details(
+        cls, claim: str, evidence_content: set, ignore_terms: List[str], language: Optional[str] = None
+    ) -> List[str]:
         """Return claim qualifiers/specifics that the aligned evidence does not mention."""
         tokens = re.findall(r"[^\W_]+", claim or "")
         details: List[str] = []
         # The predicate comes first in an English claim and last in a Turkish one; every other content word
-        # must be evidenced, including the last one ("rejects the unilateral ceasefire").
-        lang = claim_language(claim)
-        first = 0 if lang == "tr" else 1
-        last = len(tokens) if lang == "en" else len(tokens) - 1
+        # must be evidenced, including the last one ("rejects the unilateral ceasefire"). Without a known
+        # language no position is skipped.
+        lang = claim_language(claim) or language
+        first = 1 if lang == "en" else 0
+        last = len(tokens) - 1 if lang == "tr" else len(tokens)
         for pos, tok in enumerate(tokens):
             low = tok.replace("İ", "i").replace("I", "ı").lower() if tok[:1] in "İI" else tok.lower()
             if low in ignore_terms or (len(tok) == 1 and not tok.isdigit()):
@@ -402,6 +406,28 @@ class ExplainabilityEngine:
                 if is_qualifier and low in evidence_content:
                     continue
                 details.append(tok)
+        return details
+
+    def _missing_from_sentence(
+        self,
+        claim: str,
+        sentence: str,
+        alternatives: Dict[str, List[str]],
+        lang: Optional[str],
+        target_words: List[str],
+        name_parts: List[str],
+    ) -> List[str]:
+        """The parts of the claim (subject, details, verb) that this one sentence does not mention."""
+        claim, _ = use_corpus_words(claim, alternatives, [sentence], lang)
+        content = set(analyze_stance(sentence, ignore_terms=target_words).content)
+        # "Sells cars" has no word that tells its language; the sentence then does.
+        details = self._unverified_claim_details(claim, content, name_parts, claim_language(sentence))
+        # "Partners require audits" is about someone else; "I require audits" does not show it.
+        other = foreign_subject(claim, name_parts) - content
+        details = sorted(other - {stem(d.lower()) for d in details}) + details
+        verb = missing_predicate(claim, [sentence], lang, name_parts)
+        if verb and verb not in details:
+            details.append(verb)
         return details
 
     def _assess_claims(
@@ -483,7 +509,6 @@ class ExplainabilityEngine:
         relevant_idx: List[int] = []
         aligned_idx: List[int] = []
         contradicting_idx: List[int] = []
-        aligned_content: set = set()
         aligned_sentences: List[str] = []
         contradicting_sentences: List[tuple] = []
         word_choices: Dict[str, str] = {}
@@ -506,7 +531,6 @@ class ExplainabilityEngine:
                 if relation == "aligned":
                     verdict = "aligned"
                     aligned_sentences.append(sent)
-                    aligned_content |= set(analyze_stance(sent, ignore_terms=target_words).content)
                 elif verdict is None:
                     verdict = "topical"
             if verdict is None:
@@ -536,15 +560,17 @@ class ExplainabilityEngine:
         # that the aligned passages never mention are not evidenced, so the claim is only partly supported.
         # Every part of the name is ignored here, however short ("X" in "Target X", "Al" in "Al Gore").
         name_parts = re.findall(r"[^\W_]+", (self.target_name or "").replace("İ", "i").lower())
-        claim, _ = use_corpus_words(claim, alternatives or {}, aligned_sentences, lang)
-        unverified_details = self._unverified_claim_details(claim, aligned_content, name_parts) if status == "SUPPORTED" else []
+        unverified_details: List[str] = []
         if status == "SUPPORTED":
-            # "Partners require audits" is about someone else; "I require audits" does not show it.
-            other = foreign_subject(claim, name_parts) - aligned_content
-            unverified_details = sorted(other - {stem(d.lower()) for d in unverified_details}) + unverified_details
-            verb = missing_predicate(claim, aligned_sentences, lang, name_parts)
-            if verb and verb not in unverified_details:
-                unverified_details.append(verb)
+            # One sentence must say all of it: "I wash cars" and "I sell clocks" together do not show "Sells cars".
+            def missing(part: str) -> List[str]:
+                found = [self._missing_from_sentence(part, s, alternatives or {}, lang, target_words, name_parts) for s in aligned_sentences]
+                return min(found, key=len)
+
+            unverified_details = missing(claim)
+            if unverified_details:
+                # "Repairs clocks and teaches children" may be shown by two sentences, one for each part.
+                unverified_details = list(dict.fromkeys(d for part in split_actions(claim, name_parts) for d in missing(part)))
         if unverified_details:
             status = "PARTIALLY_SUPPORTED"
 

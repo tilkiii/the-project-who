@@ -83,7 +83,8 @@ def print_claim_finding(result: Dict[str, Any], offline: bool = False) -> None:
     table.add_row("Answer", _ANSWERS.get(status, status))
     table.add_row(
         "Evidence",
-        f"{n_for} passage{'s' if n_for != 1 else ''} for, {n_against} against, from {n_src} source{'s' if n_src != 1 else ''}",
+        f"{n_for} passage{'s' if n_for != 1 else ''} for, {n_against} against"
+        + (f", from {n_src} source{'s' if n_src != 1 else ''}" if n_for or n_against else ""),
     )
     table.add_row("Checked by", _CHECKED_BY.get(checked, "words only (no AI provider)" if offline else "words only"))
     if status in ("PARTIALLY_SUPPORTED", "TOPICAL_OVERLAP_ONLY", "LANGUAGE_MISMATCH", "CONTESTED"):

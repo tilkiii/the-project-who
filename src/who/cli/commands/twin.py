@@ -228,6 +228,8 @@ def ask(
         for q in res.get("primary_quotes", [])[:2]:
             console.print(f"  [dim]• \"{q}\"[/dim]")
     console.print()
+    if status == PROVIDER_FAILED:
+        raise typer.Exit(1)
 
 
 def _stop_without_answer(res: dict) -> None:

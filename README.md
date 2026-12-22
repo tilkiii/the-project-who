@@ -30,18 +30,18 @@ It runs on your computer and works from the command line, from Python, or inside
 The project comes with **Target X**, a fictional person with a one-page corpus. This is real output, produced without an AI provider or an API key:
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/tilkiii/the-project-who/main/assets/who_explain.svg" width="100%" alt="Terminal output of who-twin explain for the claim 'Prioritizes empirical verification'. Evidence status: SUPPORTED. Confidence score: 17%. The matching sentence from systems_doctrine.md is quoted in full." />
+  <img src="https://raw.githubusercontent.com/tilkiii/the-project-who/main/assets/who_explain.svg" width="100%" alt="Terminal output of who-twin explain for the claim 'Prioritizes empirical verification'. Answer: Supported. Evidence: 1 passage for, 0 against, from 1 source. The matching sentence from systems_doctrine.md is quoted in full." />
 </p>
 
-Every claim gets one of three answers:
+The same check on three claims about Target X:
 
-| Claim about Target X | Answer | What the person's text says |
+| Claim | Answer | What the person's text says |
 |:--|:--|:--|
-| Prioritizes empirical verification | **Supported** (17%) | It says so: "I require empirical verification…" |
-| Trusts proposals based on goodwill and rhetoric alone | **Contradicted** (3%) | It says the opposite: "Strategic trust is never granted on rhetoric or goodwill…" |
-| Enjoys baking sourdough bread | **No evidence** (0%) | It does not mention this, so `who??` does not guess |
+| Prioritizes empirical verification | **Supported** | It says so: "I require empirical verification…" |
+| Trusts proposals based on goodwill and rhetoric alone | **Contradicted** | It says the opposite: "Strategic trust is never granted on rhetoric or goodwill…" |
+| Enjoys baking sourdough bread | **No evidence** | It does not mention this, so `who??` does not guess |
 
-The percentage shows how strong the evidence is, not how likely the claim is to be true. It is low here because Target X has only one page of text.
+When the texts show only part of a claim, the answer is **Partly supported**. When they point both ways, it is **Contested**. You always see how many passages speak for and against the claim, never a made-up confidence score.
 
 ## Quick start
 
@@ -107,7 +107,7 @@ Every source keeps a record of where it came from. `who-twin revoke-source` remo
 | `explain` | Checks a claim against the texts |
 | `ask` | Answers a question about the person, with evidence |
 | `chat` | Opens a conversation with the twin |
-| `simulate` | Simulates a reaction to a scenario |
+| `simulate` | Describes how the person might react to a scenario (needs a provider) |
 | `targets` | Lists your profiles and their state |
 | `sources` / `revoke-source` | Lists sources, or removes one |
 | `reindex` | Rebuilds the search index after you change provider |
@@ -120,7 +120,7 @@ Every source keeps a record of where it came from. `who-twin revoke-source` remo
 
 ## Choose an AI provider
 
-`who??` works without a provider, but chat, open questions and simulations then return short template answers. For full answers, put one key in a `.env` file in the folder you work in. `who-twin init` can do this for you.
+Without a provider, `explain` compares words only, `ask` lists the closest passages and `chat` replies with the closest quote. Written answers and simulations need an AI provider. To set one up, run `who-twin init` or put one key in a `.env` file in the folder you work in.
 
 | Provider | Setting | Good to know |
 |:--|:--|:--|
@@ -141,7 +141,7 @@ from who import CognitiveTwin
 twin = CognitiveTwin("Target X")
 
 finding = twin.explain("Prioritizes empirical verification")
-print(finding["confidence_rating_str"], finding["evidence_sources"])
+print(finding["evidence_alignment_status"], finding["evidence"])
 
 answer = twin.ask("What does this person require before trusting a proposal?")
 print(answer["answer"])
@@ -170,9 +170,9 @@ The server offers seven tools, described in the [MCP guide](https://github.com/t
 <summary><b>How simulations work</b></summary>
 <br />
 
-With an AI provider, `who-twin simulate --monte-carlo` finds the passages related to your scenario and draws several random subsets of them. For each subset, the model picks a stance (accept, counter, concede, walk away or not enough evidence) and must cite the passages it used. The result is the spread of stances and how far they agree.
+`who-twin simulate` gives the AI provider the passages related to your scenario and asks how the person might react, with citations. With `--monte-carlo` it asks several times, each time with a different random sample of the passages. The model picks a stance (accept, counter, concede, walk away or not enough evidence), and you see how many answers took each one.
 
-High agreement means the texts point one way. It is not the probability that the real person will act that way. Without a provider, the command falls back to an experimental heuristic.
+If most answers agree, the texts point one way. That is not the chance that the real person will act that way. Without a provider, the command says so and stops.
 
 </details>
 
@@ -181,7 +181,7 @@ High agreement means the texts point one way. It is not the probability that the
 `who??` is in beta. It analyses a person's character from their own texts and from cognitive-science literature, and predicts how they would respond. The predictions are grounded in their words, but none is certain.
 
 - **It is only as good as the texts.** A short or one-sided corpus gives a one-sided twin, and public texts show a public persona.
-- **It is not a clinical tool.** Scores are statistical indicators from text, not psychological diagnoses.
+- **It is not a clinical tool.** The profile counts what is in the texts; it is not a psychological diagnosis.
 - **It is not a surveillance tool.** Use public material, research corpora, your own writing, or texts from people who agreed. Do not profile private individuals without their consent.
 
 See the [security policy](https://github.com/tilkiii/the-project-who/blob/main/SECURITY.md) and the [code of conduct](https://github.com/tilkiii/the-project-who/blob/main/CODE_OF_CONDUCT.md).

@@ -418,6 +418,26 @@ def decompose(text: str) -> List[str]:
     return claims
 
 
+def split_actions(claim: str, ignore_terms: Iterable[str] = ()) -> List[str]:
+    """
+    The parts of a claim that each name an action of their own ("repairs clocks" / "teaches children"), else [claim].
+
+    "Sells clocks and cars" stays whole: "cars" has no verb, so a sentence about washing cars must not count for it.
+    """
+    ignore = set(ignore_terms)
+
+    def has_verb(part: str) -> bool:
+        words = [w for w in re.findall(r"[^\W_]+", normalize_text(part)) if w not in ignore]
+        if len(words) < 2:
+            return False
+        if claim_language(claim) == "tr" or re.search(r"\bve\b", claim, re.IGNORECASE):
+            return bool(_TR_TENSE_RE.search(words[-1]))
+        return len(words[0]) > 3 and words[0].endswith("s") and not words[0].endswith("ss")
+
+    parts = [p.strip() for p in _COORD_RE.split(str(claim or "")) if p and p.strip()]
+    return parts if len(parts) > 1 and all(has_verb(p) for p in parts) else [claim]
+
+
 def claim_language(text: str) -> Optional[str]:
     """'tr' or 'en' when the text shows it, None when it does not ("Deniz futbolu sever", "Core values")."""
     lang = detect_passage_language(text)

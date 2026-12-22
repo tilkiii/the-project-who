@@ -83,7 +83,8 @@ def _strings(value):
 
 def _run(*args):
     result = runner.invoke(app, list(args))
-    return result.exit_code, result.output
+    # On GitHub Actions the help is printed in colour; the colour codes are not part of the text.
+    return result.exit_code, re.sub(r"\x1b\[[0-9;]*m", "", result.output)
 
 
 def _build(tmp_path, name, text):
@@ -380,3 +381,28 @@ def test_offline_output_uses_plain_words(tmp_path):
     problems += _plain_word_problems(explained["required_phrasing"], "MCP explain")
 
     assert not problems, "\n".join(problems)
+
+
+# One sentence must show the whole claim: words from two unrelated passages must not add up to "Supported".
+@pytest.mark.parametrize(
+    ("claim", "expected"),
+    [
+        ("Sells cars", "PARTIALLY_SUPPORTED"),
+        ("Repairs clocks", "PARTIALLY_SUPPORTED"),
+        ("Sells clocks and cars", "PARTIALLY_SUPPORTED"),
+        ("Repairs cars", "SUPPORTED"),
+        ("Sells clocks", "SUPPORTED"),
+        ("Repairs cars and sells clocks", "SUPPORTED"),
+        ("Arabaları satar", "PARTIALLY_SUPPORTED"),
+        ("Saatleri satar", "SUPPORTED"),
+        ("Arabaları yıkar ve saatleri satar", "SUPPORTED"),
+    ],
+)
+def test_words_from_two_passages_do_not_add_up(claim, expected):
+    if claim.startswith(("Araba", "Saat")):
+        passages = ["Cuma günleri arabaları yıkarım.", "Fuarda saatleri satarım."]
+    else:
+        passages = ["I repair cars on Fridays.", "I sell clocks at the fair."]
+    engine = ExplainabilityEngine(KEEPER, settings.get_target_dirs(KEEPER))
+    result = engine._assess_claims(claim, passages, {})
+    assert result["status"] == expected, result

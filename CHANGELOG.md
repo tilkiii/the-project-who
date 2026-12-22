@@ -11,7 +11,7 @@ Every number and label who?? shows can now be explained in one sentence. What wa
 ### Changed output
 
 - **`evaluate-profile`** shows counts instead of an overall score: the person's own words and sources, the profile quotes found word for word in the texts, the index and its own-passage check, other speakers' passages in the index (should be 0) and missing profile files. It ends with "this checks the profile's data; it does not measure how accurately the twin answers". `evaluation_verdict` is now a data status: an index problem (`MISSING_INDEX`, `INVALID_INDEX_RECORDS`, `INDEX_INCOMPATIBLE`, `EMPTY_INDEX`), `TOO_LITTLE_TEXT`, `PROFILE_FILES_MISSING` or `DATA_COMPLETE`. `overall_evaluation_score`, `profile_consistency`, `hallucination_rate` and the retrieval score are gone. `revoke-source` reports the same status.
-- **`explain`, `ask`, `chat`, the MCP tools and the generated files show no percentages.** `explain` shows the answer (Supported, Contradicted, Contested, No evidence…) and "Evidence: N passage(s) for, M against, from K source(s)", plus what checked it (words only, or words and the AI provider). The verdicts themselves did not change.
+- **`explain`, `ask`, `chat`, the MCP tools and the generated files show no percentages.** `explain` shows the answer (Supported, Contradicted, Contested, No evidence…) and "Evidence: N passage(s) for, M against, from K source(s)", plus what checked it (words only, or words and the AI provider).
 - **`ask` without an AI provider** lists the closest passages and says that there is no written answer (`evidence_status: PASSAGES_ONLY`). It no longer writes a template answer.
 - **`simulate`, `simulate --monte-carlo`, `compose` and `arena` need an AI provider.** Without one they print what is needed (`who-twin init`), say that `explain` and `ask` work without a provider, and exit with code 1. A provider that fails gives an error, never a template answer.
 - **`simulate`** shows the provider's answer and the passages it cites. **`simulate --monte-carlo`** shows how many usable answers took each stance (for example "Would accept: 3 of 4") and how many passage citations were valid. **`arena`** shows the debate and a summary in words; the physics numbers and consensus percentages are gone.
@@ -20,6 +20,10 @@ Every number and label who?? shows can now be explained in one sentence. What wa
 - **`mindset_summary.md` and `character.json`** contain only what the texts show: word counts, main ideas from the concept graph, the person's own quotes and the counted indicators. Invented adjectives, a default voice and unmeasured labels are gone, and labels never reach the prompts.
 - **`psych-insights`** shows the counts; the written report needs an AI provider. **`graph`, `monitor` and `drift`** use plain words and show no scores.
 - Plain words everywhere: help pages, panels, generated files and MCP descriptions no longer use physics, game-theory or statistics terms.
+
+### Fixed
+
+- **Words from two passages no longer add up to "Supported".** From "I repair cars" and "I sell clocks", the word check confirmed "Sells cars". Now one sentence must show the whole claim, or one sentence for each part ("repairs cars and sells clocks"); otherwise the answer is Partly supported and names what is missing.
 
 ### Deprecated
 
