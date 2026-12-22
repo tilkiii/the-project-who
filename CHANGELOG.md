@@ -4,6 +4,38 @@ All notable changes to **`who??` (`the-project-who`)** are documented in this fi
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-22
+
+Long texts are searched completely. Until now, most of a book was never looked at.
+
+### Fixed
+
+- **With an AI provider, `ask`, `chat` and `simulate` searched only a small part of a long document**, without saying so: at most 150 pieces of each document (17% of a 390,000-character book). They now search every passage by words as well, and join that with the search by meaning. `build-vault` says when a document has more passages than the index holds; `WHO_MAX_INDEXED_PASSAGES` raises the limit.
+- **Lines broken at the page width (PDF, plain-text books) are joined again** when a file is harvested, and words split at a line end are repaired. Before, each half line was a passage of its own.
+- **Text before a colon is no longer lost in a person's own writing.** "She gave me one rule: never lend a book" was read as a speaker called "She gave me one rule". In a self-authored text a label counts as a speaker only when it comes back.
+- **Turkish replies such as "Verilen pasajlar bu soruyu yanıtlamıyor" are recognised as "not in the texts"**, as their English forms already were.
+- **`build-vault` before `learn`** no longer says "0 words of the person's own text" but that the words were not counted yet.
+
+### Changed output
+
+- **`ask` gives the model up to 24 passages** (before: 4), and `chat` up to 16. If the model says that they do not answer the question, it is asked once for other words that an answer may contain, and the search is repeated.
+- **`ask` shows only the passages the answer cites**, as short excerpts with their file names. "Answer backed by N quotes" counts those; before, it counted every passage found. The SDK result has them in the new field `cited_passages`; `primary_quotes` and `passage_citations` still hold every passage that was given to the model. The checks of the answer use the cited passages.
+- **`explain` shows the sentences of a passage that match the claim**, not its beginning. The SDK result still has the whole passage.
+
+### Measured
+
+Two real books, one English and one Turkish (about 390,000 and 410,000 characters), with questions written for this test:
+
+- The passage with the answer reached the model for 96 of 112 questions (1.8.0: 5). For `chat` it was 89, for `simulate` 84. The number of passages was chosen with 44 of these questions, so new questions can do a little worse.
+- 40 questions with an answer in the book and 12 without one were answered by the same AI model twice: through who??, and with the whole book in front of it. A third party that did not know which was which gave who?? 37 fully and 3 partly right answers, and the whole book 40 right answers. For the 12 questions without an answer, both said so every time. Neither gave a false answer.
+- So for a text that fits into the model, reading all of it is a little more accurate. who?? sends about one sixteenth of the text for a question, also works when the texts are too long for the model, and shows the passages behind the answer.
+- The Turkish fix above was found in this test and made before the final score. The test used one AI model, not every supported provider.
+
+### Notes
+
+- **More text goes to the provider:** up to about 20,000 characters for an `ask` question (before: at most 4 passages), and about twice that when the search is repeated. A question can take up to five provider calls (before: two).
+- Books and PDF files that were added with an older version must be harvested again to have their lines joined. Then run `learn` and `build-vault`.
+
 ## [1.8.0] - 2026-12-22
 
 True claims are recognised more often without an AI provider, topics and concepts are better in Turkish, chat shows its sources, and the unused prediction code is gone.

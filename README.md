@@ -131,7 +131,7 @@ Without a provider, `explain` compares words only, `ask` lists the closest passa
 
 Groq, DeepSeek, OpenRouter, Mistral and vLLM are supported too. If you set several keys, choose one with `WHO_PROVIDER`. After changing provider, run `who-twin reindex --target "Subject A"`. All settings are described in [`.env.example`](https://github.com/tilkiii/the-project-who/blob/main/.env.example).
 
-**Privacy:** profiles stay in `profiles/` on your computer. With a cloud provider, the passages needed for an answer or for the search index are sent to that provider. Offline mode and Ollama send no texts to anyone. When a provider is active, `learn` also searches public paper databases and may send up to two topic keywords; `--no-research` turns that off.
+**Privacy:** profiles stay in `profiles/` on your computer. With a cloud provider, the passages needed for an answer (up to 24 for a question, sometimes in two rounds) or for the search index are sent to that provider. Offline mode and Ollama send no texts to anyone. When a provider is active, `learn` also searches public paper databases and may send up to two topic keywords; `--no-research` turns that off.
 
 ## Use it from Python or an AI agent
 
@@ -163,7 +163,7 @@ The server offers seven tools, described in the [MCP guide](https://github.com/t
 
 1. **Separate the speakers.** Each passage is labelled with who said it, so an interviewer's question is not mistaken for the person's opinion.
 2. **Build the profile.** The person's passages go into a search index and a concept graph, along with language and topic statistics.
-3. **Find the evidence.** For each question or claim, the closest passages are retrieved.
+3. **Find the evidence.** For each question or claim, the whole of the texts is searched by words, and the search index by meaning. The closest passages are used.
 4. **Check before answering.** A claim needs a sentence that actually supports it. With an AI provider, the meaning is checked as well as the words, and every quote must match the source text exactly.
 
 <details>

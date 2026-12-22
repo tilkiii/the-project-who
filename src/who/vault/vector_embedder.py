@@ -15,12 +15,20 @@ from who.config import _is_tracked_demo_profile, get_embedding, settings
 from who.providers.offline_provider import hash_embedding
 from who.utils.logger import get_logger
 from who.utils.provenance import extract_target_primary_passages
-from who.utils.text_cleaner import chunk_text, sanitize_slug
+from who.utils.text_cleaner import sanitize_slug
+from who.vault.passage_search import build_passages
 
 logger = get_logger("who.vault.vector")
 
+# Every indexed passage is one call to the embedding provider, and free plans allow few of them per minute.
+# The word search always reads the whole text, so a limit here costs only a part of the search by meaning.
 _MAX_CHUNKS_PER_DOC = 150
-_COALESCE_MAX_CHARS = 480
+
+
+def _max_passages_per_document() -> int:
+    """The limit, or WHO_MAX_INDEXED_PASSAGES when it is a positive number."""
+    raw = os.getenv("WHO_MAX_INDEXED_PASSAGES", "").strip()
+    return int(raw) if raw.isdigit() and int(raw) > 0 else _MAX_CHUNKS_PER_DOC
 
 
 def _is_valid_chunk_record(rec: Any) -> bool:
@@ -123,6 +131,7 @@ class VectorEmbedder:
         self.index_meta: Dict[str, Any] = {}
         self.last_backend_write_ok: Optional[bool] = None
         self.last_search_status: str = "IDLE"
+        self.passages_total = 0  # passages that the last add_documents call found, indexed or not
 
         self._init_chroma()
         self._load_index_meta()
@@ -183,80 +192,6 @@ class VectorEmbedder:
         fresh.modify(name=name)
         self.collection = fresh
 
-    @staticmethod
-    def _coalesce_contiguous_units(units: List[Dict[str, Any]], source_id: str) -> List[Dict[str, Any]]:
-        """
-        Coalesce adjacent short TARGET_PRIMARY units into ~480-char windows for denser retrieval.
-        Windows break immediately on contiguous_target_group boundaries (interlocutor/header/other speaker)
-        or line gaps > 1 so disjoint utterances are never bridged across other speakers.
-        """
-        if not units:
-            return []
-
-        windows: List[Dict[str, Any]] = []
-        cur_texts: List[str] = []
-        cur_pids: List[str] = []
-        cur_chars = 0
-        cur_start: Optional[int] = None
-        cur_end: Optional[int] = None
-        cur_group: Any = None
-        cur_basis = "corpus_chunk"
-
-        def _flush() -> None:
-            nonlocal cur_texts, cur_pids, cur_chars, cur_start, cur_end, cur_group
-            if cur_texts and cur_start is not None and cur_end is not None:
-                windows.append({
-                    "text": "\n".join(cur_texts),
-                    "line_start": cur_start,
-                    "line_end": cur_end,
-                    "passage_id": cur_pids[0] if len(cur_pids) == 1 else f"{source_id}#L{cur_start}-L{cur_end}",
-                    "source_passage_ids": ",".join(cur_pids[:20]),
-                    "attribution_basis": cur_basis,
-                })
-            cur_texts = []
-            cur_pids = []
-            cur_chars = 0
-            cur_start = None
-            cur_end = None
-            cur_group = None
-
-        for u in units:
-            u_txt = str(u.get("text") or "").strip()
-            if not u_txt:
-                continue
-            u_start = int(u.get("line_start", 1))
-            u_end = int(u.get("line_end", u_start + u_txt.count("\n")))
-            u_pid = str(u.get("passage_id") or f"{source_id}#L{u_start}-L{u_end}")
-            u_group = u.get("contiguous_target_group")
-            u_basis = str(u.get("attribution_basis") or "corpus_chunk")
-
-            group_changed = (
-                cur_texts
-                and (
-                    (u_group is not None and cur_group is not None and u_group != cur_group)
-                    or (
-                        (u_group is None or cur_group is None)
-                        and cur_end is not None
-                        and u_start > cur_end + 1
-                    )
-                )
-            )
-            would_exceed = bool(cur_texts) and (cur_chars + 1 + len(u_txt) > _COALESCE_MAX_CHARS)
-            if group_changed or would_exceed:
-                _flush()
-
-            if not cur_texts:
-                cur_start = u_start
-                cur_group = u_group
-                cur_basis = u_basis
-            cur_texts.append(u_txt)
-            cur_pids.append(u_pid)
-            cur_chars += len(u_txt) + (1 if len(cur_texts) > 1 else 0)
-            cur_end = max(cur_end or u_end, u_end)
-
-        _flush()
-        return windows
-
     def add_documents(
         self,
         documents: List[Dict[str, Any]],
@@ -278,6 +213,7 @@ class VectorEmbedder:
 
         # 1. Build candidate text windows & deterministic <=150/doc sampling BEFORE invoking any embeddings
         candidate_chunks: List[Dict[str, Any]] = []
+        self.passages_total = 0
         for idx, doc in enumerate(documents):
             source_type = doc.get("source_type", "document")
             speaker = doc.get("speaker", "TARGET_PRIMARY")
@@ -312,71 +248,31 @@ class VectorEmbedder:
             else:
                 target_units = []
 
-            coalesced_units = self._coalesce_contiguous_units(target_units, str(source_id))
-            doc_candidates: List[Dict[str, Any]] = []
-            chunk_seq = 0
-            for unit in coalesced_units:
-                u_text = str(unit.get("text") or "")
-                u_line_start = int(unit.get("line_start", 1))
-                u_line_end = int(unit.get("line_end", u_line_start + u_text.count("\n")))
-                u_basis = str(unit.get("attribution_basis") or doc.get("attribution_basis") or "corpus_chunk")
-                u_passage_id = str(unit.get("passage_id") or f"{source_id}#L{u_line_start}-L{u_line_end}")
-                u_pids_str = str(unit.get("source_passage_ids") or u_passage_id)
-
-                pieces = chunk_text(
-                    u_text,
-                    chunk_size=800,
-                    chunk_overlap=120,
-                    metadata={
+            doc_candidates: List[Dict[str, Any]] = [
+                {
+                    "id": f"{source_id}_chunk_{chunk_seq}",
+                    "text": passage["text"],
+                    "metadata": {
                         "source_id": str(source_id),
                         "source_type": str(source_type),
                         "speaker": "TARGET_PRIMARY",
                         "visibility": visibility,
                         "target_name": self.target_name,
+                        "passage_id": passage["passage_id"],
+                        "source_passage_ids": passage["source_passage_ids"],
+                        "line_start": int(passage["line_start"]),
+                        "line_end": int(passage["line_end"]),
+                        "attribution_basis": passage["attribution_basis"],
                     },
-                )
-                search_cursor = 0
-                for c in pieces:
-                    c_txt = c["text"]
-                    if len(pieces) == 1:
-                        line_start, line_end = u_line_start, u_line_end
-                        passage_id = u_passage_id
-                    else:
-                        pos = u_text.find(c_txt[:48], max(0, search_cursor - 160)) if c_txt else -1
-                        if pos == -1 and c_txt:
-                            pos = u_text.find(c_txt[:48])
-                        if pos != -1:
-                            line_start = u_line_start + u_text[:pos].count("\n")
-                            line_end = line_start + c_txt.count("\n")
-                            search_cursor = pos + 1
-                        else:
-                            line_start = u_line_start
-                            line_end = u_line_start + c_txt.count("\n")
-                        passage_id = f"{source_id}#L{line_start}-L{line_end}"
+                }
+                for chunk_seq, passage in enumerate(build_passages(target_units, str(source_id)))
+            ]
+            self.passages_total += len(doc_candidates)
 
-                    chunk_id = f"{source_id}_chunk_{chunk_seq}"
-                    chunk_seq += 1
-                    doc_candidates.append({
-                        "id": chunk_id,
-                        "text": c_txt,
-                        "metadata": {
-                            "source_id": str(source_id),
-                            "source_type": str(source_type),
-                            "speaker": "TARGET_PRIMARY",
-                            "visibility": visibility,
-                            "target_name": self.target_name,
-                            "passage_id": passage_id,
-                            "source_passage_ids": u_pids_str,
-                            "line_start": int(line_start),
-                            "line_end": int(line_end),
-                            "attribution_basis": u_basis,
-                        },
-                    })
-
-            if len(doc_candidates) > _MAX_CHUNKS_PER_DOC:
-                step = len(doc_candidates) / float(_MAX_CHUNKS_PER_DOC)
-                sampled_indices = [int(i * step) for i in range(_MAX_CHUNKS_PER_DOC)]
-                doc_candidates = [doc_candidates[i] for i in sampled_indices]
+            limit = _max_passages_per_document()
+            if len(doc_candidates) > limit:
+                step = len(doc_candidates) / float(limit)
+                doc_candidates = [doc_candidates[int(i * step)] for i in range(limit)]
 
             candidate_chunks.extend(doc_candidates)
 

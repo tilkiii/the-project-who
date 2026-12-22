@@ -8,23 +8,38 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List
 
-from who.config import ProviderCallError, call_llm, settings
+from who.config import ProviderCallError, call_llm
 from who.engine.claim_verifier import decompose, passage_sentences, stance_contradiction, verify_text
 from who.engine.meaning_check import check_answer
 from who.engine.provider_gate import PROVIDER_FAILED, provider_failed, provider_missing
 from who.utils.abstention import is_abstaining_answer
 from who.utils.logger import get_logger
-from who.utils.translation import message_language, search_across_languages
+from who.utils.translation import corpus_language, message_language
 from who.vault.graph_store import GraphStore
+from who.vault.passage_search import search_corpus, search_words
 from who.vault.vector_embedder import VectorEmbedder
 
 logger = get_logger("who.engine.oracle")
+
+# How many passages the model reads for one answer: about 5,000 tokens. In long books the right passage is often
+# not among the first few.
+ANSWER_PASSAGES = 24
+MIN_RELEVANCE_SCORE = 0.35
+_SHOWN_WITHOUT_MODEL = 4
+_LANGUAGE_NAMES = {"tr": "Turkish", "en": "English"}
 
 _ORACLE_QUERY_STOPWORDS = {
     "what", "does", "think", "about", "target", "how", "why", "who", "when",
     "where", "which", "would", "could", "should", "their", "your",
     "nedir", "hakkında", "hakkinda", "nasıl", "nasil", "neden", "kim", "hangi",
 }
+
+# "[P3]", "([P3])" and several in one pair of brackets: "[P1, P4]", "[P1; P4]", "[P1 and P4]".
+_CITATION_RE = re.compile(r"\s*\(?\[\s*P\d+(?:\s*(?:[,;&]|and|ve)?\s*P\d+)*\s*\]\)?", re.IGNORECASE)
+
+
+def _cited_refs(answer: str) -> set[str]:
+    return {ref.upper() for citation in _CITATION_RE.findall(answer) for ref in re.findall(r"P\d+", citation, re.IGNORECASE)}
 
 
 class Oracle:
@@ -40,45 +55,50 @@ class Oracle:
         """Answer query about the target with strict pre-generation evidence gating and passage citations."""
         logger.info(f"Oracle processing query for {self.target_name}: '{query}'")
 
-        MIN_RELEVANCE_SCORE = 0.35
         is_turkish = message_language(query, self.target_name) == "tr"
 
-        # 1. Retrieve target-only vector chunks and lexical corpus fallback (lexical prioritized offline)
-        raw_vector_results = self.vector_store.search_similar(query, top_k=6)
-        vector_candidates = [
-            v for v in raw_vector_results
-            if v.get("text")
-            and (v.get("metadata") or {}).get("speaker", "TARGET_PRIMARY") == "TARGET_PRIMARY"
-            and float(v.get("similarity_score", 0.0)) >= MIN_RELEVANCE_SCORE
-        ]
-
-        lexical_candidates: List[Dict[str, Any]] = []
-        if (settings.active_provider == "offline" or not vector_candidates) and self.dirs.raw_data_dir.exists():
-            raw_fallback = search_across_languages(self.dirs.raw_data_dir, query, self.target_name, top_k=4)
-            lexical_candidates = [
-                v for v in raw_fallback
-                if v.get("text") and float(v.get("similarity_score", 0.0)) >= MIN_RELEVANCE_SCORE
-            ]
-
-        ordered_pool = (
-            lexical_candidates + vector_candidates
-            if settings.active_provider == "offline"
-            else vector_candidates + lexical_candidates
+        # 1. The passages closest to the question, by meaning and by words, from the whole of the person's text
+        vector_results = search_corpus(
+            self.vector_store, self.dirs.raw_data_dir, query, self.target_name,
+            top_k=ANSWER_PASSAGES, min_similarity=MIN_RELEVANCE_SCORE,
         )
-        vector_results: List[Dict[str, Any]] = []
-        seen_texts: set[str] = set()
-        for item in ordered_pool:
-            norm_t = " ".join(str(item.get("text") or "").split())
-            if norm_t and norm_t not in seen_texts:
-                seen_texts.add(norm_t)
-                vector_results.append(item)
-            if len(vector_results) >= 4:
-                break
+        result = self._answer(query, vector_results, is_turkish)
+        if result["evidence_status"] == "NO_DIRECT_ANSWER":
+            # The person may have said it in words that the question does not have ("weapon" / "rifle").
+            more = self._search_in_other_words(query, vector_results)
+            if more:
+                second = self._answer(query, more, is_turkish)
+                if second["evidence_status"] in ("EVIDENCE_MATCHED", "CONTESTED_EVIDENCE"):
+                    return second
+        return result
 
+    def _search_in_other_words(self, query: str, shown: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Passages that were not shown yet, found with words the model expects in an answer."""
+        language = corpus_language([p["text"] for p in shown]) or message_language(query, self.target_name)
+        prompt = (
+            f"QUESTION: {query}\n\n"
+            f"A word search in the person's own texts did not find the answer. The texts are in {_LANGUAGE_NAMES.get(language, language)}. "
+            "Write up to 12 single words, in that language, that a passage with the answer is likely to contain: "
+            "synonyms, older or more formal words, and typical words of possible answers. "
+            "Do not repeat the words of the question. Reply with the words only, separated by commas."
+        )
+        try:
+            words = call_llm(prompt, temperature=0.2, max_tokens=200, fallback=False)
+        except ProviderCallError:
+            return []
+        extra = " ".join(re.findall(r"[^\W\d_]{3,}", str(words or ""))[:12])
+        if not extra:
+            return []
+        seen = {p["text"] for p in shown}
+        found = search_words(self.dirs.raw_data_dir, f"{query} {extra}", self.target_name, top_k=2 * ANSWER_PASSAGES)
+        return [p for p in found if p["text"] not in seen][:ANSWER_PASSAGES]
+
+    def _answer(self, query: str, vector_results: List[Dict[str, Any]], is_turkish: bool) -> Dict[str, Any]:
+        """Answer the question from these passages and check the answer against them."""
         quotes = [v["text"] for v in vector_results]
         sources = list(dict.fromkeys((v.get("metadata") or {}).get("source_id", "corpus") for v in vector_results))
         passage_citations: List[Dict[str, Any]] = []
-        for idx, v in enumerate(vector_results[:3], start=1):
+        for idx, v in enumerate(vector_results, start=1):
             meta = v.get("metadata") or {}
             src_id = meta.get("source_id", "corpus")
             passage_citations.append({
@@ -143,14 +163,14 @@ class Oracle:
             "query": query,
             "confidence_score": 0.0,
             "relevance_threshold": MIN_RELEVANCE_SCORE,
-            "primary_quotes": quotes[:3],
+            "primary_quotes": quotes,
             "passage_citations": passage_citations,
             "sources": sources,
             "graph_paths": graph_rels,
         }
         if provider_missing():
             # Without a model there is no answer to write. The passages are the honest result.
-            listed = "\n".join(f'[{pc["ref"]}] "{pc["quote"]}"' for pc in passage_citations)
+            listed = "\n".join(f'[{pc["ref"]}] "{pc["quote"]}"' for pc in passage_citations[:_SHOWN_WITHOUT_MODEL])
             lead = (
                 "Yapay zekâ sağlayıcısı kurulu olmadığı için yazılı bir cevap yok. Soruya en yakın pasajlar aşağıda; "
                 "soruyu cevaplayıp cevaplamadıklarına kendiniz bakın."
@@ -214,7 +234,7 @@ class Oracle:
 
         # Post-generation citation gate: every [P#] the model cites must be one we supplied.
         valid_refs = {str(pc.get("ref", "")).strip("[]").upper() for pc in passage_citations}
-        cited_refs = {m.upper() for m in re.findall(r"\[(P\d+)\]", raw_answer or "", flags=re.IGNORECASE)}
+        cited_refs = _cited_refs(raw_answer or "")
         invalid_refs = sorted(cited_refs - valid_refs)
         if invalid_refs:
             return {
@@ -230,7 +250,7 @@ class Oracle:
                 "evidence_status": "INVALID_CITATION",
                 "provider_invoked": True,
                 "relevance_threshold": MIN_RELEVANCE_SCORE,
-                "primary_quotes": quotes[:3],
+                "primary_quotes": quotes,
                 "passage_citations": passage_citations,
                 "sources": sources,
                 "graph_paths": graph_rels,
@@ -244,9 +264,10 @@ class Oracle:
             evidence_status = "UNCITED_ANSWER"
             confidence_score = min(confidence_score, 0.25)
 
-        # Compare the answer itself with the passages: a valid [P1] does not make a reversed claim true.
-        passages = [str(pc["quote"]) for pc in passage_citations]
-        plain_answer = re.sub(r"\s*\(?\[P\d+\]\)?", "", raw_answer or "", flags=re.IGNORECASE)
+        # Compare the answer itself with the passages it cites: a valid [P1] does not make a reversed claim true.
+        cited_passages = [pc for pc in passage_citations if str(pc["ref"]).upper() in cited_refs]
+        passages = [str(pc["quote"]) for pc in cited_passages or passage_citations]
+        plain_answer = _CITATION_RE.sub("", raw_answer or "")
         sentences = [s for p in passages for s in passage_sentences(p)]
         contradictions = []
         if evidence_status != "NO_DIRECT_ANSWER":
@@ -276,12 +297,13 @@ class Oracle:
             "answer": raw_answer,
             "confidence_score": round(confidence_score, 2),
             "evidence_status": evidence_status,
+            "cited_passages": cited_passages,
             "claim_checks": verify_text(plain_answer, passages, sorted(target_name_parts)),
             "contradictions": contradictions,
             "answer_check": answer_check or "not_checked",
             "provider_invoked": True,
             "relevance_threshold": MIN_RELEVANCE_SCORE,
-            "primary_quotes": quotes[:3],
+            "primary_quotes": quotes,
             "passage_citations": passage_citations,
             "sources": sources,
             "graph_paths": graph_rels,

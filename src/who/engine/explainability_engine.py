@@ -38,6 +38,7 @@ from who.utils.translation import (
     without_name,
 )
 from who.vault.graph_store import GraphStore
+from who.vault.passage_search import search_corpus
 from who.vault.vector_embedder import HASH_MODEL, VectorEmbedder, active_embedding_model, embeddings_leave_this_computer
 
 logger = get_logger("who.engine.explainability")
@@ -128,22 +129,16 @@ class ExplainabilityEngine:
         if other_wording:
             queries += [other_wording, use_corpus_words(other_wording, other_alternatives, own_texts, other_lang)[0]]
         for query in dict.fromkeys(queries):
-            vector_matches = self.vector_store.search_similar(query, top_k=5)
+            matches = search_corpus(
+                self.vector_store, self.dirs.raw_data_dir, query, self.target_name, top_k=8, min_similarity=0.40, translate_query=False
+            )
             embedding_failed = embedding_failed or bool(getattr(self.vector_store, "last_query_embedding_failed", False))
-            if not any(m.get("similarity_score", 0.0) >= 0.40 for m in vector_matches) and self.dirs.raw_data_dir.exists():
-                vector_matches = search_raw_corpus_paragraphs(
-                    self.dirs.raw_data_dir,
-                    query,
-                    top_k=5,
-                    target_name=self.target_name,
-                )
-            elif not self._passages_may_be_sent():
-                # The offline index ranks by shared letters and misses short sentences, so every passage that has
-                # all the words of the claim is added. (With a provider's index only its own passages are used.)
-                vector_matches = vector_matches + search_raw_corpus_paragraphs(
+            if self.dirs.raw_data_dir.exists():
+                # A short sentence can rank low among long passages, so every passage with all the words of the claim is added.
+                matches = matches + search_raw_corpus_paragraphs(
                     self.dirs.raw_data_dir, query, top_k=5, target_name=self.target_name, all_terms=True
                 )
-            for m in vector_matches:
+            for m in matches:
                 quote = (m.get("text", ""), m.get("metadata", {}).get("source_id", "corpus"))
                 if m.get("similarity_score", 0.0) >= 0.40 and quote not in candidate_quotes:
                     candidate_quotes.append(quote)

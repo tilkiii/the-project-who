@@ -10,6 +10,7 @@ from typing import Any, Dict
 
 from rich.console import Console
 from rich.logging import RichHandler
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
@@ -91,7 +92,10 @@ def print_claim_finding(result: Dict[str, Any], offline: bool = False) -> None:
         table.add_row("Note", result.get("required_phrasing", ""))
     quotes = result.get("primary_quotes") or []
     if quotes:
-        table.add_row("Passages", "\n".join(f'[dim]"{q}"[/dim]' for q in quotes[:5]))
+        from who.vault.passage_search import closest_excerpt
+
+        claim = str(result.get("translated_claim") or result.get("original_claim") or "")
+        table.add_row("Passages", "\n".join(f'[dim]"{escape(closest_excerpt(str(q), claim))}"[/dim]' for q in quotes[:5]))
         table.add_row("Sources", ", ".join(result.get("evidence_sources") or []))
     path = (result.get("graph_trace_paths") or [None])[0]
     if path:

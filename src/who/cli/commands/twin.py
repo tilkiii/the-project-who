@@ -24,6 +24,7 @@ from who.engine.simulator import Simulator
 from who.engine.twin_chat import TwinChat
 from who.providers.manager import provider_manager
 from who.utils.logger import console, print_banner, print_claim_finding
+from who.vault.passage_search import closest_excerpt
 from who.vault.vector_embedder import incompatible_index_message, index_state
 
 _DATA_STATUS = {
@@ -217,17 +218,19 @@ def ask(
 
     console.print(f"\n[bold cyan]Question:[/bold cyan] {prompt}")
     status = res.get("evidence_status")
-    n_quotes = len(res.get("primary_quotes") or [])
+    cited = res.get("cited_passages") or []
+    n_quotes = len(cited)
     title, color = _ASK_TITLES.get(status, ("Answer", "green"))
-    console.print(Panel(res.get("answer", ""), title=f"[bold {color}]{title.format(n=n_quotes, s='' if n_quotes == 1 else 's')}[/bold {color}]", border_style=color))
+    console.print(Panel(escape(res.get("answer", "")), title=f"[bold {color}]{title.format(n=n_quotes, s='' if n_quotes == 1 else 's')}[/bold {color}]", border_style=color))
 
     if status in ("ANSWER_NOT_SUPPORTED", "ANSWER_CONTRADICTS_EVIDENCE", "UNCITED_ANSWER"):
         console.print("[bold yellow]The passages below do not show this answer. Do not rely on it.[/bold yellow]")
     if res.get("primary_quotes") and status != "PASSAGES_ONLY":
         is_evidence = status in ("EVIDENCE_MATCHED", "CONTESTED_EVIDENCE")
         console.print(f"[bold white]{'Quotes behind the answer' if is_evidence else 'Passages searched'}:[/bold white]")
-        for q in res.get("primary_quotes", [])[:2]:
-            console.print(f"  [dim]• \"{q}\"[/dim]")
+        for pc in (cited or res.get("passage_citations") or [])[:4]:
+            excerpt = closest_excerpt(pc["quote"], res.get("answer", "") if is_evidence else prompt)
+            console.print(f"[dim]  {escape('[' + pc['ref'] + ']')} \"{escape(excerpt)}\" ({escape(str(pc['source_id']))})[/dim]")
     console.print()
     if status == PROVIDER_FAILED:
         raise typer.Exit(1)

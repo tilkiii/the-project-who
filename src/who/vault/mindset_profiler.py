@@ -22,6 +22,14 @@ from who.utils.text_cleaner import is_boilerplate_or_junk
 logger = get_logger("who.vault.mindset")
 
 
+_NOT_COUNTED = "not counted yet (run `who-twin learn`, then `who-twin build-vault`)"
+
+
+def _counted_words(features: Dict[str, Any]) -> int:
+    """The number of own words that `learn` counted; 0 when it has not run yet."""
+    return int((features.get("corpus_stats") or {}).get("total_words") or 0)
+
+
 class MindsetProfiler:
     """Combines graph metrics, vector quotes, and learned skills into cognitive twin artifacts."""
 
@@ -109,7 +117,7 @@ class MindsetProfiler:
             adjectives_list = []
 
         sample_reply = cleaned_quotes[0][:240] if cleaned_quotes else "My texts say nothing about that."
-        own_words = int((f_dict.get("corpus_stats") or {}).get("total_words") or 0)
+        own_words = _counted_words(f_dict)
 
         # 1. Generate ElizaOS Compliant character.json
         character_data = {
@@ -123,7 +131,7 @@ class MindsetProfiler:
             "bio": [f"Digital twin of {self.target_name}, built from their own texts."]
             + ([f"Writing style in the texts: {cog_style.lower()}."] if cog_style else []),
             "lore": [
-                f"Built from {own_words} words of the person's own texts.",
+                f"Built from {own_words} words of the person's own texts." if own_words else "Built from the person's own texts.",
                 f"Main ideas: {', '.join(top_concepts) if top_concepts else 'none found'}.",
             ],
             "messageExamples": [
@@ -231,15 +239,16 @@ class MindsetProfiler:
         timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
         features = features or {}
         graph_metrics = graph_metrics or {}
-        words = int((features.get("corpus_stats") or {}).get("total_words") or 0)
+        words = _counted_words(features)
         quotes_block = "\n".join(f'> "{q}"' for q in sample_quotes[:5]) or "> (no quotes yet)"
         concepts_block = "\n".join(f"- {c}" for c in top_concepts) or "- (none found)"
         indicators_block = "\n".join(f"- **{name}:** {value}" for name, value in indicator_rows(features, graph_metrics))
         thin = (
             f"\n\nThis is little text (below {MIN_WORDS_RECOMMENDED} words), so most indicators are not shown."
-            if words < MIN_WORDS_RECOMMENDED
+            if 0 < words < MIN_WORDS_RECOMMENDED
             else ""
         )
+        amount = f"{words} words of the person's own text." if words else _NOT_COUNTED
 
         cultural_signals = load_cultural_signals(self.vault_dir)
         cultural_section = ""
@@ -268,7 +277,7 @@ class MindsetProfiler:
 > say how the person will act.
 
 ## The texts
-- {words} words of the person's own text.{thin}
+- {amount}{thin}
 
 ## Writing style
 - {cog_style if cog_style else f"Not shown: {style_note}."}
@@ -331,7 +340,7 @@ Papers on the general topic. They do not describe this person:
 
 | Item | Count |
 | :--- | :--- |
-| Words of the person's own text | {own_words} |
+| Words of the person's own text | {own_words or _NOT_COUNTED} |
 | Quotes kept in the profile | {len(sample_quotes)} |
 | Ideas in the concept graph | {graph_metrics.get("total_nodes", 0)} |
 | Relations between ideas | {graph_metrics.get("total_relationships", 0)} |

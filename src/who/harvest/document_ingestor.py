@@ -9,6 +9,7 @@ import hashlib
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from who.utils.line_wrap import join_wrapped_lines
 from who.utils.local_files import raw_file_for, read_local_text, source_origin
 from who.utils.logger import get_logger
 from who.utils.provenance import (
@@ -73,6 +74,9 @@ class DocumentIngestor:
                 content_markdown = self._parse_pptx_fallback(path)
             else:
                 content_markdown = read_local_text(path)[0]
+            if doc_type not in (".html", ".htm", ".docx", ".pptx"):
+                # A page breaks its lines anywhere, also inside a word. Passages need whole sentences.
+                content_markdown = join_wrapped_lines(content_markdown)
 
         clean_md = clean_text(content_markdown) if content_markdown.strip() else ""
         eff_target = target_name if target_name is not None else self.target_name

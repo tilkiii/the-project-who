@@ -117,13 +117,13 @@ def test_offline_concept_map_uses_key_terms_not_capitalised_words():
         assert rel["quote"]  # every relation keeps a sentence of the text
 
 
-def test_chat_sees_four_passages_cut_at_a_word():
+def test_chat_passages_are_cut_at_a_word():
     dirs = settings.get_target_dirs("Quote Reader")
     (dirs.raw_data_dir / "notes.md").write_text("Garden notes about tomatoes and compost.", encoding="utf-8")
-    passage = ("Compost needs air and water in balance, and I turn the heap every week. " * 12).strip()
+    passage = ("Compost needs air and water in balance, and I turn the heap every week. " * 20).strip()
     chunks = [
-        {"text": f"{i} {passage}", "similarity_score": 0.9, "metadata": {"speaker": "TARGET_PRIMARY"}}
-        for i in range(6)
+        {"text": passage.replace("every week", f"every {i} weeks"), "similarity_score": 0.9, "metadata": {"speaker": "TARGET_PRIMARY"}}
+        for i in range(CHAT_QUOTES + 4)
     ]
     chat = TwinChat("Quote Reader", dirs)
     prompts: list[str] = []
@@ -138,13 +138,14 @@ def test_chat_sees_four_passages_cut_at_a_word():
         chat.respond("How do you look after your compost?")
     assert prompts, "the provider was not called"
     quoted = [ln for ln in prompts[0].splitlines() if ln.startswith('- Quotation: "')]
-    assert len(quoted) == CHAT_QUOTES == 4
+    assert len(quoted) == CHAT_QUOTES
     for line in quoted:
+        if "tomatoes" in line:
+            continue
         body = line[len('- Quotation: "'):-1]
         assert len(body) <= CHAT_QUOTE_CHARS + 1  # + the ellipsis
         assert body.endswith("…")
         assert body[:-1].split()[-1] in passage.split()  # no word cut in half
-    assert CHAT_QUOTE_CHARS == 500
 
 
 @pytest.mark.parametrize(

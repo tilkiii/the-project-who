@@ -36,6 +36,7 @@ from who.vault.graph_analytics import GraphAnalytics
 from who.vault.graph_builder import GraphBuilder
 from who.vault.graph_store import GraphStore
 from who.vault.mindset_profiler import MindsetProfiler
+from who.vault.passage_search import short_quote
 from who.vault.vector_embedder import VectorEmbedder
 
 logger = get_logger("who.vault.source_lifecycle")
@@ -1006,7 +1007,7 @@ class SourceLifecycleManager:
             doc_quotes: List[str] = []
             seen_q: Set[str] = set()
             for p in target_passages:
-                line = str(p.get("text") or "").strip()
+                line = short_quote(str(p.get("text") or "").strip())
                 if len(line) > 35 and not is_boilerplate_or_junk(line) and line not in seen_q:
                     seen_q.add(line)
                     doc_quotes.append(line)

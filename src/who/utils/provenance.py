@@ -323,6 +323,15 @@ _TR_NOT_FIRST_PERSON_RE = re.compile(
 )
 
 
+def _is_label(prefix: str, times_seen: int, mode: str) -> bool:
+    """True when the words before a colon name a speaker: "Ali: ..." and not "He explained the situation: ..."."""
+    if times_seen > 1:
+        return True
+    # A text the person wrote alone has colons too; there only a label that comes back is a speaker.
+    words = prefix.split()
+    return mode != "self" and (len(words) == 1 or (len(words) <= 4 and all(w[0].isupper() or w[0].isdigit() for w in words)))
+
+
 def _sounds_first_person(text: str) -> bool:
     """True when somebody speaks about themselves outside quotation marks."""
     outside = re.sub(r"[\"“”«»][^\"“”«»]*[\"“”«»]", " ", text.replace("’", "'"))
@@ -613,7 +622,10 @@ def segment_passages_with_provenance(
                     )
                     continue
 
-                if target_name and (effective_mode == "interview" or explicit_speaker_prefixes >= 2):
+                if target_name and (
+                    effective_mode == "interview"
+                    or (explicit_speaker_prefixes >= 2 and _is_label(raw_prefix, label_counts.get(norm_prefix, 0), effective_mode))
+                ):
                     # "Two things matter: ..." looks like a label once; the label of a speaker comes back.
                     if label_counts.get(norm_prefix, 0) > 1:
                         last_turn, unknown_paragraph = "other", False

@@ -36,6 +36,13 @@ Profiles with fewer than 100 words of the person's own text are marked `THIN` in
 
 These are word-level signals from the corpus, not psychological measurements of a person.
 
+### Finding the passages
+`ask`, `chat`, `simulate` and `explain` search the texts in two ways and join the two rankings:
+1. **By words**, over every passage of every document. Turkish word forms count as one word.
+2. **By meaning**, over the search index. The index holds up to 150 passages of each document, spread over the whole document; `build-vault` says when a document has more. `WHO_MAX_INDEXED_PASSAGES` raises the limit (one provider call for each passage).
+
+`ask` gives the model up to 24 passages. If the model says that they do not answer the question, it is asked once for other words that an answer may contain, and the search is repeated with them. Only the passages that the answer cites are shown and checked.
+
 ## 3. Behavioral boundaries
 Derived rules (e.g. `[TACTICAL_TRANSACTIONALISM]`, `[STOIC_EQUANIMITY]`) shape the LLM system prompt to reduce persona drift in multi-turn chats.
 
@@ -44,5 +51,3 @@ Derived rules (e.g. `[TACTICAL_TRANSACTIONALISM]`, `[STOIC_EQUANIMITY]`) shape t
 - **`simulate --monte-carlo`:** the model reacts several times, each time from a random sample of the person's passages, and the stances are counted. The counts show how consistent the texts are, not a probability that the real person will act that way.
 - **`arena`:** each twin speaks from its own quotes; the model then lists where they agree and disagree.
 - Without a provider these commands print what is needed and exit with code 1; the SDK and MCP return `REQUIRES_LLM_PROVIDER`. A failed provider call returns an error (`PROVIDER_FAILED`) and never a template.
-
-The older heuristic code (hand-set action weights turned into probabilities, arena agreement scores) is still in the package but no command, SDK or MCP call shows its numbers. It is removed in 1.8.

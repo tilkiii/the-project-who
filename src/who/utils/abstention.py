@@ -47,6 +47,10 @@ _TR_PATTERNS = [
     # "kayıtlarımda nerede yaşadığım belirtilmiyor": passive absence verbs are unambiguous at a distance.
     rf"\b{_TR_SOURCE}\b.*\b(?:bulunmuyor|bulunmamaktad[ıi]r|yer\s+alm[ıi]yor|yer\s+almamaktad[ıi]r|"
     r"geçmiyor|gecmiyor|içermiyor|icermiyor|belirtilmiyor|belirtilmemiş|belirtilmemektedir)\b",
+    # "Verilen pasajlar bu soruyu yanıtlamıyor": the sources are the subject of the sentence.
+    rf"^\W*(?:(?:verilen|verdiğiniz|sunulan|eldeki|mevcut|bu|yukar[ıi]daki|incelenen)\s+){{0,2}}{_TR_SOURCE}\b.*\b"
+    r"(?:yan[ıi]tla|cevapla|(?:yan[ıi]t|cevap)\s+ver|söyle|değin|söz\s+et|bahset|aç[ıi]kla|göster)"
+    r"m(?:[ıiuü]yor|emektedir|amaktad[ıi]r)\b",
     rf"\b{_TR_SOURCE}\b.*\b(?:doğrulayam[ıi]yorum|dogrulayamiyorum|doğrulanam[ıi]yor|dogrulanamiyor)\b",
 ]
 
@@ -131,5 +135,5 @@ def is_abstaining_answer(text: str) -> bool:
     if not sents or not (is_abstention_sentence(sents[0]) or _abstains_then_describes_source(sents[0])):
         return False
     return not any(
-        _CITED_TURN_RE.search(s) and re.search(r"\[P\d+\]", s, re.IGNORECASE) for s in sents[1:]
+        _CITED_TURN_RE.search(s) and re.search(r"\[P\d+[^\]]*\]", s, re.IGNORECASE) for s in sents[1:]
     )

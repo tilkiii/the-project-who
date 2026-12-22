@@ -6,7 +6,7 @@ Replaces the heuristic Monte Carlo sweep when an LLM provider is active.
 Method
 ------
 1. Retrieve a pool of the target's own primary passages relevant to the scenario
-   (vector search + lexical fallback, target speaker only).
+   (by meaning and by words, target speaker only).
 2. Draw ``samples`` bootstrap subsets of that pool (with replacement, shuffled order).
    Each subset is a different, equally plausible view of "what the subject has said
    that bears on this".
@@ -36,7 +36,7 @@ from who.config import ProviderCallError, call_llm, settings
 from who.engine.claim_verifier import decompose, passage_sentences, stance_contradiction
 from who.engine.provider_gate import provider_failed, provider_missing, requires_provider
 from who.utils.logger import get_logger
-from who.utils.translation import search_across_languages
+from who.vault.passage_search import search_corpus
 from who.vault.vector_embedder import VectorEmbedder
 
 logger = get_logger("who.engine.ensemble")
@@ -97,7 +97,7 @@ class EnsembleSimulator:
         pool: List[Dict[str, Any]] = []
         seen: set[str] = set()
 
-        def _add(item: Dict[str, Any], origin: str) -> None:
+        def _add(item: Dict[str, Any]) -> None:
             text = " ".join(str(item.get("text") or "").split())
             meta = item.get("metadata") or {}
             if not text or text in seen:
@@ -115,18 +115,13 @@ class EnsembleSimulator:
                 "source_id": meta.get("source_id"),
                 "passage_id": meta.get("passage_id"),
                 "similarity_score": round(float(item.get("similarity_score", 0.0)), 3),
-                "retrieval": origin,
             })
 
-        for item in self.vector_store.search_similar(scenario, top_k=pool_size):
-            _add(item, "vector")
-        if len(pool) < pool_size and self.dirs.raw_data_dir.exists():
-            for item in search_across_languages(
-                self.dirs.raw_data_dir, scenario, self.target_name, top_k=pool_size
-            ):
-                _add(item, "lexical")
-                if len(pool) >= pool_size:
-                    break
+        for item in search_corpus(
+            self.vector_store, self.dirs.raw_data_dir, scenario, self.target_name,
+            top_k=pool_size, min_similarity=MIN_RELEVANCE,
+        ):
+            _add(item)
 
         for idx, item in enumerate(pool, start=1):
             item["ref"] = f"Q{idx}"

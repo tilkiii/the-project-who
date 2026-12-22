@@ -33,6 +33,7 @@ from who.vault.graph_analytics import GraphAnalytics
 from who.vault.graph_builder import GraphBuilder
 from who.vault.graph_store import GraphStore
 from who.vault.mindset_profiler import MindsetProfiler
+from who.vault.passage_search import short_quote
 from who.vault.vector_embedder import VectorEmbedder, embeddings_leave_this_computer, index_state
 
 
@@ -343,7 +344,7 @@ def _load_target_documents(doc_files: List[Path], target: str) -> Tuple[List[dic
             doc_quotes: List[str] = []
             seen_doc_q: set[str] = set()
             for p in target_passages:
-                line = str(p.get("text") or "").strip()
+                line = short_quote(str(p.get("text") or "").strip())
                 if len(line) > 30 and not is_boilerplate_or_junk(line) and line not in seen_doc_q:
                     seen_doc_q.add(line)
                     doc_quotes.append(line)
@@ -448,6 +449,11 @@ def build_vault(
     total_chunks = ve.add_documents(documents, replace=True)
     vector_backend = "ChromaDB" if ve.collection is not None else "Local Cosine Vector Index"
     console.print(f"[*] Embedded {total_chunks} text chunks into {vector_backend}...")
+    if total_chunks < ve.passages_total:
+        console.print(
+            f"[dim]    {ve.passages_total} passages were found. The search by meaning uses {total_chunks} of them; the word "
+            "search uses all. Set WHO_MAX_INDEXED_PASSAGES to index more (one provider call for each passage).[/dim]"
+        )
 
     # 5. Synthesize Mindset Profile & ElizaOS character.json
     console.print("[*] Synthesizing character.json (ElizaOS standard) and mindset profile...")

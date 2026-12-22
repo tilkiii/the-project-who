@@ -19,7 +19,7 @@ from who.utils.abstention import abstention_sentences, introduces_specifics
 from who.utils.logger import get_logger
 from who.utils.provenance import is_turkish_message
 from who.utils.text_cleaner import is_boilerplate_or_junk
-from who.utils.translation import search_across_languages
+from who.vault.passage_search import search_corpus
 from who.vault.vector_embedder import VectorEmbedder
 
 logger = get_logger("who.engine.twin_chat")
@@ -49,8 +49,8 @@ _MIN_BIO_SUPPORT = 0.5
 
 
 # How much of the person's own text a chat reply sees.
-CHAT_QUOTES = 4
-CHAT_QUOTE_CHARS = 500
+CHAT_QUOTES = 16
+CHAT_QUOTE_CHARS = 1000
 _MIN_QUOTE_CHARS = 8  # "Et yemem." is a statement too
 
 
@@ -309,22 +309,13 @@ class TwinChat:
         quotes_ctx = ""
         valid_quotes: List[str] = []
         if not is_pure_social:
-            context_chunks = self.vector_store.search_similar(user_message, top_k=6)
-            for c in context_chunks:
-                if (c.get("metadata") or {}).get("speaker", "TARGET_PRIMARY") != "TARGET_PRIMARY":
-                    continue
-                if float(c.get("similarity_score", 0.0)) < 0.35:
-                    continue
+            for c in search_corpus(
+                self.vector_store, self.dirs.raw_data_dir, user_message, self.target_name, top_k=CHAT_QUOTES
+            ):
                 text = (c.get("text") or "").strip()
                 if not is_boilerplate_or_junk(text, min_length=_MIN_QUOTE_CHARS):
                     valid_quotes.append(text)
-            if not valid_quotes and self.dirs.raw_data_dir.exists():
-                for c in search_across_languages(self.dirs.raw_data_dir, user_message, self.target_name, top_k=CHAT_QUOTES):
-                    text = (c.get("text") or "").strip()
-                    if not is_boilerplate_or_junk(text, min_length=_MIN_QUOTE_CHARS):
-                        valid_quotes.append(text)
-            # Up to four passages, each up to 500 characters and cut at a word: the reply can rest on the
-            # person's own words instead of two short fragments. Repeated passages are shown once.
+            # Whole passages: the reply can rest on the person's own words instead of short fragments.
             valid_quotes = list(dict.fromkeys(valid_quotes))
             if valid_quotes:
                 quotes_ctx = "\n".join(

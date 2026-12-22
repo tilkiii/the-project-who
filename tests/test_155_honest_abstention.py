@@ -213,10 +213,7 @@ def test_turkish_name_does_not_make_an_english_question_turkish(monkeypatch):
 
 
 def test_ask_offline_prefers_lexical_evidence(target_x, monkeypatch):
-    """The offline branch compared the provider's display name with "offline" and never ran."""
-    calls = []
-    real = oracle_mod.search_across_languages
-    monkeypatch.setattr(oracle_mod, "search_across_languages", lambda *a, **k: calls.append(1) or real(*a, **k))
+    """The offline index compares letters, so the passages found by their words come first."""
     monkeypatch.setattr(
         oracle_mod.VectorEmbedder,
         "search_similar",
@@ -225,5 +222,5 @@ def test_ask_offline_prefers_lexical_evidence(target_x, monkeypatch):
         ],
     )
     res = Oracle("Target X", target_x).ask("What about empirical verification?")
-    assert calls
     assert res["primary_quotes"][0] != "Vector passage."
+    assert "Vector passage." in res["primary_quotes"]
