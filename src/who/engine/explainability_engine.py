@@ -39,6 +39,23 @@ from who.vault.vector_embedder import HASH_MODEL, VectorEmbedder, active_embeddi
 logger = get_logger("who.engine.explainability")
 
 
+def _counted(results: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Passages for and against across several checks of one claim: a passage counts once."""
+    if not all("aligned_quote_indices" in r for r in results):
+        return {
+            "aligned_quotes_count": max(r["aligned_quotes_count"] for r in results),
+            "contradicting_quotes_count": max(r["contradicting_quotes_count"] for r in results),
+        }
+    aligned = sorted({i for r in results for i in r["aligned_quote_indices"]})
+    against = sorted({i for r in results for i in r["contradicting_quote_indices"]})
+    return {
+        "aligned_quotes_count": len(aligned),
+        "contradicting_quotes_count": len(against),
+        "aligned_quote_indices": aligned,
+        "contradicting_quote_indices": against,
+    }
+
+
 # Results of the word check that the meaning check may change. It never turns a contradiction into support.
 _UNDECIDED = ("UNSUPPORTED", "TOPICAL_OVERLAP_ONLY", "PARTIALLY_SUPPORTED", "CONTRADICTED_BY_CORPUS")
 
@@ -151,6 +168,7 @@ class ExplainabilityEngine:
                     **alignment,
                     "status": "TOPICAL_OVERLAP_ONLY",
                     "contradicting_quotes_count": 0,
+                    "contradicting_quote_indices": [],
                     "claims": [{"claim": original_claim, "status": "TOPICAL_OVERLAP_ONLY"}],
                 }
             elif alignment["status"] == "SUPPORTED":
@@ -165,23 +183,34 @@ class ExplainabilityEngine:
                 meaning = None
         elif meaning:
             supports = meaning["verdict"] == "supports"
+            decided = meaning.get("indices", [meaning["index"]])
+            counted = decided
+            word_against = alignment.get("contradicting_quote_indices") or sorted({i for i, _ in alignment.get("contradicting_sentences", [])})
             if supports and alignment["status"] in ("CONTRADICTED_BY_CORPUS", "CONTESTED") and conflict_is_real(
                 original_claim, [(s, quotes[i]) for i, s in alignment.get("contradicting_sentences", [])]
             ):
                 status = "CONTESTED"  # one passage for the claim and one against it
+                counted = list(dict.fromkeys([*decided, *word_against]))
+                counts = (len(decided), len(counted) - len(decided))
             elif not supports and alignment["status"] in ("SUPPORTED", "CONTESTED"):
                 status = "CONTESTED"
+                word_for = [i for i in alignment.get("aligned_quote_indices", []) if i not in decided]
+                counted = list(dict.fromkeys([*word_for, *decided]))
+                counts = (len(word_for), len(decided))
             elif supports:
                 status = "PARTIALLY_SUPPORTED" if meaning["details"] else "SUPPORTED"
+                counts = (len(decided), 0)
             else:
                 status = "CONTRADICTED_BY_CORPUS"
+                counts = (0, len(decided))
             alignment = {
                 **alignment,
                 "status": status,
                 "unverified_details": meaning["details"] if status == "PARTIALLY_SUPPORTED" else [],
-                "aligned_quotes_count": int(supports),
-                "contradicting_quotes_count": int(not supports),
-                "relevant_quote_indices": meaning.get("indices", [meaning["index"]]),
+                "aligned_quotes_count": counts[0],
+                "contradicting_quotes_count": counts[1],
+                "relevant_quote_indices": decided,
+                "counted_quote_indices": counted,
                 "claims": [{"claim": original_claim, "status": status}],
             }
         if language_mismatch and not translated_claim and alignment["status"] in ("UNSUPPORTED", "TOPICAL_OVERLAP_ONLY"):
@@ -217,52 +246,15 @@ class ExplainabilityEngine:
             # TOPICAL_OVERLAP_ONLY: passages touch the topic but take no clear direction on the claim
             confidence_score = round(min(0.30, base_score * 0.5), 2)
 
-        src_label = ", ".join(sources) if sources else "analyzed corpus"
-        if status == "CONTRADICTED_BY_CORPUS":
-            req_phrase = (
-                f"Based on observed evidence from {src_label}, primary statements conflict with "
-                f"{calibrated_claim} (contradicting_quotes={alignment['contradicting_quotes_count']}). "
-                f"Confidence Score: {int(confidence_score * 100)}%."
-            )
-        elif status == "CONTESTED":
-            req_phrase = (
-                f"Observed evidence from {src_label} contains conflicting signals regarding "
-                f"{calibrated_claim} (aligned={alignment['aligned_quotes_count']}, "
-                f"contradicting={alignment['contradicting_quotes_count']}). "
-                f"Confidence Score: {int(confidence_score * 100)}%."
-            )
-        elif status == "TOPICAL_OVERLAP_ONLY":
-            req_phrase = (
-                f"Observed passages in {src_label} discuss overlapping topics for {calibrated_claim}, "
-                f"without clear directional stance confirmation (Confidence Score: {int(confidence_score * 100)}%)."
-            )
-        elif status == "PARTIALLY_SUPPORTED" and not alignment.get("unverified_details"):
-            req_phrase = (
-                f"Observed evidence from {src_label} uses the words of {calibrated_claim}, but the meaning check did "
-                f"not confirm that it says so. Confidence Score: {int(confidence_score * 100)}%."
-            )
-        elif status == "PARTIALLY_SUPPORTED":
-            req_phrase = (
-                f"Observed evidence from {src_label} supports the core of {calibrated_claim}, but not these "
-                f"details, which no passage mentions: {', '.join(alignment.get('unverified_details', []))}. "
-                f"Confidence Score: {int(confidence_score * 100)}%."
-            )
-        elif status == "SUPPORTED":
-            req_phrase = (
-                f"Based on observed evidence from {src_label}, the data suggests a plausible alignment with "
-                f"{calibrated_claim}. Confidence Score: {int(confidence_score * 100)}% "
-                f"(Derived from {len(supporting_quotes)} supporting primary quotes)."
-            )
-        elif status == "LANGUAGE_MISMATCH":
-            req_phrase = (
-                f"Not checked: {calibrated_claim} is in another language than the corpus, and offline mode cannot "
-                "translate it. Restate the claim in the language of the corpus or configure an LLM provider."
-            )
-        else:
-            req_phrase = (
-                f"Insufficient observed evidence in {src_label} to support {calibrated_claim}. "
-                f"Confidence Score: {int(confidence_score * 100)}%."
-            )
+        evidence_check = "meaning" if meaning else "words" if ProviderFailures.count == failures_before else "words (meaning check failed)"
+        counted_idx = set(alignment.get("counted_quote_indices", relevant_idx))
+        evidence = {
+            "supporting": int(alignment["aligned_quotes_count"]),
+            "contradicting": int(alignment["contradicting_quotes_count"]),
+            "sources": len({src for i, (_, src) in enumerate(candidate_quotes) if i in counted_idx}),
+            "checked_by": evidence_check,
+        }
+        req_phrase = self._plain_statement(status, calibrated_claim, evidence, alignment.get("unverified_details", []))
 
         # Build explainability payload
         explanation = {
@@ -277,11 +269,13 @@ class ExplainabilityEngine:
             "passage_search": (
                 "words (embedding failed)" if embedding_failed else "words" if active_embedding_model() == HASH_MODEL else "semantic"
             ),
-            "evidence_check": "meaning" if meaning else "words" if ProviderFailures.count == failures_before else "words (meaning check failed)",
+            "evidence_check": evidence_check,
             "deciding_quote": meaning.get("quote") if meaning else None,
             "calibrated_probabilistic_statement": calibrated_claim,
+            # Deprecated: the amount of evidence, not the chance of being right. Removed in 2.0; use "evidence".
             "confidence_score": confidence_score,
             "confidence_rating_str": f"{int(confidence_score * 100)}%",
+            "evidence": evidence,
             "evidence_alignment_status": status,
             "aligned_quotes_count": alignment["aligned_quotes_count"],
             "contradicting_quotes_count": alignment["contradicting_quotes_count"],
@@ -295,6 +289,30 @@ class ExplainabilityEngine:
         }
 
         return explanation
+
+    @staticmethod
+    def _plain_statement(status: str, claim: str, evidence: Dict[str, Any], details: List[str]) -> str:
+        """One sentence that says what the texts show, with no percentage."""
+        n_for, n_against = evidence["supporting"], evidence["contradicting"]
+        passages = lambda n: f"{n} passage{'s' if n != 1 else ''}"  # noqa: E731
+        if status == "SUPPORTED":
+            return f"The person's texts support this claim ({passages(n_for)}): {claim}."
+        if status == "PARTIALLY_SUPPORTED" and details:
+            return f"The person's texts support part of this claim, but no passage mentions: {', '.join(details)}."
+        if status == "PARTIALLY_SUPPORTED":
+            return "The person's texts use the words of this claim, but the meaning check did not confirm that they say it."
+        if status == "CONTRADICTED_BY_CORPUS":
+            return f"The person's texts say the opposite ({passages(n_against)}): {claim}."
+        if status == "CONTESTED":
+            return f"The person's texts point both ways: {n_for} for, {n_against} against."
+        if status == "TOPICAL_OVERLAP_ONLY":
+            return "The person's texts touch this topic but take no clear position on the claim."
+        if status == "LANGUAGE_MISMATCH":
+            return (
+                f"Not checked: {claim} is in another language than the texts, and offline mode cannot translate it. "
+                "Restate the claim in the language of the texts or configure an AI provider."
+            )
+        return f"The person's texts say nothing that supports this claim: {claim}."
 
     def _passages_may_be_sent(self) -> bool:
         """
@@ -322,8 +340,8 @@ class ExplainabilityEngine:
         return {
             **best,
             "status": status,
-            "aligned_quotes_count": a["aligned_quotes_count"] + b["aligned_quotes_count"],
-            "contradicting_quotes_count": a["contradicting_quotes_count"] + b["contradicting_quotes_count"],
+            # A passage found by both wordings is one passage.
+            **_counted([a, b]),
             "relevant_quote_indices": sorted({*a["relevant_quote_indices"], *b["relevant_quote_indices"]}),
             "contradicting_sentences": list(
                 dict.fromkeys([*a.get("contradicting_sentences", []), *b.get("contradicting_sentences", [])])
@@ -422,8 +440,7 @@ class ExplainabilityEngine:
         return {
             "status": status,
             "unverified_details": details if status == "PARTIALLY_SUPPORTED" else [],
-            "aligned_quotes_count": max(r["aligned_quotes_count"] for r in results),
-            "contradicting_quotes_count": max(r["contradicting_quotes_count"] for r in results),
+            **_counted(results),
             "relevant_quote_indices": sorted({i for r in results for i in r["relevant_quote_indices"]}),
             "contradicting_sentences": list(dict.fromkeys(x for r in results for x in r.get("contradicting_sentences", []))),
             "claims": [{"claim": p, "status": s} for p, s in zip(parts, statuses)],
@@ -443,6 +460,8 @@ class ExplainabilityEngine:
                 "status": "CONTESTED" if dissonance_info.get("has_dissonance_tension") else "UNSUPPORTED",
                 "aligned_quotes_count": 0,
                 "contradicting_quotes_count": 0,
+                "aligned_quote_indices": [],
+                "contradicting_quote_indices": [],
                 "relevant_quote_indices": [],
             }
 
@@ -453,6 +472,8 @@ class ExplainabilityEngine:
                 "status": "UNSUPPORTED",
                 "aligned_quotes_count": 0,
                 "contradicting_quotes_count": 0,
+                "aligned_quote_indices": [],
+                "contradicting_quote_indices": [],
                 "relevant_quote_indices": [],
             }
 
@@ -460,6 +481,8 @@ class ExplainabilityEngine:
         contradicting = 0
         topical = 0
         relevant_idx: List[int] = []
+        aligned_idx: List[int] = []
+        contradicting_idx: List[int] = []
         aligned_content: set = set()
         aligned_sentences: List[str] = []
         contradicting_sentences: List[tuple] = []
@@ -491,8 +514,10 @@ class ExplainabilityEngine:
             relevant_idx.append(idx)
             if verdict == "contradicting":
                 contradicting += 1
+                contradicting_idx.append(idx)
             elif verdict == "aligned":
                 aligned += 1
+                aligned_idx.append(idx)
             else:
                 topical += 1
 
@@ -528,6 +553,8 @@ class ExplainabilityEngine:
             "unverified_details": unverified_details,
             "aligned_quotes_count": aligned,
             "contradicting_quotes_count": contradicting,
+            "aligned_quote_indices": aligned_idx,
+            "contradicting_quote_indices": contradicting_idx,
             "relevant_quote_indices": relevant_idx,
             "contradicting_sentences": contradicting_sentences,
             "word_choices": word_choices,

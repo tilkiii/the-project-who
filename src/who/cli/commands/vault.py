@@ -16,7 +16,8 @@ from rich.table import Table
 from who.cli.commands.common import resolve_existing_target
 from who.config import ProfileSlugCollisionError, _is_tracked_demo_profile, settings
 from who.learn.academic_researcher import AcademicResearcher
-from who.learn.feature_extractor import FeatureExtractor
+from who.learn.feature_extractor import MIN_WORDS_RECOMMENDED, FeatureExtractor
+from who.learn.indicators import NOT_ENOUGH, indicator_rows
 from who.learn.prompt_optimizer import PromptOptimizer
 from who.learn.skill_synthesizer import SkillSynthesizer
 from who.learn.topic_mapper import TopicMapper
@@ -145,7 +146,7 @@ def learn(
         raise typer.Exit(1)
 
     # 1. Feature Extraction
-    console.print("[*] Extracting negation-aware psychometrics, Bayesian 95% credible intervals, CAPS matrix, and chronomics...")
+    console.print("[*] Counting words, markers and topics in the person's own texts...")
     fe = FeatureExtractor(output_dir=dirs.learned_skills_dir)
     features = fe.extract_features(texts, documents=docs)
 
@@ -188,58 +189,23 @@ def learn(
     po.optimize_prompts(target, skill)
 
     # Display Results Table
-    table = Table(title=f"Learned Behavioral Architecture: {target}", header_style="bold cyan")
-    table.add_column("Category", style="bold white", width=28)
-    table.add_column("Observed Empirical Value", style="white")
+    table = Table(title=f"What the texts show: {target}", header_style="bold cyan")
+    table.add_column("Indicator", style="bold white", width=34)
+    table.add_column("From the texts", style="white")
 
-    cog_style = skill.get("behavioral_profile", {}).get("cognitive_style", "Empirical")
-    social_orient = skill.get("behavioral_profile", {}).get("social_orientation", "Balanced")
-    cal_ratio = skill.get("behavioral_profile", {}).get("calibration_ratio", 1.0)
+    profile = skill.get("behavioral_profile", {})
+    words = int(features.get("corpus_stats", {}).get("total_words", 0) or 0)
     top_terms = ", ".join(features.get("top_characteristic_terms", [])[:6])
-
-    manip = features.get("epistemic_manipulation_index", {})
-    manip_ci = manip.get("credible_interval_95", [0.0, 1.0])
-    loss_av = features.get("loss_aversion_index", {})
-    loss_ci = loss_av.get("credible_interval_95", [1.0, 2.5])
-    pref = features.get("stated_vs_revealed_preference", {})
-    caps = features.get("caps_contextual_matrix", {})
-    chron = features.get("chronomics", {}).get("circadian_drift_summary", {})
-
-    table.add_row("Cognitive Style", f"[bold green]{cog_style}[/bold green]")
-    table.add_row("Social Orientation", social_orient)
-    table.add_row("Epistemic Calibration", f"{cal_ratio} (tentative/certainty marker ratio)")
     table.add_row(
-        "Manipulation Index (95% CI)",
-        f"{manip.get('score_pct', '0%')} [95% CI: {manip_ci[0]}–{manip_ci[1]}] ({manip.get('risk_tier', 'EMPIRICALLY_CALIBRATED')})"
+        "The person's own words",
+        f"{words} words" + ("" if words >= MIN_WORDS_RECOMMENDED else f" [yellow](thin: below {MIN_WORDS_RECOMMENDED})[/yellow]"),
     )
+    table.add_row("Writing style", profile.get("cognitive_style") or f"[dim]{profile.get('cognitive_style_note') or 'not enough data'}[/dim]")
+    for name, value in indicator_rows(features):
+        table.add_row(name, f"[dim]{value}[/dim]" if value.startswith(NOT_ENOUGH) else value)
+    table.add_row("Frequent words", top_terms or "[dim]none[/dim]")
     table.add_row(
-        "Loss Aversion β (95% CI)",
-        f"β={loss_av.get('estimated_score', 1.5)} [95% CI: {loss_ci[0]}–{loss_ci[1]}] ({loss_av.get('evidence_density_tier', 'MODERATE')})"
-    )
-    if pref:
-        table.add_row(
-            "Stated vs. Revealed Pref.",
-            f"Δ={pref.get('preference_divergence_index', 0.0)} ({pref.get('verdict', 'CONGRUENT_ACTION_AND_RHETORIC')})"
-        )
-    if caps:
-        table.add_row(
-            "CAPS Contextual Plasticity",
-            f"Plasticity={caps.get('contextual_plasticity_index', 0.0)} across {len(caps.get('if_then_signatures', []))} IF-THEN domains"
-        )
-    pub_priv = features.get("public_vs_private_divergence", {})
-    if pub_priv.get("available"):
-        table.add_row(
-            "Public vs. Private Persona",
-            f"Δ={pub_priv.get('divergence_index')} ({pub_priv.get('verdict')})"
-        )
-    if chron:
-        table.add_row(
-            "Circadian Epistemic Drift",
-            f"Night epistemic filter shift: {chron.get('epistemic_filter_decay_pct', 0)}%, TTR shift: {chron.get('lexical_diversity_decay_pct', 0)}%"
-        )
-    table.add_row("Characteristic Terms", top_terms or "empirical analysis")
-    table.add_row(
-        "Academic Research Agent",
+        "Literature search",
         f"{len(lit)} papers parsed" if do_research else "skipped (offline mode, no network)",
     )
 
@@ -303,7 +269,7 @@ def topics(
     console.print(table)
     console.print(f"\n[italic cyan]Evolution Summary:[/italic cyan] {e_data.get('summary', '')}\n")
 
-    # 2. Render Cognitive Chronomics (Circadian Drift)
+    # 2. Texts by time of day (measured per window; no drift label)
     chron_file = dirs.learned_skills_dir / "chronomics.json"
     chron_data = {}
     if chron_file.exists():
@@ -320,11 +286,11 @@ def topics(
             pass
 
     if chron_data and chron_data.get("metrics_by_window"):
-        c_table = Table(title=f"⏰ Cognitive Chronomics: Circadian Drift Analysis ({target})", header_style="bold yellow")
+        c_table = Table(title=f"Texts by time of day: {target}", header_style="bold yellow")
         c_table.add_column("Circadian Window", style="bold white", width=18)
         c_table.add_column("Time Range", style="dim", width=16)
         c_table.add_column("Lexical Diversity (TTR)", style="green", width=22)
-        c_table.add_column("Epistemic Calibration", style="cyan", width=22)
+        c_table.add_column("Hedging / certain words", style="cyan", width=22)
         c_table.add_column("Certainty / 1k", style="magenta", width=16)
         c_table.add_column("Critical Tone / 1k", style="red", width=18)
 
@@ -345,13 +311,6 @@ def topics(
                     str(metrics.get("critical_density", 0.0)),
                 )
         console.print(c_table)
-
-        if chron_data.get("probabilistic_statement"):
-            console.print(Panel(
-                f"[yellow]{chron_data.get('probabilistic_statement')}[/yellow]",
-                title="[bold yellow]Circadian Cognitive Drift Report[/bold yellow]",
-                border_style="yellow"
-            ))
         console.print()
 
 
@@ -589,7 +548,7 @@ def graph(
         metrics = json.load(f)
 
     # Render top influential concepts
-    table = Table(title=f"Knowledge Graph Analytics (GDS): {target}", header_style="bold cyan")
+    table = Table(title=f"Most connected ideas in the concept graph: {target}", header_style="bold cyan")
     table.add_column("Concept / Entity", style="bold white")
     table.add_column("Type", style="dim")
     table.add_column("PageRank", style="green")
@@ -599,7 +558,7 @@ def graph(
     top_nodes = metrics.get("top_influential_concepts") or []
     legacy_schema = False
     if not top_nodes and metrics.get("top_influencers"):
-        # Legacy graph_metrics.json (e.g. the bundled demo): [{"name", "score"}] instead of full GDS metrics
+        # Legacy graph_metrics.json (e.g. the bundled demo): [{"name", "score"}] instead of the full metrics
         legacy_schema = True
         top_nodes = [
             {"node": n.get("name"), "type": n.get("type", "Concept"), "pagerank": n.get("score")}
@@ -632,7 +591,7 @@ def graph(
     # Render community clusters
     clusters = metrics.get("community_clusters", [])
     if clusters:
-        c_table = Table(title="Concept Community Clusters (Louvain / Modularity)", header_style="bold magenta")
+        c_table = Table(title="Groups of ideas that appear together", header_style="bold magenta")
         c_table.add_column("Cluster ID", width=12)
         c_table.add_column("Size", width=8)
         c_table.add_column("Core Members", style="white")
@@ -641,46 +600,20 @@ def graph(
             c_table.add_row(str(cl.get("cluster_id")), str(cl.get("size")), ", ".join(cl.get("members", [])[:6]))
         console.print(c_table)
 
-    # Render Cognitive Dissonance Clusters ([CONTRADICTS])
-    cog_diss = metrics.get("cognitive_dissonance", {})
-    diss_clusters = cog_diss.get("dissonance_clusters", [])
+    # Conflicting statements: the groups of ideas joined by [CONTRADICTS] relations, as found. No score.
+    diss_clusters = (metrics.get("cognitive_dissonance") or {}).get("dissonance_clusters", [])
     if diss_clusters:
-        d_table = Table(title=f"⚡ Graph-Driven Cognitive Dissonance Tensions ([CONTRADICTS]): {target}", header_style="bold red")
-        d_table.add_column("Cluster ID", width=10)
-        d_table.add_column("Conflicting Concepts / Nodes", style="bold white", width=34)
-        d_table.add_column("Dissonance Score", style="red", width=16)
-        d_table.add_column("Conflict Summary", style="dim")
-
+        d_table = Table(title=f"Ideas with conflicting statements: {target}", header_style="bold red")
+        d_table.add_column("Group", width=8)
+        d_table.add_column("Ideas", style="bold white", width=40)
+        d_table.add_column("What conflicts", style="dim")
         for cl in diss_clusters:
-            d_table.add_row(
-                str(cl.get("cluster_id")),
-                " ⚡ ".join(cl.get("concepts", [])[:3]),
-                f"{int(cl.get('mean_dissonance_score', 0) * 100)}%",
-                cl.get("primary_conflict", ""),
-            )
+            d_table.add_row(str(cl.get("cluster_id")), " / ".join(cl.get("concepts", [])[:3]), cl.get("primary_conflict", ""))
         console.print(d_table)
-
-    if cog_diss.get("probabilistic_statement"):
-        console.print(Panel(
-            f"[bold red]{cog_diss.get('probabilistic_statement')}[/bold red]",
-            title="[bold red]Cognitive Dissonance Clusters & Tension Summary[/bold red]",
-            border_style="red"
-        ))
-
-    net_phys = metrics.get("network_physics", {})
-    if net_phys:
-        ising = net_phys.get("ising_spin_glass", {})
-        spec = net_phys.get("spectral_laplacian", {})
-        console.print(Panel(
-            f"[bold white]Signed-Graph Balance Energy (Ising-style, H):[/bold white] [cyan]{ising.get('hamiltonian_ground_energy_H', 0.0)}[/cyan] • "
-            f"[bold white]Frustrated Bonds:[/bold white] [red]{ising.get('frustrated_bonds_count', 0)}[/red] • "
-            f"[bold white]Structural Frustration (Φ):[/bold white] [yellow]{ising.get('structural_frustration_index', 0.0)}[/yellow]\n"
-            f"[bold white]Spectral Algebraic Connectivity (Fiedler λ₂):[/bold white] [green]{spec.get('algebraic_connectivity_lambda2', 0.0)}[/green] • "
-            f"[bold white]Spectral Radius (λ_max):[/bold white] {spec.get('spectral_radius_lambda_max', 0.0)} "
-            f"[dim]({spec.get('topology_regime', 'MODULAR')})[/dim]",
-            title="[bold cyan]🔗 Signed-Graph Structural Balance (Ising-style energy & Spectral Laplacian)[/bold cyan]",
-            border_style="cyan",
-        ))
+    else:
+        console.print(
+            f"No conflicting statements found among {metrics.get('total_relationships', 0)} relation(s) between ideas."
+        )
     console.print()
 
 

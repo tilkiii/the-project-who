@@ -56,12 +56,13 @@ def test_cli_harvest_and_pipeline(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     # 7. Evaluate Profile
     res_eval = runner.invoke(app, ["evaluate-profile", "--target", target])
     assert res_eval.exit_code == 0
-    assert "Overall Scientific Integrity Rating" in res_eval.output
+    assert "Profile data:" in res_eval.output  # 1.7.0: counts, no overall rating
+    assert "%" not in res_eval.output
 
     # 8. Explain
     res_explain = runner.invoke(app, ["explain", "--target", target, "--claim", "Target rejects centralized governance"])
     assert res_explain.exit_code == 0
-    assert "Observed Pattern" in res_explain.output
+    assert "Evidence" in res_explain.output and "passage" in res_explain.output
 
     # 9. Psych Insights
     res_psych = runner.invoke(app, ["psych-insights", "--target", target])
@@ -73,11 +74,11 @@ def test_cli_harvest_and_pipeline(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
 
     # 11. Simulate
     res_sim = runner.invoke(app, ["simulate", "--target", target, "--scenario", "An enterprise asks Target to endorse proprietary closed systems"])
-    assert res_sim.exit_code == 0
+    assert res_sim.exit_code == 1 and "needs an AI provider" in res_sim.output  # 1.7.0
 
     # 12. Compose
     res_compose = runner.invoke(app, ["compose", "--target", target, "--goal", "Invite Target to keynote on open consensus"])
-    assert res_compose.exit_code == 0
+    assert res_compose.exit_code == 1 and "needs an AI provider" in res_compose.output  # 1.7.0
 
     # 13. Providers Audit
     res_prov = runner.invoke(app, ["providers"])

@@ -1076,7 +1076,6 @@ class SourceLifecycleManager:
                 "graph_nodes": 0,
                 "graph_relationships": 0,
                 "evaluation_verdict": "EMPTY_CORPUS",
-                "overall_evaluation_score": None,
             }
 
         skills_dir.mkdir(parents=True, exist_ok=True)
@@ -1168,7 +1167,7 @@ class SourceLifecycleManager:
             preserve_existing_quotes=False,
         )
 
-        # 9. Re-evaluate Profile Consistency & Citation Veracity
+        # 9. Check the rebuilt profile's data
         ev = ProfileEvaluator(self.target_name, self.dirs).evaluate_profile()
 
         return {
@@ -1179,7 +1178,6 @@ class SourceLifecycleManager:
             "graph_nodes": int(graph_metrics.get("total_nodes", 0)),
             "graph_relationships": int(graph_metrics.get("total_relationships", 0)),
             "evaluation_verdict": ev.get("evaluation_verdict"),
-            "overall_evaluation_score": ev.get("overall_evaluation_score"),
         }
 
     def _purge_derived_profile_artifacts(

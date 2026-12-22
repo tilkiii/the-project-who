@@ -304,6 +304,7 @@ def test_ask_label_follows_the_answer(judge, monkeypatch, verdict, status, limit
     dirs = settings.get_target_dirs("LabelUser")
     (dirs.raw_data_dir / "a.md").write_text(f"---\nauthorship_mode: self\n---\n\n{MUSIC}\n", encoding="utf-8")
     monkeypatch.setattr(oracle_mod, "call_llm", lambda *a, **k: "The data suggests that shares are not for sale [P1].")
+    monkeypatch.setattr(oracle_mod, "provider_missing", lambda: False)  # 1.7.0: answers need a provider
     judge[1].append({"verdict": verdict})
     res = Oracle("LabelUser", dirs).ask("Would they sell music on deck to tourists?")
     assert res["evidence_status"] == status

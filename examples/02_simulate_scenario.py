@@ -1,8 +1,9 @@
 """
-02_simulate_scenario.py - Strategic Scenario Simulation
+02_simulate_scenario.py - How might the person react?
 ======================================================
-Runs an adversarial or hypothetical scenario simulation against a Target's
-cognitive model to predict counter-moves, strategic stance, and calibrated risk.
+The AI provider describes how Target X might react to a scenario, using only the passages of
+Target X's texts that relate to it, and cites them. Needs an AI provider: without one the result
+has status REQUIRES_LLM_PROVIDER and nothing is generated.
 """
 
 import json
@@ -18,7 +19,7 @@ def main():
     twin = CognitiveTwin(target_name)
 
     scenario = (
-        "Counterpart consortium demands an immediate 40% equity share with unilateral "
+        "Counterpart consortium demands an immediate equity share of forty percent with unilateral "
         "veto power over protocol upgrades, threatening to fork the network if rejected within 24 hours."
     )
 
@@ -26,12 +27,12 @@ def main():
     print(f"Scenario Proposition:\n{scenario}\n")
 
     result = twin.simulate_scenario(scenario)
-
-    print("--- Simulation Output ---")
-    if isinstance(result, dict):
-        print(json.dumps(result, indent=2, ensure_ascii=False))
-    else:
-        print(result)
+    if result.get("status") != "OK":
+        print(f"{result.get('status')}: {result.get('message')}")
+        return
+    print(result["simulation_analysis"])
+    print("\nPassages given to the model:")
+    print(json.dumps(result["evidence_pool"], indent=2, ensure_ascii=False))
 
 
 if __name__ == "__main__":

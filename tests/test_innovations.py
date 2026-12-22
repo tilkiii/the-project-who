@@ -114,7 +114,8 @@ def test_graph_cognitive_dissonance_and_clustering(tmp_path: Path):
     cd = metrics["cognitive_dissonance"]
     assert cd["total_contradiction_edges"] >= 1
     assert len(cd["dissonance_clusters"]) >= 1
-    assert "Cognitive Dissonance Cluster" in cd["probabilistic_statement"]
+    assert "Conflicting statements:" in cd["probabilistic_statement"]  # 1.7.0 plain wording, no %
+    assert "%" not in cd["probabilistic_statement"]
 
     gs.close()
 
@@ -204,10 +205,11 @@ def test_mindset_summary_includes_new_capabilities(tmp_path: Path):
         features=features,
     )
 
+    # 1.7.0: the summary shows what was counted and says "not enough data" elsewhere; stored percentages and
+    # labels from older runs (and the unmeasured style "Empirical") are not repeated.
     summary_md = res["mindset_summary"]
-    assert "Cognitive Chronomics" in summary_md
-    assert "Circadian Drift" in summary_md
-    assert "Graph-Driven Cognitive Dissonance" in summary_md
-    assert "Cognitive Dissonance Cluster" in summary_md
-    assert "Epistemic Manipulation & Rhetorical Dogmatism Index" in summary_md
-    assert "Epistemic Manipulation Index" in summary_md
+    assert "Gizlilik / Seffaflik" in summary_md
+    assert "**Time of day:** not enough data" in summary_md
+    assert "**Absolute statements:** not enough data" in summary_md
+    assert "Empirical" not in summary_md and "Diplomatic" not in summary_md
+    assert "%" not in summary_md

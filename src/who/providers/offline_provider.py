@@ -340,9 +340,6 @@ class OfflineProvider(BaseLLMProvider):
                 )
                 for lbl, q in zip(quote_labels, usable_quotes):
                     lines.append(f'> [{lbl}] "{q.replace(chr(10), " ")}"\n')
-                lines.append(
-                    "\nBased on these observed quotes, the corpus suggests a consistent analytical stance on this topic."
-                )
             else:
                 lines.append(
                     "No direct primary quotes matching this question were found in the current corpus. "

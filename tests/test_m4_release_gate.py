@@ -30,8 +30,8 @@ runner = CliRunner()
 
 
 def test_v1_0_0_version_consistency():
-    """Verify package metadata, CLI --version flag, and MCP server handshake all report 1.6.8."""
-    assert who.__version__ == "1.6.8"
+    """Verify package metadata, CLI --version flag, and MCP server handshake all report 1.7.0."""
+    assert who.__version__ == "1.7.0"
 
     mcp = MCPServer()
     init_resp = mcp.handle_request({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
@@ -209,7 +209,8 @@ def test_offline_monte_carlo_synthesis_and_concept_network_fallback():
     kg = twin.get_knowledge_graph()
     assert kg.get("nodes") and kg["nodes"][0]["name"] == "Mutual Governance"
 
-    sim = Simulator("Fallback Twin", dirs).simulate_monte_carlo(
+    assert Simulator("Fallback Twin", dirs).simulate_monte_carlo("x", iterations=2)["status"] == "REQUIRES_LLM_PROVIDER"
+    sim = Simulator("Fallback Twin", dirs)._heuristic_sweep(  # 1.7.0: kept (unused) until 1.8
         "Joint proposal for Mutual Governance and transparent bilateral audit.",
         iterations=10,
         random_seed=42,

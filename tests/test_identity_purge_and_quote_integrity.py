@@ -115,8 +115,8 @@ def test_p1_01_evaluator_blocks_negation_reversal_and_duplicate_padding():
     assert res["metrics"]["citation_validity"]["quotes_checked"] == 1
     assert res["metrics"]["citation_validity"]["verified_in_corpus"] == 0
     assert res["metrics"]["citation_validity"]["score"] == 0.0
-    assert res["metrics"]["hallucination_rate"]["score"] == 1.0
-    assert res["metrics"]["hallucination_rate"]["status"] == "AUDIT_RECOMMENDED"
+    # 1.7.0: hallucination_rate (1 minus the quote score) is gone; the quote count above says the same.
+    assert "hallucination_rate" not in res["metrics"]
 
 
 def test_p1_02_empty_stylometric_audit_and_psych_insights_honesty():
@@ -142,7 +142,7 @@ def test_p1_02_empty_stylometric_audit_and_psych_insights_honesty():
     assert report["evidence_status"] == "INSUFFICIENT_DATA"
     assert report["confidence_score"] == 0.0
     assert "0% dissonance" not in report["dissonance_statement"]
-    assert "Not yet computed" in report["dissonance_statement"]
+    assert "not computed yet" in report["dissonance_statement"]
 
 
 def test_p1_03_playlist_header_routes_to_cultural_signals_even_below_50_pct(tmp_path: Path):
@@ -267,7 +267,7 @@ def test_p2_02_p3_01_and_bilimsel_karne_cli_na_backtest_conformal():
     (ev_dirs.vault_dir / "character.json").write_text('{"name": "CLINaTarget"}', encoding="utf-8")
     res_cli = runner.invoke(app, ["evaluate-profile", "--target", "CLINaTarget"])
     assert res_cli.exit_code == 0
-    assert "N/A" in res_cli.output
+    assert "none stored" in res_cli.output and "%" not in res_cli.output
 
     # Bilimsel Karne 1: run_temporal_backtest strips [INTERLOCUTOR_CONTEXT] segments
     bt_dirs = settings.get_target_dirs("BacktestCleanTarget")
@@ -286,7 +286,8 @@ def test_p2_02_p3_01_and_bilimsel_karne_cli_na_backtest_conformal():
 
     # Bilimsel Karne 2: Simulator conformal_prediction_set_90 honestly declares uncalibrated model cumulative mass
     sim_dirs = settings.get_target_dirs("SimLabelTarget")
-    sim_res = Simulator("SimLabelTarget", sim_dirs).simulate_monte_carlo(
+    # 1.7.0: the sweep no longer runs behind a command; its internal label is still checked until 1.8.
+    sim_res = Simulator("SimLabelTarget", sim_dirs)._heuristic_sweep(
         "Proposal to sign open verification charter", iterations=5, random_seed=7
     )
     cps = sim_res["conformal_prediction_set_90"]

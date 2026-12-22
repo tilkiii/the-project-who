@@ -20,7 +20,10 @@ from who.harvest.account_registry import AccountRegistry
 from who.harvest.social_context_ingestor import load_cultural_signals
 from who.harvest.source_adapters import MultiPlatformAdapterHub
 from who.learn.autonomous_researcher import AutonomousAcademicResearcher
+from who.learn.feature_extractor import MIN_WORDS_RECOMMENDED
+from who.learn.indicators import own_word_count, without_unmeasured
 from who.learn.scientific_referee import ScientificReferee
+from who.learn.skill_synthesizer import PLAIN_STYLES as _PLAIN_STYLES
 from who.utils.text_cleaner import sanitize_slug
 from who.vault.source_lifecycle import SourceLifecycleManager
 
@@ -56,11 +59,16 @@ def list_targets() -> List[Dict[str, Any]]:
                 except Exception:
                     pass
 
+            built = bool(has_mindset and has_graph)
+            words, _ = own_word_count(raw_dir) if built else (0, 0)
             targets.append({
                 "slug": item.name,
                 "name": display_name,
                 "raw_documents_count": raw_count,
-                "is_ready": bool(has_mindset and has_graph),
+                # is_ready: built and usable. status adds THIN for profiles from fewer than 100 words.
+                "is_ready": built,
+                "status": ("READY" if words >= MIN_WORDS_RECOMMENDED else "THIN") if built else "IN_PROGRESS",
+                "own_words": words if built else None,
                 "has_skills": has_skills,
                 "path": str(item),
             })
@@ -132,9 +140,10 @@ class CognitiveTwin:
 
     def simulate_scenario(self, scenario: str) -> Dict[str, Any]:
         """
-        Simulate target's plausible counter-move and reaction to a hypothetical or adversarial proposition.
-        Returns simulation analysis, CAPS context, dual-layer (stated vs revealed) prediction,
-        Brier-calibrated confidence score, stylometric JSD, and evidence ledger.
+        How the person might react to a scenario, written by the AI provider from the passages of their own texts
+        that relate to it. Returns status OK with simulation_analysis, evidence_pool and cited_passages;
+        REQUIRES_LLM_PROVIDER without a provider; PROVIDER_FAILED when the provider does not answer;
+        INSUFFICIENT_EVIDENCE when no passage relates to the scenario.
         """
         return self.simulator.simulate_scenario(scenario)
 
@@ -146,11 +155,8 @@ class CognitiveTwin:
         random_seed: Optional[int] = 42,
     ) -> Dict[str, Any]:
         """
-        Ensemble scenario simulation. With an LLM provider this runs `simulate_ensemble`
-        (samples = min(iterations, 20)); offline it runs the experimental heuristic sensitivity sweep.
-        Returns outcome probability distributions (Counter, Concession, Deadlock, Accept),
-        heuristic expected payoffs (softmax over hand-weighted action scores), CAPS situational shifts, dual-layer stated vs. revealed moves,
-        and strategic negotiation synthesis.
+        Runs `simulate_ensemble` with samples = min(iterations, 20). Needs an AI provider
+        (status REQUIRES_LLM_PROVIDER without one). parameter_ranges is ignored and kept for compatibility.
         """
         return self.simulator.simulate_monte_carlo(
             scenario=scenario,
@@ -169,8 +175,8 @@ class CognitiveTwin:
         """
         Evidence-bootstrap ensemble: ask the twin to react to the scenario `samples` times, each time
         grounded on a different bootstrap slice of the subject's own passages. Returns the stance
-        distribution, agreement, citation validity and the passages behind each stance.
-        Requires an LLM provider (returns status REQUIRES_LLM_PROVIDER offline).
+        counts (stance_counts), citation counts and the passages behind each stance.
+        Requires an AI provider (returns status REQUIRES_LLM_PROVIDER offline, PROVIDER_FAILED on a failed call).
         """
         from who.engine.ensemble_simulator import EnsembleSimulator
 
@@ -212,7 +218,8 @@ class CognitiveTwin:
 
     def explain(self, claim: str) -> Dict[str, Any]:
         """
-        Trace any claim back to primary corpus quotes, graph paths, and epistemic confidence.
+        Check a claim against the person's own texts. The result's status and `evidence` dict
+        (supporting, contradicting, sources, checked_by) say what was found; confidence_score is deprecated.
         """
         return self.explain_engine.explain_claim(claim)
 
@@ -224,7 +231,8 @@ class CognitiveTwin:
 
     def compose_outreach(self, goal: str, context: Optional[str] = None) -> Dict[str, Any]:
         """
-        Generate hyper-tailored communication drafts optimized for the target with adversarial rejection stress-testing.
+        Write a message to the person from their own passages, check it, and improve it. Needs an AI provider
+        (status REQUIRES_LLM_PROVIDER without one, PROVIDER_FAILED on a failed call).
         """
         return self.composer.compose_outreach(goal=goal, context=context)
 
@@ -236,7 +244,8 @@ class CognitiveTwin:
         """
         Get target's comprehensive psychometric profile, CAPS matrix, stated vs revealed preferences,
         empirical boundaries, active rules, cultural signals, channel divergence, and explicit
-        profile readiness status (NOT_FOUND | RAW_ONLY | PARTIAL_NO_VAULT | CORRUPT_ARTIFACT | READY | EMPTY).
+        profile readiness status (NOT_FOUND | RAW_ONLY | PARTIAL_NO_VAULT | CORRUPT_ARTIFACT | READY | THIN | EMPTY).
+        THIN: usable, but built from fewer than MIN_WORDS_RECOMMENDED words of the person's own text.
         """
         warnings: List[str] = []
         corrupt_artifacts: List[str] = []
@@ -344,7 +353,12 @@ class CognitiveTwin:
         elif "mindset_summary" in available_components and (
             "character" in available_components or "mapping_skill" in available_components
         ):
-            profile["status"] = "READY"
+            # Usable, but a profile from a few sentences is called thin, not ready.
+            words, _ = own_word_count(self.dirs.raw_data_dir)
+            profile["own_words"] = words
+            profile["status"] = "READY" if words >= MIN_WORDS_RECOMMENDED else "THIN"
+            if profile["status"] == "THIN":
+                warnings.append(f"Only {words} words of the person's own text; add more texts for a fuller profile.")
             profile["next_action"] = None
         elif "mapping_skill" in available_components or "features" in available_components:
             profile["status"] = "PARTIAL_NO_VAULT"
@@ -359,6 +373,12 @@ class CognitiveTwin:
             warnings.append("Target directory exists but contains no raw corpus or learned artifacts.")
             profile["next_action"] = f'who-twin harvest --target "{self.target_name}" --docs-dir <path>'
 
+        # Profiles learned before 1.7.0 still hold percentages and threshold labels: leave them out here too.
+        for key in ("behavioral_profile", "psychometrics", "caps_contextual_matrix", "stated_vs_revealed_preference",
+                    "boundaries", "public_vs_private_divergence"):
+            profile[key] = without_unmeasured(profile[key])
+        if profile["cognitive_style"] and profile["cognitive_style"] not in _PLAIN_STYLES:
+            profile["cognitive_style"] = None
         return profile
 
     def get_operational_rules(self) -> List[str]:

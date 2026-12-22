@@ -367,7 +367,8 @@ def test_p1_5_and_p1_6_profile_lifecycle_and_offline_cli_mcp_e2e(tmp_path: Path)
 
     server = MCPServer()
     mcp_prof = server.execute_tool("who_get_profile", {"target": target})
-    assert mcp_prof["status"] == "READY"
+    assert mcp_prof["status"] == "THIN"  # 1.7.0: a few sentences are under 100 words; still usable
+    assert mcp_prof["own_words"] < 100
     assert "raw_data" in mcp_prof["available_components"]
 
     mcp_exp = server.execute_tool("who_explain", {"target": target, "claim": "Target supports peer audit before agreement"})

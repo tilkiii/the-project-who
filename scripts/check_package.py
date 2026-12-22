@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -101,7 +102,8 @@ def use_wheel(wheel: Path, work: Path) -> list[str]:
         out = run(python, "-c", EXPLAIN, json.dumps([PERSON, list(EXPECTED)]))
         run(who_twin, "demo")
         demo = run(who_twin, "explain", "--target", "Target X", "--claim", "Prioritizes empirical verification")
-        if "SUPPORTED" not in demo or "UNSUPPORTED" in demo:
+        # 1.7.0 shows the answer in words ("Answer  Supported") and passage counts instead of the status code.
+        if not re.search(r"Answer\s+Supported\b", demo) or not re.search(r"Evidence\s+[1-9]\d* passages? for", demo):
             problems.append(f"explain on the demo profile does not find support:\n{demo}")
     except RuntimeError as exc:
         return [*problems, str(exc)]

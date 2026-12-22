@@ -16,6 +16,7 @@ from rich.table import Table
 
 from who.cli.commands.common import resolve_existing_target
 from who.config import ProfileSlugCollisionError, settings
+from who.engine.provider_gate import provider_missing
 from who.harvest.academic_harvester import AcademicHarvester
 from who.harvest.account_registry import AccountRegistry
 from who.harvest.dialogue_harvester import DialogueHarvester
@@ -444,9 +445,9 @@ def monitor(
     target: str = typer.Option(..., "--target", "-t", help="Target individual name"),
     sources: Optional[str] = typer.Option(None, "--sources", "-s", help="Comma-separated RSS feeds or URLs to monitor"),
     simulate_feed: bool = typer.Option(False, "--simulate-feed", help="Simulate a live feed item to test anomaly triggers"),
-    drift: bool = typer.Option(False, "--drift", "-d", help="Quantify longitudinal cognitive & epistemic drift against baseline profile"),
+    drift: bool = typer.Option(False, "--drift", "-d", help="Compare new texts with the profile: changes in word use and topics"),
 ) -> None:
-    """Scan live external feeds and detect real-time circadian, dogmatic, or cognitive anomalies."""
+    """Read new posts from feeds or linked accounts and compare them with the profile."""
     print_banner()
     url_list = [u.strip() for u in sources.split(",") if u.strip()] if sources else []
     # Without explicit --sources there is nothing to monitor unless the profile already exists.
@@ -480,27 +481,16 @@ def monitor(
                 feed_items.extend(monitor_engine.fetch_live_feed([resolved_feed], authorship=acc_auth))
 
     if drift:
-        console.print(f"[bold cyan]🔬 Quantifying Longitudinal Cognitive Drift for:[/bold cyan] [bold white]{target}[/bold white]\n")
+        console.print(f"[bold cyan]Comparing new texts with the profile of:[/bold cyan] [bold white]{target}[/bold white]\n")
         drift_res = monitor_engine.analyze_temporal_drift(items=feed_items if feed_items else None)
 
-        verdict = drift_res.get("verdict", "STABLE_EQUILIBRIUM")
-        v_color = "green" if verdict == "STABLE_EQUILIBRIUM" else ("yellow" if verdict == "EPISTEMIC_DIFFUSION" else "red")
-
-        console.print(Panel(
-            f"[bold {v_color}]Phase Shift Classification: {verdict}[/bold {v_color}]\n"
-            f"[white]{drift_res.get('verdict_description')}[/white]\n"
-            f"[dim]Concept Stability Index: {drift_res.get('concept_stability_pct')}%[/dim]",
-            title="[bold magenta]📈 Epistemic Drift Diagnostic[/bold magenta]",
-            border_style=v_color,
-        ))
-
         # Render Metrics Delta Table
-        table = Table(title=f"📊 Mathematical Drift Deltas (Δ) vs Baseline: {target}", header_style="bold cyan")
-        table.add_column("Psycholinguistic Dimension", style="bold white", width=26)
-        table.add_column("Baseline", style="dim", width=12)
-        table.add_column("Observed", style="white", width=12)
-        table.add_column("Delta (Δ)", style="bold yellow", width=12)
-        table.add_column("Longitudinal Trend", style="bold", width=16)
+        table = Table(title=f"Word use in the new texts compared with the profile: {target}", header_style="bold cyan")
+        table.add_column("Measure", style="bold white", width=26)
+        table.add_column("Profile", style="dim", width=12)
+        table.add_column("New texts", style="white", width=12)
+        table.add_column("Change", style="bold yellow", width=12)
+        table.add_column("Direction", style="bold", width=16)
 
         deltas = drift_res.get("metrics_delta", {})
         for metric_name, m_val in deltas.items():
@@ -519,14 +509,14 @@ def monitor(
         # Concepts shift
         shifts = drift_res.get("conceptual_shifts", {})
         if shifts.get("surging_concepts"):
-            console.print(f"[bold yellow]Newly Surging Concepts:[/bold yellow] {', '.join(shifts.get('surging_concepts', []))}")
+            console.print(f"[bold yellow]New frequent words:[/bold yellow] {', '.join(shifts.get('surging_concepts', []))}")
         if shifts.get("retained_concepts"):
-            console.print(f"[bold green]Retained Baseline Concepts:[/bold green] {', '.join(shifts.get('retained_concepts', []))}\n")
+            console.print(f"[bold green]Words still frequent:[/bold green] {', '.join(shifts.get('retained_concepts', []))}\n")
 
         # Synthesis
-        if drift_res.get("drift_synthesis"):
-            console.print(Panel(drift_res.get("drift_synthesis"), title="[bold cyan]Longitudinal Strategic Synthesis[/bold cyan]", border_style="cyan"))
-        console.print(f"[dim italic]{drift_res.get('epistemic_qualification')}[/dim italic]\n")
+        if drift_res.get("drift_synthesis") and not provider_missing():
+            console.print(Panel(drift_res.get("drift_synthesis"), title="[bold cyan]Summary (written by the AI model)[/bold cyan]", border_style="cyan"))
+        console.print("[dim italic]The changes are counts of words; they do not say why the person writes differently.[/dim italic]\n")
         return
 
     if simulate_feed:
@@ -824,7 +814,7 @@ def revoke_source(
             f"[bold white]Deleted Raw Files:[/bold white] {len(receipt.get('deleted_raw_files', []))}\n"
             f"[bold white]Removed Cultural Entries:[/bold white] {receipt.get('removed_cultural_entries', 0)}\n"
             f"[bold white]Remaining Primary Docs:[/bold white] {receipt.get('remaining_primary_documents', 0)}\n"
-            f"[bold white]Recompiled Vault:[/bold white] {receipt.get('recompiled')} (Verdict: {receipt.get('evaluation_verdict')})",
+            f"[bold white]Recompiled Vault:[/bold white] {receipt.get('recompiled')} (Profile data: {receipt.get('evaluation_verdict')})",
             title=f"Source Lifecycle: {target}",
             border_style="green",
         )

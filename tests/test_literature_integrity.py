@@ -217,6 +217,7 @@ def test_psych_insights_never_shows_unverified_numbers(tmp_path: Path, monkeypat
         return "## Report\nBased on observed evidence the data suggests a plausible alignment."
 
     monkeypatch.setattr(pi, "call_llm", fake_llm)
+    monkeypatch.setattr(pi, "provider_missing", lambda: False)  # 1.7.0: the written report needs a provider
     result = pi.PsychInsights("Target X", dirs).generate_report()
 
     sent = "\n".join(prompts)

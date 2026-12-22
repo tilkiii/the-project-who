@@ -63,11 +63,10 @@ def test_bundled_target_x_demo_passes_strict_evaluation_and_offline_oracle(tmp_p
     tx_dirs = _fresh_checkout_target_x_dirs(tmp_path)
     ev = ProfileEvaluator("Target X", tx_dirs).evaluate_profile()
 
-    assert ev["evaluation_verdict"] == "CORPUS_AND_INDEX_VERIFIED"
+    assert ev["evaluation_verdict"] == "DATA_COMPLETE"  # 1.7.0 data status (was CORPUS_AND_INDEX_VERIFIED)
     assert ev["metrics"]["citation_validity"]["score"] == 1.0
     assert ev["metrics"]["citation_validity"]["verified_in_corpus"] == 3
-    assert ev["metrics"]["hallucination_rate"]["score"] == 0.0
-    assert ev["metrics"]["hallucination_rate"]["status"] == "PASS"
+    assert ev["metrics"]["citation_validity"]["unsupported_count"] == 0
     assert ev["metrics"]["retrieval_quality"]["index_status"] == "VERIFIED"
     assert ev["metrics"]["retrieval_quality"]["self_retrieval_recall_at_3"] == 1.0
 

@@ -32,8 +32,9 @@ import re
 from collections import Counter
 from typing import Any, Dict, List, Optional
 
-from who.config import call_llm, settings
+from who.config import ProviderCallError, call_llm, settings
 from who.engine.claim_verifier import decompose, passage_sentences, stance_contradiction
+from who.engine.provider_gate import provider_failed, provider_missing, requires_provider
 from who.utils.logger import get_logger
 from who.utils.translation import search_across_languages
 from who.vault.vector_embedder import VectorEmbedder
@@ -148,7 +149,7 @@ class EnsembleSimulator:
         )
 
     def _run_sample(self, scenario: str, passages: List[Dict[str, Any]]) -> Dict[str, Any]:
-        raw = call_llm(self._build_prompt(scenario, passages), system_prompt=SYSTEM_PROMPT, max_tokens=1024)
+        raw = call_llm(self._build_prompt(scenario, passages), system_prompt=SYSTEM_PROMPT, max_tokens=1024, fallback=False)
         parsed = _parse_json_object(raw)
         valid_refs = {p["ref"] for p in passages}
         if not parsed or str(parsed.get("stance", "")).upper() not in STANCES:
@@ -206,14 +207,13 @@ class EnsembleSimulator:
             "scenario": scenario,
             "method": "evidence_bootstrap_ensemble",
             "interpretation": (
-                "Stance shares show how consistently the twin reacts across different bootstrap slices of the "
-                "subject's own passages. They measure evidence agreement, not a calibrated probability of real behaviour."
+                "The counts show how often the twin took each stance when it was given different random samples of "
+                "the person's own passages. They show how consistent the texts are, not the chance that the person acts so."
             ),
         }
 
-        if settings.active_provider == "offline":
-            return {**base, "status": "REQUIRES_LLM_PROVIDER", "samples_run": 0,
-                    "message": "Ensemble simulation needs an LLM provider (e.g. ANTHROPIC_API_KEY)."}
+        if provider_missing():
+            return {**base, **requires_provider("simulate --monte-carlo"), "samples_run": 0}
 
         pool = self.retrieve_evidence_pool(scenario, pool_size=pool_size)
         if len(pool) < MIN_POOL_SIZE:
@@ -228,7 +228,11 @@ class EnsembleSimulator:
             drawn = [pool[rng.randrange(len(pool))] for _ in range(k)]
             subset = list({p["ref"]: p for p in drawn}.values())
             rng.shuffle(subset)
-            result = self._run_sample(scenario, subset)
+            try:
+                result = self._run_sample(scenario, subset)
+            except ProviderCallError as exc:
+                # A template in place of a failed call would be counted as a vote: stop instead.
+                return {**base, **provider_failed(exc), "samples_run": i, "evidence_pool": pool}
             result["sample"] = i + 1
             result["passages_shown"] = [p["ref"] for p in subset]
             runs.append(result)
@@ -305,6 +309,9 @@ class EnsembleSimulator:
             "evidence_pool_size": len(pool),
             "dominant_stance": modal_stance,
             "stance_distribution": distribution,
+            "stance_counts": {st: int(c) for st, c in decided.items()},
+            "citations_total": total_cites,
+            "citations_invalid": invalid_cites,
             "agreement": agreement,
             "normalized_entropy": _normalized_entropy(decided, len(STANCES)),
             "verdict": verdict,

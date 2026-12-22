@@ -8,8 +8,10 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, List, Optional
 
-from who.config import call_llm
+from who.config import ProviderCallError, call_llm
+from who.engine.provider_gate import provider_failed, provider_missing, requires_provider
 from who.harvest.social_context_ingestor import load_cultural_signals
+from who.learn.skill_synthesizer import writing_style
 from who.utils.logger import get_logger
 
 logger = get_logger("who.engine.composer")
@@ -28,6 +30,8 @@ class Composer:
         adversarially simulate target's rejection reflex, and optimize.
         """
         logger.info(f"Composing tailored outreach for {self.target_name} to achieve: '{goal}'")
+        if provider_missing():
+            return {"target_name": self.target_name, "goal": goal, **requires_provider("compose")}
 
         # Load learned features & skill
         features_file = self.dirs.learned_skills_dir / "features.json"
@@ -40,8 +44,7 @@ class Composer:
                 pass
 
         terms = features.get("top_characteristic_terms", [])
-        epistemic = features.get("epistemic_markers", {})
-        cal_ratio = epistemic.get("epistemic_calibration_ratio", 1.0)
+        style, _ = writing_style(features)
 
         cultural_signals = load_cultural_signals(self.dirs.vault_dir)
         cultural_hooks: List[str] = []
@@ -93,43 +96,47 @@ class Composer:
             f"{grounding_block}\n"
             f"TARGET RHETORIC PROFILE:\n"
             f"- Characteristic terms to resonate with: {', '.join(terms[:5]) or '(none extracted)'}\n"
-            f"- Epistemic style: {'High uncertainty calibration and empirical rigor' if cal_ratio > 1.0 else 'Direct, decisive and focused'}\n"
-            f"{cultural_cue_line}\n"
+            + (f"- Writing style in their texts: {style.lower()}\n" if style else "")
+            + f"{cultural_cue_line}\n"
             "Produce a compelling, concise outreach letter in the same language as the GOAL."
         )
 
-        initial_draft = call_llm(draft_prompt, temperature=0.3)
+        try:
+            initial_draft = call_llm(draft_prompt, temperature=0.3, fallback=False)
 
-        # Step 2: Adversarial Rejection Stress-Test
-        adversarial_prompt = (
-            f"You are simulating the critical internal perspective of {self.target_name}, an individual person.\n"
-            f"Judge only from this profile and their own words:\n{grounding_block}\n"
-            "Review this incoming outreach proposal:\n"
-            f"\"\"\"\n{initial_draft}\n\"\"\"\n\n"
-            "Critically analyze:\n"
-            "1. Why would you immediately delete or reject this? Point to the passage [Qn] or mindset trait behind each reason.\n"
-            "2. What buzzwords, assumptions, unsupported numbers or friction points trigger skepticism?\n"
-            "3. What exact adjustment would make it compelling?\n"
-            "Respond in the same language as the outreach proposal."
-        )
+            # Step 2: Adversarial Rejection Stress-Test
+            adversarial_prompt = (
+                f"You are simulating the critical internal perspective of {self.target_name}, an individual person.\n"
+                f"Judge only from this profile and their own words:\n{grounding_block}\n"
+                "Review this incoming outreach proposal:\n"
+                f"\"\"\"\n{initial_draft}\n\"\"\"\n\n"
+                "Critically analyze:\n"
+                "1. Why would you immediately delete or reject this? Point to the passage [Qn] or mindset trait behind each reason.\n"
+                "2. What buzzwords, assumptions, unsupported numbers or friction points trigger skepticism?\n"
+                "3. What exact adjustment would make it compelling?\n"
+                "Respond in the same language as the outreach proposal."
+            )
 
-        adversarial_critique = call_llm(adversarial_prompt, temperature=0.3)
+            adversarial_critique = call_llm(adversarial_prompt, temperature=0.3, fallback=False)
 
-        # Step 3: Hardened Final Optimization
-        refine_prompt = (
-            f"You are finalizing the outreach message for {self.target_name}.\n"
-            f"{grounding_block}\n"
-            f"INITIAL DRAFT:\n{initial_draft}\n\n"
-            f"ADVERSARIAL CRITIQUE / REJECTION RISKS:\n{adversarial_critique}\n\n"
-            "Rewrite and produce the hardened, optimized final version in the same language as the INITIAL DRAFT that neutralizes every identified friction point. "
-            "Remove any statistic, citation or claim about the recipient that the grounding above does not support."
-        )
+            # Step 3: Hardened Final Optimization
+            refine_prompt = (
+                f"You are finalizing the outreach message for {self.target_name}.\n"
+                f"{grounding_block}\n"
+                f"INITIAL DRAFT:\n{initial_draft}\n\n"
+                f"ADVERSARIAL CRITIQUE / REJECTION RISKS:\n{adversarial_critique}\n\n"
+                "Rewrite and produce the hardened, optimized final version in the same language as the INITIAL DRAFT that neutralizes every identified friction point. "
+                "Remove any statistic, citation or claim about the recipient that the grounding above does not support."
+            )
 
-        final_outreach = call_llm(refine_prompt, temperature=0.2)
+            final_outreach = call_llm(refine_prompt, temperature=0.2, fallback=False)
+        except ProviderCallError as exc:
+            return {"target_name": self.target_name, "goal": goal, **provider_failed(exc)}
 
         return {
             "target_name": self.target_name,
             "goal": goal,
+            "status": "OK",
             "initial_draft": initial_draft,
             "adversarial_rejection_analysis": adversarial_critique,
             "optimized_final_pitch": final_outreach,

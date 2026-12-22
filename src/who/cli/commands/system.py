@@ -14,6 +14,8 @@ from rich.panel import Panel
 from rich.table import Table
 
 from who.config import ProfileSlugCollisionError, _is_tracked_demo_profile, settings
+from who.learn.feature_extractor import MIN_WORDS_RECOMMENDED
+from who.learn.indicators import own_word_count
 from who.providers.manager import provider_manager
 from who.utils.logger import console, print_banner
 from who.utils.text_cleaner import sanitize_slug
@@ -126,7 +128,12 @@ def targets() -> None:
                 pass
 
         if has_character and has_graph:
-            readiness = "[bold green]● READY[/bold green]"
+            words, _ = own_word_count(raw_dir)
+            readiness = (
+                "[bold green]● READY[/bold green]"
+                if words >= MIN_WORDS_RECOMMENDED
+                else f"[bold yellow]◐ THIN ({words} words)[/bold yellow]"
+            )
         elif raw_count > 0 or has_skills:
             readiness = "[bold yellow]◐ IN PROGRESS[/bold yellow]"
         else:
@@ -148,13 +155,13 @@ def targets() -> None:
         console.print("[cyan]Create your first profile with: [bold]who-twin harvest --target \"Name\" --urls ...[/bold][/cyan]\n")
         return
 
-    table = Table(title="Digital Twin Profiles Registry", header_style="bold cyan")
-    table.add_column("Status", width=16)
-    table.add_column("Target Name", style="bold white", width=24)
-    table.add_column("Directory Slug", style="dim", width=20)
-    table.add_column("Corpus Assets", style="magenta", width=14)
-    table.add_column("Mindset Profile", style="cyan", width=16)
-    table.add_column("Knowledge Graph", style="green", width=16)
+    table = Table(title="Profiles", header_style="bold cyan")
+    table.add_column("Status", width=22, no_wrap=True)
+    table.add_column("Target Name", style="bold white", width=22)
+    table.add_column("Directory Slug", style="dim", width=18)
+    table.add_column("Texts", style="magenta", width=10)
+    table.add_column("Summary", style="cyan", width=9)
+    table.add_column("Concept Graph", style="green", width=13)
     table.add_column("Search Index", width=13)
     index_labels = {"OK": "[green]✓ Ready[/green]", "INDEX_INCOMPATIBLE": "[yellow]▲ Rebuild[/yellow]"}
 
@@ -367,12 +374,15 @@ def doctor() -> None:
             (target_x_dir / "vault" / "knowledge_graph.json").exists()
             or (target_x_dir / "vault" / "concept_network.json").exists()
         )
-        if has_mindset and has_graph:
-            table.add_row("Benchmark Demo Profile", "[bold green]✔ READY[/bold green]", "Target X is fully calibrated with mindset and knowledge graph.")
+        words, _ = own_word_count(target_x_dir / "raw_data")
+        if has_mindset and has_graph and words >= MIN_WORDS_RECOMMENDED:
+            table.add_row("Demo Profile", "[bold green]✔ READY[/bold green]", f"Target X is built ({words} words of its own text).")
+        elif has_mindset and has_graph:
+            table.add_row("Demo Profile", f"[bold yellow]◐ THIN ({words} words)[/bold yellow]", "Target X is built from little text.")
         else:
-            table.add_row("Benchmark Demo Profile", "[bold yellow]▲ INCOMPLETE[/bold yellow]", "Target X folder exists but missing vault artifacts.")
+            table.add_row("Demo Profile", "[bold yellow]▲ INCOMPLETE[/bold yellow]", "Target X folder exists but missing vault artifacts.")
     else:
-        table.add_row("Benchmark Demo Profile", "[bold dim]○ NOT FOUND[/bold dim]", "profiles/target_x/ not located in active storage.")
+        table.add_row("Demo Profile", "[bold dim]○ NOT FOUND[/bold dim]", "profiles/target_x/ not located in active storage.")
 
     # 5. Graph Engine
     try:

@@ -1,25 +1,21 @@
 """
-Scenario simulation engine for who??.
-Simulates plausible reactions, strategic counter-moves, and a heuristic Monte Carlo sensitivity sweep.
+Scenario simulation for who??: how the person might react, written by the AI provider from the person's own
+passages. `simulate --monte-carlo` repeats that over random samples of the passages (ensemble_simulator.py).
 
-Honest scope note: the offline/heuristic path scores each candidate action with hand-set
-heuristic weights and turns those scores into probabilities with a temperature-scaled softmax.
-Names such as ``helmholtz_free_energy_F`` or ``partition_function_Z`` that remain in the JSON
-output are legacy key names kept for backward compatibility; they are the softmax normalizer
-(log-sum-exp) and related summary statistics, not physical quantities, and the model is not a
-game-theoretic equilibrium solver. Context conditioning follows Mischel's CAPS idea, plus
-stated-vs-revealed divergence, temporal holdout Brier checks and stylometric JSD verification.
+The older heuristic paths (_heuristic_simulate_scenario, _heuristic_sweep) score actions with hand-set weights.
+No command, SDK or MCP call uses them any more; they are removed in 1.8.
 """
 
 from __future__ import annotations
 
 import math
-import os
 import random
+import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from who.config import call_llm, settings
+from who.config import ProviderCallError, call_llm
 from who.engine.evaluator import ProfileEvaluator
+from who.engine.provider_gate import provider_failed, provider_missing, requires_provider
 from who.engine.simulation.context import SimulatorContextMixin
 from who.engine.simulation.scoring import SimulatorScoringMixin
 from who.engine.simulation.softmax import (
@@ -46,9 +42,54 @@ class Simulator(SimulatorContextMixin, SimulatorScoringMixin):
 
     def simulate_scenario(self, scenario: str) -> Dict[str, Any]:
         """
-        Simulate plausible target reaction, decision heuristics, and potential counter-moves (Single-Pass),
-        conditioned on observed corpus features, knowledge graph topology, CAPS context, Stated vs. Revealed
-        preference, a softmax temperature, and Brier-calibrated confidence.
+        How the person might react to a scenario, written by the AI provider from the passages of the person's
+        own texts that relate to it. The result is the model's answer and those passages; it has no score.
+
+        Without a provider the status is REQUIRES_LLM_PROVIDER, and a failed call gives PROVIDER_FAILED:
+        nothing is generated in either case.
+        """
+        from who.engine.ensemble_simulator import EnsembleSimulator
+
+        base: Dict[str, Any] = {"target_name": self.target_name, "scenario": scenario, "method": "grounded_reaction"}
+        if provider_missing():
+            return {**base, **requires_provider("simulate")}
+        pool = EnsembleSimulator(self.target_name, self.dirs).retrieve_evidence_pool(scenario, pool_size=6)
+        if not pool:
+            return {
+                **base,
+                "status": "INSUFFICIENT_EVIDENCE",
+                "message": f"No passage of {self.target_name}'s own texts relates to this scenario, so there is nothing to base a reaction on.",
+                "evidence_pool": [],
+            }
+        passages = "\n".join(f'[{p["ref"]}] "{p["text"]}"' for p in pool)
+        system_prompt = (
+            f"You describe how {self.target_name} might react to a situation, using only the passages from "
+            f"{self.target_name}'s own texts that you are given.\n"
+            "- Cite the passages you rely on as [Q1], [Q2].\n"
+            "- If the passages do not show how the person would react, say so plainly instead of guessing.\n"
+            "- Do not give percentages or probabilities.\n"
+            "- Answer in the language of the scenario, in a few short paragraphs."
+        )
+        user_prompt = f"SITUATION: {scenario}\n\nPASSAGES:\n{passages}"
+        try:
+            answer = call_llm(user_prompt, system_prompt=system_prompt, temperature=0.3, fallback=False)
+        except ProviderCallError as exc:
+            return {**base, **provider_failed(exc), "evidence_pool": pool}
+        cited = sorted({ref.upper() for ref in re.findall(r"\[(Q\d+)\]", answer or "", flags=re.IGNORECASE)})
+        valid = {p["ref"] for p in pool}
+        return {
+            **base,
+            "status": "OK",
+            "simulation_analysis": answer,
+            "evidence_pool": pool,
+            "cited_passages": [ref for ref in cited if ref in valid],
+            "invalid_citations": [ref for ref in cited if ref not in valid],
+        }
+
+    def _heuristic_simulate_scenario(self, scenario: str) -> Dict[str, Any]:
+        """
+        Pre-1.7 single-pass simulation with hand-tuned weights. No command, SDK or MCP call uses it; it stays
+        until the cleanup in 1.8.
         """
         logger.info(f"Simulating reaction for {self.target_name} on scenario: '{scenario[:60]}...'")
         mindset_text, skill_data, features_data, graph_metrics = self._load_profile_context()
@@ -242,28 +283,31 @@ class Simulator(SimulatorContextMixin, SimulatorScoringMixin):
         random_seed: Optional[int] = 42,
     ) -> Dict[str, Any]:
         """
-        Multi-iteration Monte Carlo negotiation & scenario simulator.
-        With an LLM provider this delegates to the evidence-bootstrap ensemble. Offline, it runs a
-        heuristic sensitivity sweep: it perturbs counterparty leverage, deadline pressure, information
-        asymmetry and reputation risk, scores each action with hand-set heuristic weights, and maps the
-        scores to probabilities with a temperature-scaled softmax (reporting its entropy S and normalizer).
+        Several reactions of the twin, each from a different random sample of the person's passages
+        (`simulate --monte-carlo`). Needs an AI provider; the result is the spread of the stances.
         """
         if not isinstance(iterations, int) or isinstance(iterations, bool) or iterations < 1:
             raise ValueError(f"iterations must be a positive integer >= 1, got {iterations!r}")
 
-        # With an LLM provider, use the evidence-bootstrap ensemble (twin reactions grounded in the
-        # subject's own passages). The hand-tuned heuristic sweep below remains only as the offline /
-        # explicitly requested (WHO_SIMULATION_MODE=heuristic) experimental fallback.
-        sim_mode = os.getenv("WHO_SIMULATION_MODE", "auto").strip().lower()
-        if sim_mode != "heuristic" and settings.active_provider != "offline":
-            from who.engine.ensemble_simulator import EnsembleSimulator
+        if provider_missing():
+            return {"target_name": self.target_name, "scenario": scenario, "method": "evidence_bootstrap_ensemble",
+                    **requires_provider("simulate --monte-carlo"), "samples_run": 0}
+        from who.engine.ensemble_simulator import EnsembleSimulator
 
-            return EnsembleSimulator(self.target_name, self.dirs).simulate(
-                scenario,
-                samples=min(iterations, MAX_ENSEMBLE_SAMPLES),
-                random_seed=random_seed,
-            )
+        return EnsembleSimulator(self.target_name, self.dirs).simulate(
+            scenario,
+            samples=min(iterations, MAX_ENSEMBLE_SAMPLES),
+            random_seed=random_seed,
+        )
 
+    def _heuristic_sweep(
+        self,
+        scenario: str,
+        iterations: int = 25,
+        parameter_ranges: Optional[Dict[str, Tuple[float, float]]] = None,
+        random_seed: Optional[int] = 42,
+    ) -> Dict[str, Any]:
+        """Pre-1.7 sweep with hand-set weights. No command, SDK or MCP call uses it; removed in 1.8."""
         logger.info(f"Executing heuristic sensitivity sweep for {self.target_name} (N={iterations}, experimental)...")
         mindset_text, skill_data, features_data, graph_metrics = self._load_profile_context()
         knowledge_graph = self._load_knowledge_graph()

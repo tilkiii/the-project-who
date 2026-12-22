@@ -41,7 +41,7 @@ class PromptOptimizer:
             f"{forbidden}\n\n"
             "EVALUATION CRITERIA:\n"
             "1. Ground all claims in primary quotes from corpus.\n"
-            "2. State confidence score explicitly (0-100%).\n"
+            "2. Do not give percentages of certainty.\n"
             "3. Cite verified graph relationships.\n"
         )
 
@@ -50,13 +50,15 @@ class PromptOptimizer:
             "REASONING CONSTRAINTS:\n"
             "- Simulate plausible reactions under explicit assumptions.\n"
             "- Never claim certainty about hidden motives.\n"
-            f"- Reflect observed cognitive style: {mapping_skill.get('behavioral_profile', {}).get('cognitive_style', 'Empirical')}.\n"
         )
+        style = mapping_skill.get("behavioral_profile", {}).get("cognitive_style")
+        if style:
+            simulation_prompt_template += f"- Writing style in the person's texts: {style.lower()}.\n"
 
         optimized_package = {
             "target_name": target_name,
             "compiler_mode": "deterministic_template",
-            "optimization_metric": "epistemic_calibration_and_hallucination_minimization",
+            "optimization_metric": "grounding_in_own_words",
             "compiled_templates": {
                 "oracle_system_prompt": oracle_prompt_template,
                 "simulation_system_prompt": simulation_prompt_template,
@@ -65,8 +67,6 @@ class PromptOptimizer:
             },
             "evaluation_thresholds": {
                 "min_quote_citations": 2,
-                "min_confidence_score": 0.65,
-                "max_hallucination_rate": 0.05,
             },
         }
 

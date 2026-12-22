@@ -4,6 +4,33 @@ All notable changes to **`who??` (`the-project-who`)** are documented in this fi
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-22
+
+Every number and label who?? shows can now be explained in one sentence. What was not measured is not shown.
+
+### Changed output
+
+- **`evaluate-profile`** shows counts instead of an overall score: the person's own words and sources, the profile quotes found word for word in the texts, the index and its own-passage check, other speakers' passages in the index (should be 0) and missing profile files. It ends with "this checks the profile's data; it does not measure how accurately the twin answers". `evaluation_verdict` is now a data status: an index problem (`MISSING_INDEX`, `INVALID_INDEX_RECORDS`, `INDEX_INCOMPATIBLE`, `EMPTY_INDEX`), `TOO_LITTLE_TEXT`, `PROFILE_FILES_MISSING` or `DATA_COMPLETE`. `overall_evaluation_score`, `profile_consistency`, `hallucination_rate` and the retrieval score are gone. `revoke-source` reports the same status.
+- **`explain`, `ask`, `chat`, the MCP tools and the generated files show no percentages.** `explain` shows the answer (Supported, Contradicted, Contested, No evidence…) and "Evidence: N passage(s) for, M against, from K source(s)", plus what checked it (words only, or words and the AI provider). The verdicts themselves did not change.
+- **`ask` without an AI provider** lists the closest passages and says that there is no written answer (`evidence_status: PASSAGES_ONLY`). It no longer writes a template answer.
+- **`simulate`, `simulate --monte-carlo`, `compose` and `arena` need an AI provider.** Without one they print what is needed (`who-twin init`), say that `explain` and `ask` work without a provider, and exit with code 1. A provider that fails gives an error, never a template answer.
+- **`simulate`** shows the provider's answer and the passages it cites. **`simulate --monte-carlo`** shows how many usable answers took each stance (for example "Would accept: 3 of 4") and how many passage citations were valid. **`arena`** shows the debate and a summary in words; the physics numbers and consensus percentages are gone.
+- **`learn`** shows each indicator as a count or "not enough data". A writing style is named only from at least 100 own words and 5 hedging or certainty words; otherwise it says "not enough text (N words)". The social-orientation label is gone.
+- **Thin profiles.** A profile with fewer than 100 own words is shown as `THIN (N words)` in `targets`, `doctor`, the SDK (`get_profile`, `list_targets`) and MCP `who_get_profile`. It still works.
+- **`mindset_summary.md` and `character.json`** contain only what the texts show: word counts, main ideas from the concept graph, the person's own quotes and the counted indicators. Invented adjectives, a default voice and unmeasured labels are gone, and labels never reach the prompts.
+- **`psych-insights`** shows the counts; the written report needs an AI provider. **`graph`, `monitor` and `drift`** use plain words and show no scores.
+- Plain words everywhere: help pages, panels, generated files and MCP descriptions no longer use physics, game-theory or statistics terms.
+
+### Deprecated
+
+- `confidence_score` and `confidence_rating_str` in the `explain`, `ask` and SDK results are still returned but no longer shown. They will be removed in 2.0. Use the new `evidence` field (`supporting`, `contradicting`, `sources`, `checked_by`).
+
+### Notes
+
+- Plain `simulate` makes one grounded call with the six closest passages. `--monte-carlo` runs the evidence ensemble.
+- The heuristic simulation code is still in the package but no command uses it. It will be removed in 1.8.
+- The Target X demo files were made again with this version.
+
 ## [1.6.8] - 2026-12-22
 
 ### Added

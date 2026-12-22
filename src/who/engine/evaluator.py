@@ -1,7 +1,6 @@
 """
-Evaluation, Temporal Backtesting, and Stylometric Referee pipeline for who??.
-Tests retrieval quality, profile consistency, citation validity, hallucination rates,
-out-of-sample Temporal Holdout Brier Score calibration, and Jensen-Shannon Stylometric Divergence (JSD).
+Checks of a profile's data: the person's own text, the profile quotes, the search index and the profile files.
+None of them measures how accurately the twin answers.
 """
 
 from __future__ import annotations
@@ -21,15 +20,19 @@ from who.engine.evaluation.metrics import (
 )
 from who.engine.evaluation.parameter_recovery import ParameterRecoveryMixin
 from who.engine.quote_verifier import verify_quote_across_corpus
+from who.learn.feature_extractor import MIN_WORDS_RECOMMENDED
+from who.learn.indicators import own_word_count
 from who.utils.logger import get_logger
 
 logger = get_logger("who.engine.evaluator")
 
+# Index states that make a profile unusable for search. A missing or broken index is a failure, never a pass.
+_INDEX_PROBLEMS = ("MISSING_INDEX", "INVALID_INDEX_RECORDS", "INDEX_INCOMPATIBLE", "EMPTY_INDEX", "SPEAKER_LEAK_DETECTED", "DEGRADED_RETRIEVAL")
+
 
 class ProfileEvaluator(TemporalBacktestMixin, ParameterRecoveryMixin, ActionLabelEvaluationMixin, StylometricFidelityMixin):
     """
-    Evaluates profile consistency, citation veracity, retrieval quality, hallucination rates,
-    out-of-sample Temporal Holdout Backtesting (Brier Score), and Stylometric JSD Fidelity.
+    Checks a profile's data. The mixins keep older analyses that no command presents as a measurement.
     """
 
     def __init__(self, target_name: str, target_dirs: Any):
@@ -37,7 +40,7 @@ class ProfileEvaluator(TemporalBacktestMixin, ParameterRecoveryMixin, ActionLabe
         self.dirs = target_dirs
 
     def evaluate_profile(self) -> Dict[str, Any]:
-        """Execute evaluation suite across all benchmark dimensions including Holdout Backtesting."""
+        """Count what the profile is built from. There is no overall score: no number here measures answer quality."""
         logger.info(f"Running comprehensive evaluation suite for profile: {self.target_name}")
 
         # 1. Check Raw Corpus
@@ -90,14 +93,17 @@ class ProfileEvaluator(TemporalBacktestMixin, ParameterRecoveryMixin, ActionLabe
 
         citation_validity_score = (verified_count / len(quotes_to_verify)) if quotes_to_verify else 0.0
 
-        # 4. Profile Consistency Check
-        skill_file = self.dirs.learned_skills_dir / "generated_mapping_skill.json"
-        has_skill = skill_file.exists()
-        has_mindset = (self.dirs.vault_dir / "mindset_summary.md").exists()
-        has_graph = (self.dirs.vault_dir / "concept_network.json").exists()
+        # 4. Profile files: only whether they exist, so they are listed, not scored.
+        expected_files = {
+            "learned_skills/generated_mapping_skill.json": self.dirs.learned_skills_dir / "generated_mapping_skill.json",
+            "vault/mindset_summary.md": self.dirs.vault_dir / "mindset_summary.md",
+            "vault/concept_network.json": self.dirs.vault_dir / "concept_network.json",
+            "vault/character.json": char_file,
+        }
+        missing_files = [name for name, path in expected_files.items() if not path.exists()]
 
-        consistency_elements = [has_skill, has_mindset, has_graph, bool(character_data)]
-        profile_consistency_score = sum(1 for el in consistency_elements if el) / len(consistency_elements)
+        # The person's own words, without other speakers.
+        own_words, own_sources = own_word_count(self.dirs.raw_data_dir)
 
         # 5. Retrieval Quality, Valid Index Check, Embedding Space Compatibility & Self-Retrieval Check
         from who.vault.vector_embedder import VectorEmbedder, _is_valid_chunk_record
@@ -126,14 +132,14 @@ class ProfileEvaluator(TemporalBacktestMixin, ParameterRecoveryMixin, ActionLabe
         active_query_model = ""
         idx_dim: Optional[int] = None
         self_retrieval_recall: Optional[float] = None
+        self_retrieval_hits = 0
+        self_retrieval_probes = 0
         index_compatible = False
 
         if raw_records_count > 0 and chunks_indexed == 0:
             index_status = "INVALID_INDEX_RECORDS"
-            retrieval_quality_score = 0.0
         elif chunks_indexed == 0:
             index_status = "MISSING_INDEX"
-            retrieval_quality_score = 0.0
         else:
             q_vec, q_space = ve_eval._get_query_embedding_and_space("retrieval verification probe")
             active_query_dim = len(q_vec)
@@ -153,8 +159,6 @@ class ProfileEvaluator(TemporalBacktestMixin, ParameterRecoveryMixin, ActionLabe
 
             if not index_compatible:
                 index_status = "INDEX_INCOMPATIBLE"
-                # Bounded small coverage signal only (never 1.0 when vector space mismatches active provider)
-                retrieval_quality_score = round(min(0.20, chunks_indexed * 0.05), 2)
             else:
                 sample_step = max(1, chunks_indexed // 3)
                 probe_chunks = [valid_records[min(chunks_indexed - 1, k * sample_step)] for k in range(min(3, chunks_indexed))]
@@ -167,69 +171,26 @@ class ProfileEvaluator(TemporalBacktestMixin, ParameterRecoveryMixin, ActionLabe
                     for m in matches:
                         if (m.get("metadata") or {}).get("speaker", "TARGET_PRIMARY") != "TARGET_PRIMARY":
                             non_target_speaker_leaks += 1
+                self_retrieval_hits, self_retrieval_probes = hits, len(probe_chunks)
                 self_retrieval_recall = round(hits / max(1, len(probe_chunks)), 3)
-                coverage_factor = min(1.0, chunks_indexed / 10.0)
                 if non_target_speaker_leaks > 0:
                     index_status = "SPEAKER_LEAK_DETECTED"
-                    retrieval_quality_score = 0.0
                 else:
-                    retrieval_quality_score = round((0.5 * coverage_factor) + (0.5 * self_retrieval_recall), 2)
                     index_status = "VERIFIED" if self_retrieval_recall >= 0.67 else "DEGRADED_RETRIEVAL"
 
-        # 6. Hallucination Rate Assessment (honest unverified quote ratio without 0.15 artificial cap)
-        if quotes_to_verify:
-            unverified_ratio = 1.0 - citation_validity_score
-            hallucination_rate: Optional[float] = round(unverified_ratio, 3)
-            hallucination_component = 1.0 - hallucination_rate
-            hallucination_status = "PASS" if hallucination_rate <= 0.10 else "AUDIT_RECOMMENDED"
-        else:
-            hallucination_rate = None
-            hallucination_component = 0.0
-            hallucination_status = "NOT_EVALUATED"
-
-        # 7. Out-of-Sample Temporal Holdout Backtest (Brier Score)
-        backtest_report = self.run_temporal_backtest(holdout_ratio=0.25)
-        brier_score = backtest_report.get("brier_score")
-        raw_emp = backtest_report.get("empirical_confidence_score")
-        is_prior_fallback = bool(backtest_report.get("is_prior_fallback", False) or raw_emp is None)
-        empirical_conf_for_score = 0.0 if is_prior_fallback else float(raw_emp)
-
-        # Overall Benchmark Score (missing or incompatible components do not receive full credit)
-        overall_score = round(
-            (citation_validity_score * 0.30)
-            + (profile_consistency_score * 0.30)
-            + (retrieval_quality_score * 0.15)
-            + (hallucination_component * 0.10)
-            + (empirical_conf_for_score * 0.15),
-            2,
-        )
-
-        corpus_and_index_verified = (
-            verified_count >= 2
-            and chunks_indexed >= 3
-            and index_compatible
-            and index_status == "VERIFIED"
-            and non_target_speaker_leaks == 0
-            and overall_score >= 0.75
-            and not is_prior_fallback
-        )
-        if corpus_and_index_verified:
-            verdict = "CORPUS_AND_INDEX_VERIFIED"
-        elif index_status in ("INDEX_INCOMPATIBLE", "INVALID_INDEX_RECORDS", "SPEAKER_LEAK_DETECTED"):
+        # A short status from the data. It says nothing about how accurately the twin answers.
+        if index_status in _INDEX_PROBLEMS:
             verdict = index_status
+        elif own_words < MIN_WORDS_RECOMMENDED:
+            verdict = "TOO_LITTLE_TEXT"
+        elif missing_files:
+            verdict = "PROFILE_FILES_MISSING"
         else:
-            verdict = "NEEDS_MORE_CORPUS_DATA"
-
-        temporal_status = (
-            "CALIBRATED_TEMPORAL_CONSISTENCY"
-            if (not is_prior_fallback and backtest_report.get("temporal_verified") and (brier_score is not None and brier_score <= 0.25))
-            else ("UNVERIFIED_TIMESTAMPS" if (not is_prior_fallback and not backtest_report.get("temporal_verified")) else "INSUFFICIENT_OR_HIGH_VARIANCE")
-        )
+            verdict = "DATA_COMPLETE"
 
         capability_verdicts = {
             "index_and_retrieval": {
                 "status": index_status,
-                "score": round(retrieval_quality_score, 2),
                 "valid_chunks": chunks_indexed,
                 "raw_records_count": raw_records_count,
                 "index_compatible": index_compatible,
@@ -237,16 +198,6 @@ class ProfileEvaluator(TemporalBacktestMixin, ParameterRecoveryMixin, ActionLabe
                 "active_query_dimension": active_query_dim,
                 "self_retrieval_recall_at_3": self_retrieval_recall,
                 "non_target_speaker_leaks": non_target_speaker_leaks,
-            },
-            "temporal_linguistic_consistency": {
-                "status": temporal_status,
-                "temporal_verified": bool(backtest_report.get("temporal_verified", False)),
-                "split_method": backtest_report.get("split_method"),
-                "holdout_accuracy_pct": backtest_report.get("holdout_accuracy_pct"),
-                "brier_score": brier_score,
-                "brier_reference_base_rate": backtest_report.get("brier_reference_base_rate"),
-                "brier_skill_score_bss": backtest_report.get("brier_skill_score_bss"),
-                "topic_drift_jaccard": backtest_report.get("topic_drift_jaccard"),
             },
             "behavioral_decision_holdout": {
                 "status": "NOT_EVALUATED_NO_DECISION_LABELS",
@@ -256,9 +207,9 @@ class ProfileEvaluator(TemporalBacktestMixin, ParameterRecoveryMixin, ActionLabe
 
         results = {
             "target_name": self.target_name,
-            "overall_evaluation_score": overall_score,
-            "overall_score_pct": f"{int(overall_score * 100)}%",
             "capability_verdicts": capability_verdicts,
+            "own_text": {"words": own_words, "sources": own_sources, "min_words_recommended": MIN_WORDS_RECOMMENDED},
+            "missing_files": missing_files,
             "metrics": {
                 "citation_validity": {
                     "score": round(citation_validity_score, 2),
@@ -269,50 +220,20 @@ class ProfileEvaluator(TemporalBacktestMixin, ParameterRecoveryMixin, ActionLabe
                     "unsupported_count": unsupported_count,
                     "quote_verifications": quote_verifications,
                 },
-                "profile_consistency": {
-                    "score": round(profile_consistency_score, 2),
-                    "has_mapping_skill": has_skill,
-                    "has_mindset_summary": has_mindset,
-                    "has_concept_network": has_graph,
-                },
                 "retrieval_quality": {
-                    "score": round(retrieval_quality_score, 2),
                     "chunks_indexed": chunks_indexed,
                     "raw_records_count": raw_records_count,
                     "index_status": index_status,
                     "index_compatible": index_compatible,
                     "index_dimension": idx_dim,
                     "active_query_dimension": active_query_dim,
+                    "self_retrieval_hits": self_retrieval_hits,
+                    "self_retrieval_probes": self_retrieval_probes,
                     "self_retrieval_recall_at_3": self_retrieval_recall,
                     "non_target_speaker_leaks": non_target_speaker_leaks,
                     "metric_meaning": "compatible_valid_index_coverage_and_self_retrieval",
                 },
-                "index_coverage": {
-                    "score": round(retrieval_quality_score, 2),
-                    "chunks_indexed": chunks_indexed,
-                    "index_status": index_status,
-                    "metric_meaning": "compatible_valid_index_coverage_and_self_retrieval",
-                },
-                "hallucination_rate": {
-                    "score": hallucination_rate,
-                    "status": hallucination_status,
-                },
-                "temporal_holdout_backtest": {
-                    "brier_score": brier_score,
-                    "brier_reference_base_rate": backtest_report.get("brier_reference_base_rate"),
-                    "brier_skill_score_bss": backtest_report.get("brier_skill_score_bss"),
-                    "topic_drift_jaccard": backtest_report.get("topic_drift_jaccard"),
-                    "is_prior_fallback": is_prior_fallback,
-                    "temporal_verified": backtest_report.get("temporal_verified", False),
-                    "split_method": backtest_report.get("split_method", "unindexed_document_lexical_holdout"),
-                    "evaluation_scope": backtest_report.get("evaluation_scope", "lexical_stance_consistency"),
-                    "holdout_accuracy_pct": backtest_report.get("holdout_accuracy_pct"),
-                    "empirical_confidence_score": backtest_report.get("empirical_confidence_score"),
-                    "prior_fallback_confidence": backtest_report.get("prior_fallback_confidence", 0.68),
-                    "calibration_tier": backtest_report.get("calibration_tier", "MODERATE_OUT_OF_SAMPLE_CALIBRATION"),
-                },
             },
-            "temporal_backtest": backtest_report,
             "evaluation_verdict": verdict,
         }
 

@@ -197,13 +197,14 @@ def test_offline_provider_routing_chat_drift_arena_and_simulation_no_76_conflict
     assert "Epistemic Trajectory" in drift["drift_synthesis"]
 
     sim = Simulator("OfflineCheckTarget", dirs).simulate_scenario("Propose skipping verification")
-    assert "Confidence Score:** 76%" not in sim["simulation_analysis"]
+    assert sim["status"] == "REQUIRES_LLM_PROVIDER"  # 1.7.0: no offline template at all
+    assert "76%" not in str(sim)
 
     p2_dirs = settings.get_target_dirs("OfflinePartnerTarget")
     (p2_dirs.vault_dir / "character.json").write_text(json.dumps({"name": "OfflinePartnerTarget"}), encoding="utf-8")
     arena = SwarmArena(["OfflineCheckTarget", "OfflinePartnerTarget"], topic="Cognitive liberty & audits", rounds=1)
     debate = arena.run_debate()
-    assert "# Cognitive & Mindset Profile" not in debate["transcript"][0]["statement"]
+    assert debate["status"] == "REQUIRES_LLM_PROVIDER" and "transcript" not in debate  # 1.7.0
 
 
 def test_no_fabricated_percentages_or_stale_v4_versions(tmp_path: Path):

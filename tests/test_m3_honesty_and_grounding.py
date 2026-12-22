@@ -233,10 +233,10 @@ def test_simulator_corpus_and_kg_binding_with_transparency(tmp_path: Path):
     }
     scenario = "Proposal for joint Algorithmic Governance parity council"
 
-    def_res = Simulator("defensive_target", def_dirs).simulate_monte_carlo(
+    def_res = Simulator("defensive_target", def_dirs)._heuristic_sweep(  # 1.7.0: hand-weighted sweep, no longer behind a command
         scenario, iterations=10, parameter_ranges=fixed_ranges, random_seed=42
     )
-    coop_res = Simulator("cooperative_target", coop_dirs).simulate_monte_carlo(
+    coop_res = Simulator("cooperative_target", coop_dirs)._heuristic_sweep(
         scenario, iterations=10, parameter_ranges=fixed_ranges, random_seed=42
     )
 
@@ -256,6 +256,6 @@ def test_simulator_corpus_and_kg_binding_with_transparency(tmp_path: Path):
 
     # Empty ghost profile must honestly disclose default priors
     empty_dirs = _make_profile_dirs(tmp_path, "empty_ghost")
-    empty_res = Simulator("empty_ghost", empty_dirs).simulate_scenario(scenario)
+    empty_res = Simulator("empty_ghost", empty_dirs)._heuristic_simulate_scenario(scenario)
     assert empty_res["model_transparency"]["corpus_grounded"] is False
     assert "default_prior_fallback" in empty_res["model_transparency"]["parameter_provenance"].values()

@@ -155,10 +155,11 @@ def test_music_contract_master_rights_scenario_sensitivity():
         "sanatçı denetim ve veto hakkından feragat eder."
     )
 
-    res_keep = twin.simulator.simulate_monte_carlo(
+    # 1.7.0: the hand-weighted sweep no longer runs behind a command; it is kept (unused) until 1.8.
+    res_keep = twin.simulator._heuristic_sweep(
         offer_keep, iterations=15, parameter_ranges=fixed_ranges, random_seed=42
     )
-    res_transfer = twin.simulator.simulate_monte_carlo(
+    res_transfer = twin.simulator._heuristic_sweep(
         offer_transfer, iterations=15, parameter_ranges=fixed_ranges, random_seed=42
     )
 
@@ -189,7 +190,7 @@ def test_helmholtz_free_energy_sign_and_action_conditioned_log_odds():
     assert bg["smoothed_max_utility_logZ"] == pytest.approx(0.6931, abs=1e-3)
 
     twin = CognitiveTwin("Ghost Target Zero")
-    mc = twin.simulator.simulate_monte_carlo("Strategic partnership with transparent audit right", iterations=5)
+    mc = twin.simulator._heuristic_sweep("Strategic partnership with transparent audit right", iterations=5)
     sm = mc["statistical_mechanics"]
     assert "frustration_covariance_Sigma" in sm
     assert "action_conditioned_free_energies_F_a" in sm

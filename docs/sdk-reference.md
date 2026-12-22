@@ -49,29 +49,28 @@ twin = CognitiveTwin(target_name: str, mode: str = "autodetect")
 ### Methods
 
 #### `chat(message: str, tone: Optional[str] = None) -> str`
-Sends an interactive message and receives an in-character response calibrated to the target's persona, memory, and operational guardrails.
+Sends a message and receives an in-character reply based on the person's own texts. Only replies that pass the evidence check are kept in the conversation history.
 
 #### `ask(question: str) -> Dict[str, Any]`
-Asks an analytical question backed by primary corpus quotes, knowledge graph links, and a quantified confidence score.
+Answers a question from the person's own texts, with the quotes behind the answer. Without an AI provider the status is `PASSAGES_ONLY` and the result lists the closest passages instead of a written answer; a failed provider call gives `PROVIDER_FAILED`.
 
 - `evidence_status`: `EVIDENCE_MATCHED`, `NO_DIRECT_ANSWER` (the passages do not tell), `NO_RELEVANT_EVIDENCE`, `ANSWER_NOT_SUPPORTED` (the answer rests on an unrelated passage), `ANSWER_CONTRADICTS_EVIDENCE`, `CONTESTED_EVIDENCE`, `UNCITED_ANSWER` or `INVALID_CITATION`.
 - `answer_check`: `answered`, `not_answered`, `unrelated`, or `not_checked` (for example offline).
 
 #### `simulate_scenario(scenario: str) -> Dict[str, Any]`
-Simulates how the target would plausibly react to a hypothetical scenario proposition.
+How the person might react to a scenario, written by the AI provider from the passages of their own texts that relate to it. Returns `status`, `simulation_analysis`, `evidence_pool` and `cited_passages`. Statuses: `OK`, `INSUFFICIENT_EVIDENCE` (no passage relates to the scenario), `REQUIRES_LLM_PROVIDER` (no provider; nothing is generated) and `PROVIDER_FAILED` (the provider did not answer; nothing is generated).
 
 #### `simulate_monte_carlo(scenario: str, iterations: int = 25, ...) -> Dict[str, Any]`
-Runs a multi-iteration scenario simulation. With an AI provider it delegates to the evidence-bootstrap ensemble; offline it runs an experimental heuristic sweep (softmax over hand-weighted action scores) returning branch probabilities, payoff bounds, CAPS context shifts, and sensitivity findings.
-
-The two modes return **different schemas**; check `result.get("method")`:
-- `"evidence_bootstrap_ensemble"` (AI provider; `samples = min(iterations, 20)`, one LLM call each): same result as `simulate_ensemble` — `status`, `stance_distribution`, `dominant_stance`, `agreement`, `normalized_entropy`, `citation_validity`, `stance_support`, `runs`.
-- otherwise (offline, or `WHO_SIMULATION_MODE=heuristic`): `branch_probabilities`, `dominant_branch`, `expected_nash_payoff`, `payoff_bounds`, `critical_sensitivity`, `strategic_synthesis`, `model_transparency`.
+Runs `simulate_ensemble` with `samples = min(iterations, 20)`. Needs an AI provider.
 
 #### `simulate_ensemble(scenario: str, samples: int = 12, subset_size: int = 5, random_seed: Optional[int] = 42) -> Dict[str, Any]`
-Evidence-bootstrap ensemble: the twin reacts to the scenario `samples` times, each time grounded in a different bootstrap slice of the subject's own passages. Returns the stance distribution, agreement, citation validity and the passages behind each stance. The shares measure evidence agreement, not a calibrated probability of real behaviour. Offline it returns `status: REQUIRES_LLM_PROVIDER`.
+The twin reacts to the scenario `samples` times, each time from a different random sample of the person's own passages. Returns `stance_counts` (how many answers took each stance), `citations_total` and `citations_invalid`, and the passages behind each stance. The counts show how consistent the texts are, not the chance that the person acts so. Without a provider it returns `status: REQUIRES_LLM_PROVIDER`; a failed call stops the run with `PROVIDER_FAILED`.
 
 #### `explain(claim: str) -> Dict[str, Any]`
-Traces any claim or behavioral assertion back to primary quotes, graph paths, and epistemic confidence.
+Checks a claim against the person's own texts and returns the passages for and against it.
+
+- `evidence`: `{"supporting": int, "contradicting": int, "sources": int, "checked_by": "words" | "meaning"}`, the passages counted for and against the claim and the number of distinct source files they come from.
+- `confidence_score` and `confidence_rating_str` are **deprecated**: they describe the amount of evidence, not the chance of being right, and are removed in 2.0. Use `evidence`.
 
 - `evidence_alignment_status`: `SUPPORTED`, `PARTIALLY_SUPPORTED`, `CONTRADICTED_BY_CORPUS`, `CONTESTED`, `TOPICAL_OVERLAP_ONLY`, `UNSUPPORTED` or `LANGUAGE_MISMATCH` (the claim is in another language than the corpus and could not be translated offline).
 - `atomic_claims`: the status of each part of a compound claim. `unverified_details`: details that no passage mentions.
@@ -80,19 +79,19 @@ Traces any claim or behavioral assertion back to primary quotes, graph paths, an
 - `evidence_check`: `words`, or `meaning` when the AI provider compared the meaning. `deciding_quote` is then the sentence of the passage that decided it. The passages are sent only if the search index was built with the same provider or the provider is local.
 
 #### `compose_outreach(goal: str, context: Optional[str] = None) -> Dict[str, Any]`
-Generates communication drafts aligned with the target's epistemic framing and stress-tests them against potential objections.
+Writes a message to the person from their own passages, lists why they might turn it down, and improves it. Needs an AI provider (`REQUIRES_LLM_PROVIDER` without one, `PROVIDER_FAILED` on a failed call).
 
 #### `analyze_drift(new_texts=None, new_documents=None) -> Dict[str, Any]`
 Measures longitudinal psycholinguistic drift relative to the target's baseline corpus.
 
 #### `backtest(holdout_ratio: float = 0.25) -> Dict[str, Any]`
-Runs Temporal Holdout Validation over chronological target texts to report Brier Score and holdout consistency.
+Splits the texts by date and checks whether the later ones repeat the earlier topics. Kept for compatibility; no command shows its numbers, and it does not measure how accurately the twin answers.
 
 #### `verify_response(candidate_text: str) -> Dict[str, Any]`
-Checks a candidate response against the target's stylometric profile (Jensen-Shannon Divergence) and boundary rules.
+Compares the word use of a candidate response with the person's texts and checks it against the boundary rules. Kept for compatibility; no command shows its numbers.
 
 #### `get_profile() -> Dict[str, Any]`
-Returns full target metadata including psychometrics, CAPS matrix, stated vs. revealed framing, character lore, and active decision boundaries.
+Returns the profile: `status` (`READY`, `THIN` when built from fewer than 100 words of the person's own text, `PARTIAL_NO_VAULT`, `RAW_ONLY`, `CORRUPT_ARTIFACT`, `NOT_FOUND` or `EMPTY`), `own_words`, `cognitive_style` (`None` unless the texts have at least 100 words and enough hedging or certain words), the stored counts, character lore and decision boundaries. Percentages, threshold labels and guessed intervals are left out. A `THIN` profile can be used.
 
 #### `get_operational_rules() -> List[str]`
 Returns the active behavioral guardrails (e.g., `["[TACTICAL_TRANSACTIONALISM] ...", "[STOIC_EQUANIMITY] ..."]`).

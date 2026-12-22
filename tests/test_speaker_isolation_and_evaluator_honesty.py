@@ -203,10 +203,11 @@ def test_p1_01_evaluator_honest_floor_without_citations_or_chunks():
     ev = ProfileEvaluator(target, dirs)
     res0 = ev.evaluate_profile()
     assert res0["metrics"]["citation_validity"]["score"] == 0.0
-    assert res0["metrics"]["retrieval_quality"]["score"] == 0.0
-    assert res0["metrics"]["hallucination_rate"]["score"] is None
-    assert res0["evaluation_verdict"] == "NEEDS_MORE_CORPUS_DATA"
-    assert res0["overall_evaluation_score"] < 0.80
+    # 1.7.0: no retrieval score, no hallucination rate and no overall score; a missing index is the status itself.
+    assert res0["metrics"]["retrieval_quality"]["chunks_indexed"] == 0
+    assert res0["metrics"]["retrieval_quality"]["index_status"] == "MISSING_INDEX"
+    assert res0["evaluation_verdict"] == "MISSING_INDEX"
+    assert "overall_evaluation_score" not in res0
 
     # Adding 1 indexed chunk must increase retrieval_quality monotonically (> 0.0)
     (dirs.chroma_dir / "local_vector_index.json").write_text(
@@ -214,7 +215,8 @@ def test_p1_01_evaluator_honest_floor_without_citations_or_chunks():
         encoding="utf-8",
     )
     res1 = ev.evaluate_profile()
-    assert res1["metrics"]["retrieval_quality"]["score"] > res0["metrics"]["retrieval_quality"]["score"]
+    assert res1["metrics"]["retrieval_quality"]["chunks_indexed"] > res0["metrics"]["retrieval_quality"]["chunks_indexed"]
+    assert res1["evaluation_verdict"] != "DATA_COMPLETE"  # one chunk of a 1-dimensional index is never complete
 
 
 def test_p1_02_academic_researcher_strict_doi_provenance(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

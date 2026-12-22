@@ -203,16 +203,19 @@ def test_monte_carlo_routes_to_ensemble_with_llm(subject_dirs, llm_active, monke
     assert res["method"] == "evidence_bootstrap_ensemble"
     assert res["samples_run"] == 20  # capped
 
+    # 1.7.0: WHO_SIMULATION_MODE=heuristic no longer switches a command to the hand-weighted sweep.
     monkeypatch.setenv("WHO_SIMULATION_MODE", "heuristic")
     res_h = Simulator("Bora", subject_dirs).simulate_monte_carlo("unilateral control without audit", iterations=5)
-    assert res_h["method"] == "heuristic_sensitivity_sweep"
-    assert res_h["experimental"] is True
+    assert res_h["method"] == "evidence_bootstrap_ensemble"
 
 
-def test_monte_carlo_offline_is_labeled_experimental(subject_dirs):
+def test_monte_carlo_offline_requires_a_provider(subject_dirs):
+    """1.7.0: offline the sweep with hand-set weights is not shown; the result says a provider is needed."""
     res = Simulator("Bora", subject_dirs).simulate_monte_carlo("unilateral control without audit", iterations=5)
-    assert res["method"] == "heuristic_sensitivity_sweep"
-    assert "branch_probabilities" in res
+    assert res["status"] == "REQUIRES_LLM_PROVIDER"
+    assert "branch_probabilities" not in res
+    # The heuristic code stays (unused) until 1.8.
+    assert Simulator("Bora", subject_dirs)._heuristic_sweep("x", iterations=5)["method"] == "heuristic_sensitivity_sweep"
 
 
 def test_ensemble_invalid_or_missing_citations_do_not_vote(subject_dirs, llm_active, monkeypatch: pytest.MonkeyPatch):

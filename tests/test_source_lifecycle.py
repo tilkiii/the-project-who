@@ -261,7 +261,7 @@ def test_multi_source_revoke_propagates_across_all_layers_and_purges_empty_on_la
     assert receipt_b["removed_cultural_entries"] == 1
     assert receipt_b["remaining_primary_documents"] == 1
     assert receipt_b["recompiled"] is True
-    assert receipt_b["evaluation_verdict"] == "CORPUS_AND_INDEX_VERIFIED"
+    assert receipt_b["evaluation_verdict"] == "DATA_COMPLETE"  # 1.7.0 data status (was CORPUS_AND_INDEX_VERIFIED)
 
     assert not doc_b_path.exists()
     assert doc_a_path.exists()

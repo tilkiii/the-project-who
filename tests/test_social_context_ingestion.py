@@ -421,7 +421,7 @@ def test_vector_embedder_preserves_visibility_metadata():
     assert vis_by_source["dialogue_wa.md"] == "private_dialogue"
 
 
-def test_engines_sdk_and_mcp_cultural_and_divergence_integration():
+def test_engines_sdk_and_mcp_cultural_and_divergence_integration(monkeypatch):
     """Verify TwinChat, Composer, PsychInsights, MindsetProfiler, SDK, and MCP surface v1.1 signals cleanly."""
     target = "Integration Signal Target"
     dirs = settings.get_target_dirs(target)
@@ -481,6 +481,10 @@ def test_engines_sdk_and_mcp_cultural_and_divergence_integration():
     assert "Khruangbin" in prompt
 
     # 2. Composer outreach hooks
+    import who.engine.composer as composer_mod
+
+    monkeypatch.setattr(composer_mod, "provider_missing", lambda: False)  # 1.7.0: compose needs a provider
+    monkeypatch.setattr(composer_mod, "call_llm", lambda *a, **k: "draft")
     outreach = Composer(target, dirs).compose_outreach(goal="Invite target for an architecture workshop")
     assert "cultural_hooks_used" in outreach
     assert any(h in ("minimalism", "instrumental", "Khruangbin") for h in outreach["cultural_hooks_used"])
@@ -492,14 +496,15 @@ def test_engines_sdk_and_mcp_cultural_and_divergence_integration():
         sample_quotes=["We prioritize empirical clarity and transparent milestones."],
     )
     summary_md = prof_res["mindset_summary"]
-    assert "Public vs. Private Persona Divergence" in summary_md
-    assert "9. Cultural & Visual Showcase Context" in summary_md
+    # 1.7.0: music stays as labelled context; the persona-separation label is kept in the data, not shown.
+    assert "## Music and pictures (context only)" in summary_md
     assert "Khruangbin" in summary_md
+    assert "HIGH_PERSONA_SEPARATION" not in summary_md
 
     # 4. PsychInsights report
     report = PsychInsights(target, dirs).generate_report()
     assert report["public_vs_private_divergence"]["verdict"] == "HIGH_PERSONA_SEPARATION"
-    assert "HIGH_PERSONA_SEPARATION" in report["report_markdown"]
+    assert "HIGH_PERSONA_SEPARATION" not in report["report_markdown"]
     assert "Khruangbin" in report["report_markdown"]
 
     # 5. Python SDK + MCP who_get_profile
@@ -589,8 +594,8 @@ def test_cli_e2e_social_spotify_learn_vault_psych_insights(tmp_path: Path):
 
     res_psy = runner.invoke(app, ["psych-insights", "--target", target])
     assert res_psy.exit_code == 0, res_psy.output
-    assert "Public vs. Private Persona" in res_psy.output
-    assert "Cultural & Showcase Context" in res_psy.output
+    assert "Text report" in res_psy.output  # 1.7.0 plain titles
+    assert "Music and pictures (context only)" in res_psy.output
 
     dirs = settings.get_target_dirs(target, create=False)
     # 1. Anti-pollution check in raw_data/*.md

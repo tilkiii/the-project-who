@@ -190,7 +190,7 @@ def test_bilimsel_karne_explainability_target_x_evaluator_and_interval_label():
     assert exp["evidence_alignment_status"] == "UNSUPPORTED"
     assert exp["confidence_score"] == 0.0
     assert "plausible alignment" not in exp["required_phrasing"].lower()
-    assert "insufficient" in exp["required_phrasing"].lower()
+    assert "say nothing that supports this claim" in exp["required_phrasing"]  # 1.7.0 plain wording
 
     # 2. Target X character.json postExamples must appear verbatim in systems_doctrine.md
     tx_char = json.loads((_REPO_ROOT / "profiles" / "target_x" / "vault" / "character.json").read_text(encoding="utf-8"))

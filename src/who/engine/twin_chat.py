@@ -195,7 +195,6 @@ class TwinChat:
     ) -> str:
         """Assemble a persona-grounded system prompt dynamically from character.json and operational rules."""
         resolved_tone = active_tone or self._resolve_tone(user_message)
-        resolved_caps = active_caps_context or self._detect_caps_context(user_message)
 
         style = self.character.get("style", {})
         style_all = style.get("all", []) if isinstance(style, dict) else []
@@ -220,7 +219,7 @@ class TwinChat:
         sections = [
             f"You are the cognitive digital twin of {self.target_name}.",
             "The user is conducting a live interactive conversation with you.",
-            f"ACTIVE SITUATIONAL CONTEXT (CAPS): {resolved_caps} | {tone_instruction}",
+            tone_instruction,
             "",
             "DIALOGUE RULES:",
             (
@@ -235,7 +234,7 @@ class TwinChat:
                 "stilted politeness formulas, or robotic corporate phrasing not present in the subject's samples."
             ),
             (
-                "3. Language & Epistemic Honesty: Reply in the same language the user writes in "
+                "3. Language & Honesty: Reply in the same language the user writes in "
                 "(natural Turkish for Turkish prompts, natural English for English prompts), preserving authentic "
                 "casing/punctuation habits. NEVER invent ungrounded cities, neighborhoods, schools, workplaces, or "
                 "recurring habits (e.g. weekly cafe routines) that are absent from corpus records. If asked a personal/"

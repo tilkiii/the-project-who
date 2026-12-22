@@ -177,6 +177,7 @@ def _ask(target_x, monkeypatch, question, answer):
         return answer
 
     monkeypatch.setattr(oracle_mod, "call_llm", fake)
+    monkeypatch.setattr(oracle_mod, "provider_missing", lambda: False)  # 1.7.0: answers need a provider
     return Oracle("Target X", target_x).ask(question), seen
 
 

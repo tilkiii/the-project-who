@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional
 from who import __version__
 from who.config import ProfileSlugCollisionError
 from who.harvest.social_context_ingestor import load_cultural_signals
+from who.learn.skill_synthesizer import PLAIN_STYLES
 from who.utils.logger import get_logger
 from who.utils.text_cleaner import is_boilerplate_or_junk
 
@@ -50,10 +51,12 @@ class MindsetProfiler:
                     pass
 
         behavioral = mapping_skill.get("behavioral_profile", {})
-        cog_style = behavioral.get("cognitive_style", "Empirical")
-        social = behavioral.get("social_orientation", "Balanced")
-        cal_ratio = behavioral.get("calibration_ratio", 1.0)
-        rules = mapping_skill.get("generation_rules", [])
+        # None when the texts are too short to show a style: then no style is written anywhere.
+        cog_style = behavioral.get("cognitive_style") or None
+        if cog_style not in PLAIN_STYLES:
+            # A label from a profile learned before 1.7.0 (e.g. "Decisive / Assertive"): it was not measured.
+            cog_style = None
+        style_note = behavioral.get("cognitive_style_note") or "not enough data"
 
         # Top concepts from graph metrics & real target quotes (never interlocutor or metadata lines)
         top_concepts = [c.get("node") for c in graph_metrics.get("top_influential_concepts", [])[:6] if c.get("node") != self.target_name]
@@ -92,62 +95,21 @@ class MindsetProfiler:
             or (len(cleaned_quotes) >= 3 and 0 < med_quote_len <= 11 and lowercase_quote_ratio >= 0.5)
         )
 
+        # Only what the texts show: short casual sentences, and the writing style when there is enough text.
+        shown_style = [cog_style.lower()] if cog_style else []
         if is_casual_dialogue:
             style_block = {
-                "all": [
-                    "informal",
-                    "casual",
-                    "gündelik / samimi",
-                    cog_style.lower(),
-                ],
-                "chat": [
-                    "kısa mesaj",
-                    "samimi",
-                    "doğal sohbet tonu",
-                ],
-                "post": [
-                    "concise",
-                    "conversational",
-                    "unforced",
-                ],
+                "all": ["informal", "casual", "gündelik / samimi", *shown_style],
+                "chat": ["kısa mesaj", "samimi", "doğal sohbet tonu"],
+                "post": ["concise", "conversational", "unforced"],
             }
-            adjectives_list = ["casual", "conversational", "direct", "calibrated"]
+            adjectives_list = ["casual", "conversational", "direct"]
         else:
-            style_block = {
-                "all": [
-                    "probabilistic framing",
-                    "evidence-grounded citations",
-                    "epistemic humility",
-                    cog_style.lower(),
-                ],
-                "chat": [
-                    "direct",
-                    "analytical",
-                    "unambiguous",
-                ],
-                "post": [
-                    "concise",
-                    "substantive",
-                    "evidential",
-                ],
-            }
-            adjectives_list = [
-                "probabilistic",
-                "evidence-based",
-                "calibrated",
-                "analytical",
-                "systematic",
-            ]
+            style_block = {"all": ["close to the person's own sentences", *shown_style], "chat": [], "post": []}
+            adjectives_list = []
 
-        sample_reply = (
-            cleaned_quotes[0][:240]
-            if (is_casual_dialogue and cleaned_quotes)
-            else (
-                f'Based on documented corpus statements: "{cleaned_quotes[0][:240]}"'
-                if cleaned_quotes
-                else f"Observed corpus focuses on {top_concepts[0] if top_concepts else 'evidence-grounded evaluation'} (limited primary sample)."
-            )
-        )
+        sample_reply = cleaned_quotes[0][:240] if cleaned_quotes else "My texts say nothing about that."
+        own_words = int((f_dict.get("corpus_stats") or {}).get("total_words") or 0)
 
         # 1. Generate ElizaOS Compliant character.json
         character_data = {
@@ -156,17 +118,13 @@ class MindsetProfiler:
             "modelProvider": "openai",
             "settings": {
                 "secrets": {},
-                "voice": {"model": "en_US-male-medium"}
+                "voice": {}
             },
-            "bio": [
-                f"Probabilistic digital twin of {self.target_name}.",
-                f"Exhibits observed reasoning pattern: {cog_style} with {social} orientation.",
-                "Frames all complex assertions with quantified uncertainty and primary evidence citations.",
-            ],
+            "bio": [f"Digital twin of {self.target_name}, built from their own texts."]
+            + ([f"Writing style in the texts: {cog_style.lower()}."] if cog_style else []),
             "lore": [
-                "Analyzed across primary corpus documents, extracted quotes, and dialogue records.",
-                f"Core intellectual anchors: {', '.join(top_concepts) if top_concepts else 'none observed'}.",
-                f"Linguistic calibration ratio: {cal_ratio}.",
+                f"Built from {own_words} words of the person's own texts.",
+                f"Main ideas: {', '.join(top_concepts) if top_concepts else 'none found'}.",
             ],
             "messageExamples": [
                 [
@@ -188,12 +146,10 @@ class MindsetProfiler:
         # 2. Generate mindset_summary.md
         mindset_markdown = self._generate_mindset_summary(
             cog_style=cog_style,
-            social=social,
-            cal_ratio=cal_ratio,
+            style_note=style_note,
             top_concepts=top_concepts,
-            rules=rules,
-            sample_quotes=sample_quotes,
-            features=features,
+            sample_quotes=cleaned_quotes or sample_quotes,
+            features=f_dict,
             graph_metrics=graph_metrics,
         )
 
@@ -208,7 +164,7 @@ class MindsetProfiler:
         confidence_report = self._generate_confidence_report(
             sample_quotes=sample_quotes,
             graph_metrics=graph_metrics,
-            cal_ratio=cal_ratio,
+            own_words=own_words,
         )
 
         # Persist all files (protect tracked Target X demo profile from accidental writes)
@@ -261,164 +217,75 @@ class MindsetProfiler:
 
     def _generate_mindset_summary(
         self,
-        cog_style: str,
-        social: str,
-        cal_ratio: float,
+        cog_style: Optional[str],
+        style_note: str,
         top_concepts: List[str],
-        rules: List[str],
         sample_quotes: List[str],
         features: Optional[Dict[str, Any]] = None,
         graph_metrics: Optional[Dict[str, Any]] = None,
     ) -> str:
-        """Construct structured mindset_summary.md adhering strictly to probabilistic epistemology."""
-        timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-        quotes_block = "\n".join(f"> \"{q}\"" for q in sample_quotes[:5]) if sample_quotes else "> [Analysis derived from structured corpus]"
-        concepts_block = "\n".join(f"- **{c}** (High GDS Graph Influence)" for c in top_concepts) or "- Core domain principles"
-        rules_block = "\n".join(f"- {r}" for r in rules)
+        """mindset_summary.md: what the texts show, and nothing they do not. Answers and chat read it."""
+        from who.learn.feature_extractor import MIN_WORDS_RECOMMENDED
+        from who.learn.indicators import indicator_rows
 
+        timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
         features = features or {}
         graph_metrics = graph_metrics or {}
-
-        # 1. Cognitive Chronomics
-        chronomics = features.get("chronomics", {})
-        chron_drift = chronomics.get("circadian_drift_summary", {})
-        chron_decay = chron_drift.get("epistemic_filter_decay_pct", 0.0)
-        chron_lex = chron_drift.get("lexical_diversity_decay_pct", 0.0)
-        chron_stmt = chronomics.get("probabilistic_statement") or (
-            "Circadian Drift: No timestamped circadian feature data available yet (run 'who-twin learn' with timestamped logs)."
+        words = int((features.get("corpus_stats") or {}).get("total_words") or 0)
+        quotes_block = "\n".join(f'> "{q}"' for q in sample_quotes[:5]) or "> (no quotes yet)"
+        concepts_block = "\n".join(f"- {c}" for c in top_concepts) or "- (none found)"
+        indicators_block = "\n".join(f"- **{name}:** {value}" for name, value in indicator_rows(features, graph_metrics))
+        thin = (
+            f"\n\nThis is little text (below {MIN_WORDS_RECOMMENDED} words), so most indicators are not shown."
+            if words < MIN_WORDS_RECOMMENDED
+            else ""
         )
-
-        # 2. Cognitive Dissonance
-        dissonance = graph_metrics.get("cognitive_dissonance", {})
-        dissonance_clusters = dissonance.get("dissonance_clusters", [])
-        if dissonance_clusters:
-            first_c = dissonance_clusters[0]
-            concepts_str = " and ".join(first_c.get("concepts", [])[:2])
-            dissonance_pct = int(first_c.get("mean_dissonance_score", 0.75) * 100)
-            dissonance_stmt = f"Cognitive Dissonance Cluster: Conflicting belief pattern detected between [{concepts_str}] at {dissonance_pct}% likelihood."
-            clusters_block = "\n".join(
-                f"- **Cluster #{c.get('cluster_id')}:** [{', '.join(c.get('concepts', []))}] (Dissonance Score: {int(c.get('mean_dissonance_score', 0) * 100)}%, Focus: {c.get('primary_conflict', '')})"
-                for c in dissonance_clusters[:3]
-            )
-        else:
-            dissonance_stmt = dissonance.get(
-                "probabilistic_statement",
-                "Cognitive Dissonance Cluster: No pronounced contradiction detected; conceptual coherence is high (0% dissonance).",
-            )
-            clusters_block = "- No pronounced contradiction clusters detected (high conceptual coherence)."
-
-        # 3. Epistemic Manipulation Index
-        manipulation = features.get("epistemic_manipulation_index", {})
-        manip_tier = manipulation.get("risk_tier", "NOT_COMPUTED")
-        manip_dogmatic = manipulation.get("dogmatic_density_per_k", 0.0)
-        manip_evidence = manipulation.get("evidence_density_per_k", 0.0)
-        manip_stmt = manipulation.get("probabilistic_statement") or (
-            "Epistemic Manipulation Index: Not yet computed from corpus features (run 'who-twin learn')."
-        )
-
-        # 4. Public vs. Private Persona Divergence & Supporting Cultural Context
-        pub_priv = features.get("public_vs_private_divergence", {})
-        pub_priv_line = ""
-        if pub_priv.get("available"):
-            pub_priv_line = f"\n- **Public vs. Private Persona Divergence:** {pub_priv.get('summary')}"
 
         cultural_signals = load_cultural_signals(self.vault_dir)
         cultural_section = ""
-        if cultural_signals and (
-            cultural_signals.get("playlists") or cultural_signals.get("visual_showcase_observations")
-        ):
-            artists_str = ", ".join(
-                a.get("name", "") for a in cultural_signals.get("top_artists", [])[:6] if a.get("name")
-            ) or "None extracted"
-            genres_str = ", ".join(
-                g.get("name", "") for g in cultural_signals.get("top_genres", [])[:5] if g.get("name")
-            ) or "None specified"
-            themes_str = ", ".join(
-                str(t) for t in cultural_signals.get("cultural_themes", [])[:8] if t
-            ) or "None observed"
-            pl_count = len(cultural_signals.get("playlists", []))
-            vis_obs = cultural_signals.get("visual_showcase_observations", [])
+        if cultural_signals and (cultural_signals.get("playlists") or cultural_signals.get("visual_showcase_observations")):
+            artists_str = ", ".join(a.get("name", "") for a in cultural_signals.get("top_artists", [])[:6] if a.get("name")) or "none"
+            genres_str = ", ".join(g.get("name", "") for g in cultural_signals.get("top_genres", [])[:5] if g.get("name")) or "none"
+            themes_str = ", ".join(str(t) for t in cultural_signals.get("cultural_themes", [])[:8] if t) or "none"
             vis_lines = "\n".join(
                 f"- **[{obs.get('platform', 'social')}] {obs.get('file_name', '')}:** "
-                f"Themes: {', '.join(obs.get('observed_themes', [])) or 'N/A'} | "
-                f"Presentation: {obs.get('presentation_style', 'N/A')}"
-                for obs in vis_obs[:5]
+                f"themes: {', '.join(obs.get('observed_themes', [])) or 'none'}"
+                for obs in cultural_signals.get("visual_showcase_observations", [])[:5]
             )
-            disclaimer = cultural_signals.get("scientific_disclaimer", "")
             cultural_section = (
-                f"\n---\n\n"
-                f"## 9. Cultural & Visual Showcase Context (Supporting Signals)\n"
-                f"- **Playlists Ingested:** `{pl_count}` (`{cultural_signals.get('total_tracks_analyzed', 0)}` tracks isolated from speech corpus)\n"
-                f"- **Top Musical Artists:** {artists_str}\n"
+                "\n## Music and pictures (context only)\n"
+                f"- **Playlists:** {len(cultural_signals.get('playlists', []))} ({cultural_signals.get('total_tracks_analyzed', 0)} tracks)\n"
+                f"- **Artists:** {artists_str}\n"
                 f"- **Genres:** {genres_str}\n"
-                f"- **Observable Cultural Themes:** {themes_str}\n"
+                f"- **Themes:** {themes_str}\n"
+                + (f"{vis_lines}\n" if vis_lines else "")
             )
-            if vis_lines:
-                cultural_section += f"{vis_lines}\n"
-            if disclaimer:
-                cultural_section += f"\n> [!NOTE]\n> {disclaimer}\n"
 
-        return f"""# Evidence-Based Cognitive & Mindset Profile: {self.target_name}
-*Generated on {timestamp} by who?? v{__version__}*
+        return f"""# Profile summary: {self.target_name}
+*Made on {timestamp} by who?? v{__version__} from the person's own texts.*
 
-> [!NOTE]
-> This behavioral model adheres strictly to probabilistic reasoning and quantified uncertainty.
-> Deterministic claims regarding human motives or future actions are scientifically unfounded.
+> This summary only describes what is in the texts. It is not a psychological assessment, and it does not
+> say how the person will act.
 
----
+## The texts
+- {words} words of the person's own text.{thin}
 
-## 1. Observed Reasoning Patterns
-- **Cognitive Stance:** The data suggests a plausible alignment with a **{cog_style}** reasoning architecture.
-- **Social & Interlocutor Orientation:** Observed corpus indicates a **{social}** communication mode.
-- **Epistemic Calibration Ratio:** `{cal_ratio}` (Ratio of tentative uncertainty qualifiers to rigid certainty assertions).{pub_priv_line}
+## Writing style
+- {cog_style if cog_style else f"Not shown: {style_note}."}
 
----
-
-## 2. Core Epistemic & Decision Heuristics
-Based on observed evidence from verified source transcripts and documents:
-{rules_block}
-
----
-
-## 3. Knowledge Graph Structural Anchors
-Entities exhibiting highest Graph Data Science (GDS) PageRank and betweenness centrality:
+## Main ideas in the concept graph
 {concepts_block}
 
----
-
-## 4. Grounding Primary Quotes
-Direct primary evidence anchors:
+## The person's own words
 {quotes_block}
 
----
+## Other indicators
+{indicators_block}
 
-## 5. Cognitive Chronomics (Circadian Drift)
-- **Circadian Drift:** {chron_stmt}
-- **Nocturnal vs. Daytime Epistemic Filter Shift:** `{chron_decay}%`
-- **Lexical Diversity (TTR) Circadian Shift:** `{chron_lex}%`
-
----
-
-## 6. Graph-Driven Cognitive Dissonance
-- **Cognitive Dissonance Cluster:** {dissonance_stmt}
-{clusters_block}
-
----
-
-## 7. Epistemic Manipulation & Rhetorical Dogmatism Index
-- **Epistemic Manipulation Index:** {manip_stmt}
-- **Dogmatic / Absolutist Density:** `{manip_dogmatic}` / 1000 words
-- **Evidence-Calibrated Caution Density:** `{manip_evidence}` / 1000 words
-- **Probabilistic Risk Tier:** `{manip_tier}`
-
----
-
-## 8. Epistemic Constraints & Simulation Directives
-- **Required Output Phrasing:**
-  * "Based on observed evidence from [Source X]..."
-  * "The data suggests a plausible alignment with [Pattern Y]..."
-  * "Confidence Score: X% (Derived from [N] supporting primary quotes)"
-- **Forbidden Claims:** Deterministic assertions of intent, psychic certainty, ungrounded speculation.
+## Rules for answers
+- Base every statement on the person's own words and cite them.
+- Do not state traits, motives or plans that the texts do not show.
+- Do not give percentages of certainty.
 {cultural_section}"""
 
     def _generate_evidence_report(
@@ -432,59 +299,43 @@ Direct primary evidence anchors:
         lit_block = "\n".join(
             f"- **{item.get('scientific_basis')}** ({item.get('domain')}): [Citation Link]({item.get('citation')})\n  *Application:* {item.get('applied_insight')}"
             for item in lit
-        ) or "- Empirical baseline linguistics (Pennebaker et al.)"
+        ) or "- none (literature search was not run)"
 
         quotes_block = "\n".join(f"- Quotation: *\"{q}\"*" for q in sample_quotes[:5])
         return f"""# Cognitive Evidence Report: {self.target_name}
-*Traceability Matrix & Epistemic Audit*
+*Where the profile's statements come from*
 
-## 1. Primary Corpus Evidence
-Total primary quotes verified: **{len(sample_quotes)}**
+## 1. The person's own words
+Quotes kept in the profile: **{len(sample_quotes)}**
 
-### Sample Supporting Citations:
+### Examples:
 {quotes_block}
 
-## 2. Peer-Reviewed Academic Corroboration
-Literature backing the behavioral interpretations:
+## 2. Background literature
+Papers on the general topic. They do not describe this person:
 {lit_block}
 
-## 3. Graph Network Evidence
-- Total Verified Graph Nodes: {graph_metrics.get('total_nodes', 0)}
-- Total Verified Relationships: {graph_metrics.get('total_relationships', 0)}
-- Network Density: {graph_metrics.get('density', 0.0)}
+## 3. Concept graph
+- Ideas in the concept graph: {graph_metrics.get('total_nodes', 0)}
+- Relations between ideas: {graph_metrics.get('total_relationships', 0)}
 """
 
     def _generate_confidence_report(
         self,
         sample_quotes: List[str],
         graph_metrics: Dict[str, Any],
-        cal_ratio: float,
+        own_words: int,
     ) -> str:
-        """Construct profile_confidence_report.md detailing uncertainty quantification."""
-        num_quotes = len(sample_quotes)
-        num_nodes = graph_metrics.get("total_nodes", 0)
+        """profile_confidence_report.md (name kept): what the profile is built from. Counts only, no score."""
+        return f"""# What this profile is built from: {self.target_name}
 
-        # Calculate quantified overall confidence score
-        quote_factor = min(1.0, num_quotes / 10.0) * 0.4
-        graph_factor = min(1.0, num_nodes / 8.0) * 0.35
-        calibration_factor = min(1.0, cal_ratio) * 0.25
-        total_score = round(quote_factor + graph_factor + calibration_factor, 2)
-        score_pct = int(total_score * 100)
+| Item | Count |
+| :--- | :--- |
+| Words of the person's own text | {own_words} |
+| Quotes kept in the profile | {len(sample_quotes)} |
+| Ideas in the concept graph | {graph_metrics.get("total_nodes", 0)} |
+| Relations between ideas | {graph_metrics.get("total_relationships", 0)} |
 
-        return f"""# Profile Confidence & Uncertainty Report: {self.target_name}
-
-## Overall Confidence Rating: {score_pct}%
-**Derivation:** Computed from {num_quotes} primary quotes, {num_nodes} graph entities, and linguistic calibration.
-
-### Factor Breakdown:
-| Metric | Weight | Value | Contribution |
-| :--- | :--- | :--- | :--- |
-| Primary Quote Citations | 40% | {num_quotes} quotes | {int(quote_factor * 100)}% |
-| Graph Knowledge Density | 35% | {num_nodes} nodes | {int(graph_factor * 100)}% |
-| Epistemic Calibration | 25% | Ratio {cal_ratio} | {int(calibration_factor * 100)}% |
-
-### Uncertainty Boundaries:
-1. Behavioral traits reflect public and direct dialogue records available in the corpus.
-2. Changes in context, novel environments, or unobserved factors will introduce variance.
-3. All simulations generated by the engine must be treated as plausible scenario models, not predetermined actions.
+These are amounts of data. None of them says how accurately the twin answers. Answers and simulations
+describe how the person might respond, based on these texts; the real person may act differently.
 """

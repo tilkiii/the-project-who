@@ -1,46 +1,285 @@
 {
   "target_name": "Target X",
-  "version": "1.0.0",
-  "epistemic_framework": "Probabilistic Reasoning & Game-Theoretic Equilibrium",
+  "version": "1.7.0",
+  "epistemic_framework": "Statements grounded in the person's own words",
   "behavioral_profile": {
-    "cognitive_style": "Analytical Empirical",
-    "social_orientation": "Strategic & Transactional",
-    "lexical_richness": "Technical / Rigorous",
-    "calibration_ratio": 0.94,
+    "cognitive_style": null,
+    "cognitive_style_note": "not enough words that hedge or assert (1 in 166 words)",
+    "calibration_ratio": 0.0,
     "extended_psychometrics": {
       "machiavellianism": {
-        "score": 0.75,
-        "score_pct": "75%",
-        "tier": "STRATEGIC_PRAGMATIST",
-        "probabilistic_statement": "Strategic Pragmatism: 75% level. Prioritizes structural leverage and payoff alignment over emotional persuasion."
+        "measurement_type": "lexical_indicator",
+        "sufficient_signal": true,
+        "score": 0.583,
+        "estimated_score": 0.583,
+        "negated_reversals_detected": 0,
+        "negated_reversals": 0,
+        "machiavellian_hits": 2,
+        "cooperation_hits": 1
       },
       "need_for_closure": {
-        "score": 0.85,
-        "score_pct": "85%",
-        "tier": "HIGH_NEED_FOR_CLOSURE",
-        "probabilistic_statement": "Need for Closure: 85% level. Demands clear definitions, deterministic bounds, and verifiable outcomes."
+        "measurement_type": "lexical_indicator",
+        "sufficient_signal": true,
+        "score": 0.5,
+        "estimated_score": 0.5,
+        "negated_reversals_detected": 0,
+        "negated_reversals": 0,
+        "closure_hits": 1,
+        "openness_hits": 1
       },
       "loss_aversion": {
-        "loss_to_gain_ratio": 1.2,
-        "orientation": "CALIBRATED_RISK",
-        "probabilistic_statement": "Risk Calibration: 1.2 ratio. Balances defensive hedging with strategic opportunities."
+        "measurement_type": "lexical_indicator",
+        "sufficient_signal": false,
+        "loss_to_gain_ratio": 1.0,
+        "estimated_score": 1.86,
+        "negated_reversals_detected": 0,
+        "negated_reversals": 0,
+        "loss_hits": 1,
+        "gain_hits": 0,
+        "orientation": "INSUFFICIENT_DATA"
       },
       "affective_volatility": {
-        "volatility_score": 0.05,
-        "composure_score": 0.95,
-        "tier": "STOIC_COMPOSURE",
-        "probabilistic_statement": "Emotional Equilibrium: Stoic composure under adversarial stimuli."
+        "measurement_type": "lexical_indicator",
+        "sufficient_signal": false,
+        "volatility_score": 0.0,
+        "composure_score": 0.0,
+        "arousal_hits": 0,
+        "calm_hits": 0,
+        "negated_reversals_detected": 0,
+        "negated_reversals": 0
       },
       "moral_foundations": {
-        "dominant_foundation": "FAIRNESS_AND_RULES",
-        "probabilistic_statement": "Focuses on procedural fairness, transparent rules, and verifiable consensus."
+        "measurement_type": "lexical_indicator",
+        "sufficient_signal": false,
+        "individualizing_hits": 1,
+        "binding_hits": 0,
+        "negated_reversals_detected": 0,
+        "negated_reversals": 0,
+        "dominant_foundation": "INSUFFICIENT_DATA"
+      },
+      "caps_contextual_matrix": {
+        "contextual_plasticity_index": 0.055,
+        "observed_contexts_count": 2,
+        "classified_sentences_count": 4,
+        "unclassified_sentences_count": 6,
+        "unclassified_ratio": 0.6,
+        "contexts": {
+          "FORMAL_ACADEMIC": {
+            "evidence_status": "OBSERVED",
+            "sample_sentences": 2,
+            "segment_count": 2,
+            "rigidity_hits": 2,
+            "flexibility_hits": 0,
+            "lexical_denominator": 2,
+            "observed_rigidity": 1.0,
+            "prior_value": 0.48,
+            "observed_weight": 0.333,
+            "prior_weight": 0.667,
+            "rigidity_score": 0.65,
+            "flexibility_score": 0.35,
+            "contextual_loss_aversion": 1.91,
+            "dominant_posture": "DEFENSIVE_BOUNDARY_ENFORCEMENT",
+            "if_then_signature": "IF [FORMAL_ACADEMIC] -> THEN Enforce strict normative boundaries, high loss-aversion veto, and zero unilateral concession."
+          },
+          "HIGH_STAKES_CRISIS": {
+            "evidence_status": "UNOBSERVED_CONTEXT",
+            "sample_sentences": 0,
+            "segment_count": 0,
+            "rigidity_hits": 0,
+            "flexibility_hits": 0,
+            "lexical_denominator": 0,
+            "observed_rigidity": null,
+            "prior_value": 0.72,
+            "observed_weight": 0.0,
+            "prior_weight": 1.0,
+            "rigidity_score": null,
+            "flexibility_score": null,
+            "contextual_loss_aversion": null,
+            "dominant_posture": null,
+            "if_then_signature": null
+          },
+          "STRATEGIC_NEGOTIATION": {
+            "evidence_status": "OBSERVED",
+            "sample_sentences": 3,
+            "segment_count": 3,
+            "rigidity_hits": 2,
+            "flexibility_hits": 0,
+            "lexical_denominator": 2,
+            "observed_rigidity": 1.0,
+            "prior_value": 0.64,
+            "observed_weight": 0.333,
+            "prior_weight": 0.667,
+            "rigidity_score": 0.76,
+            "flexibility_score": 0.24,
+            "contextual_loss_aversion": 2.06,
+            "dominant_posture": "DEFENSIVE_BOUNDARY_ENFORCEMENT",
+            "if_then_signature": "IF [STRATEGIC_NEGOTIATION] -> THEN Enforce strict normative boundaries, high loss-aversion veto, and zero unilateral concession."
+          },
+          "INTERPERSONAL_DIALOGUE": {
+            "evidence_status": "UNOBSERVED_CONTEXT",
+            "sample_sentences": 0,
+            "segment_count": 0,
+            "rigidity_hits": 0,
+            "flexibility_hits": 0,
+            "lexical_denominator": 0,
+            "observed_rigidity": null,
+            "prior_value": 0.28,
+            "observed_weight": 0.0,
+            "prior_weight": 1.0,
+            "rigidity_score": null,
+            "flexibility_score": null,
+            "contextual_loss_aversion": null,
+            "dominant_posture": null,
+            "if_then_signature": null
+          }
+        },
+        "if_then_signatures": [
+          {
+            "if_context": "FORMAL_ACADEMIC",
+            "then_behavior": "Enforce strict normative boundaries, high loss-aversion veto, and zero unilateral concession.",
+            "rigidity_score": 0.65,
+            "observed_rigidity": 1.0,
+            "prior_value": 0.48,
+            "rule_string": "IF [FORMAL_ACADEMIC] -> THEN Enforce strict normative boundaries, high loss-aversion veto, and zero unilateral concession."
+          },
+          {
+            "if_context": "STRATEGIC_NEGOTIATION",
+            "then_behavior": "Enforce strict normative boundaries, high loss-aversion veto, and zero unilateral concession.",
+            "rigidity_score": 0.76,
+            "observed_rigidity": 1.0,
+            "prior_value": 0.64,
+            "rule_string": "IF [STRATEGIC_NEGOTIATION] -> THEN Enforce strict normative boundaries, high loss-aversion veto, and zero unilateral concession."
+          }
+        ]
+      },
+      "stated_vs_revealed_preference": {
+        "stated_cooperation_polarity": 0.5,
+        "revealed_cooperation_polarity": 0.33,
+        "preference_divergence_index": 0.17,
+        "stated_sample_count": 0,
+        "revealed_sample_count": 1,
+        "verdict": "PRAGMATIC_BOUNDARY_GUARDING",
+        "diagnosis": "Partial Pragmatic Divergence: Rhetoric signals openness to collaboration, but execution avoids delegating authority without structural guarantees."
       }
+    },
+    "caps_contextual_matrix": {
+      "contextual_plasticity_index": 0.055,
+      "observed_contexts_count": 2,
+      "classified_sentences_count": 4,
+      "unclassified_sentences_count": 6,
+      "unclassified_ratio": 0.6,
+      "contexts": {
+        "FORMAL_ACADEMIC": {
+          "evidence_status": "OBSERVED",
+          "sample_sentences": 2,
+          "segment_count": 2,
+          "rigidity_hits": 2,
+          "flexibility_hits": 0,
+          "lexical_denominator": 2,
+          "observed_rigidity": 1.0,
+          "prior_value": 0.48,
+          "observed_weight": 0.333,
+          "prior_weight": 0.667,
+          "rigidity_score": 0.65,
+          "flexibility_score": 0.35,
+          "contextual_loss_aversion": 1.91,
+          "dominant_posture": "DEFENSIVE_BOUNDARY_ENFORCEMENT",
+          "if_then_signature": "IF [FORMAL_ACADEMIC] -> THEN Enforce strict normative boundaries, high loss-aversion veto, and zero unilateral concession."
+        },
+        "HIGH_STAKES_CRISIS": {
+          "evidence_status": "UNOBSERVED_CONTEXT",
+          "sample_sentences": 0,
+          "segment_count": 0,
+          "rigidity_hits": 0,
+          "flexibility_hits": 0,
+          "lexical_denominator": 0,
+          "observed_rigidity": null,
+          "prior_value": 0.72,
+          "observed_weight": 0.0,
+          "prior_weight": 1.0,
+          "rigidity_score": null,
+          "flexibility_score": null,
+          "contextual_loss_aversion": null,
+          "dominant_posture": null,
+          "if_then_signature": null
+        },
+        "STRATEGIC_NEGOTIATION": {
+          "evidence_status": "OBSERVED",
+          "sample_sentences": 3,
+          "segment_count": 3,
+          "rigidity_hits": 2,
+          "flexibility_hits": 0,
+          "lexical_denominator": 2,
+          "observed_rigidity": 1.0,
+          "prior_value": 0.64,
+          "observed_weight": 0.333,
+          "prior_weight": 0.667,
+          "rigidity_score": 0.76,
+          "flexibility_score": 0.24,
+          "contextual_loss_aversion": 2.06,
+          "dominant_posture": "DEFENSIVE_BOUNDARY_ENFORCEMENT",
+          "if_then_signature": "IF [STRATEGIC_NEGOTIATION] -> THEN Enforce strict normative boundaries, high loss-aversion veto, and zero unilateral concession."
+        },
+        "INTERPERSONAL_DIALOGUE": {
+          "evidence_status": "UNOBSERVED_CONTEXT",
+          "sample_sentences": 0,
+          "segment_count": 0,
+          "rigidity_hits": 0,
+          "flexibility_hits": 0,
+          "lexical_denominator": 0,
+          "observed_rigidity": null,
+          "prior_value": 0.28,
+          "observed_weight": 0.0,
+          "prior_weight": 1.0,
+          "rigidity_score": null,
+          "flexibility_score": null,
+          "contextual_loss_aversion": null,
+          "dominant_posture": null,
+          "if_then_signature": null
+        }
+      },
+      "if_then_signatures": [
+        {
+          "if_context": "FORMAL_ACADEMIC",
+          "then_behavior": "Enforce strict normative boundaries, high loss-aversion veto, and zero unilateral concession.",
+          "rigidity_score": 0.65,
+          "observed_rigidity": 1.0,
+          "prior_value": 0.48,
+          "rule_string": "IF [FORMAL_ACADEMIC] -> THEN Enforce strict normative boundaries, high loss-aversion veto, and zero unilateral concession."
+        },
+        {
+          "if_context": "STRATEGIC_NEGOTIATION",
+          "then_behavior": "Enforce strict normative boundaries, high loss-aversion veto, and zero unilateral concession.",
+          "rigidity_score": 0.76,
+          "observed_rigidity": 1.0,
+          "prior_value": 0.64,
+          "rule_string": "IF [STRATEGIC_NEGOTIATION] -> THEN Enforce strict normative boundaries, high loss-aversion veto, and zero unilateral concession."
+        }
+      ]
+    },
+    "stated_vs_revealed_preference": {
+      "stated_cooperation_polarity": 0.5,
+      "revealed_cooperation_polarity": 0.33,
+      "preference_divergence_index": 0.17,
+      "stated_sample_count": 0,
+      "revealed_sample_count": 1,
+      "verdict": "PRAGMATIC_BOUNDARY_GUARDING",
+      "diagnosis": "Partial Pragmatic Divergence: Rhetoric signals openness to collaboration, but execution avoids delegating authority without structural guarantees."
     }
   },
+  "empirical_decision_boundaries": {},
   "generation_rules": [
-    "[TACTICAL_TRANSACTIONALISM] Frame concessions strictly in exchange for verified symmetric commitments.",
-    "[STOIC_EQUANIMITY] Disregard emotional provocations; refocus discussions onto quantifiable outcomes.",
-    "[BAYESIAN_UPDATE_REQUIREMENT] Require explicit empirical priors before modifying baseline risk assessments.",
-    "[EQUILIBRIUM_INTEGRITY] Reject coordination proposals that produce unhedged asymmetric vulnerabilities."
+    "Ground all statements in the person's own words. Do not make psychological claims that the texts do not show.",
+    "Primary thematic focus centers upon: Strategic & Related Dynamics, Empirical & Related Dynamics, Governance & Related Dynamics."
+  ],
+  "supported_evidence_models": [],
+  "required_output_phrasings": [
+    "Based on observed evidence from [Source X]...",
+    "The person's texts show [Pattern Y] in [N] passage(s)..."
+  ],
+  "forbidden_phrasings": [
+    "Determine exactly how the target thinks",
+    "Exact psychological mapping",
+    "Predict future behavior with certainty"
   ]
 }

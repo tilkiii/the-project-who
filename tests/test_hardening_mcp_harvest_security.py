@@ -250,7 +250,7 @@ def test_oracle_zero_evidence_honesty_and_raw_corpus_fallback():
         encoding="utf-8",
     )
     res_raw = Oracle("RawOnlyTarget", raw_only_dirs).ask("What about empirical verification?")
-    assert res_raw["confidence_score"] > 0.0
+    assert res_raw["evidence_status"] == "PASSAGES_ONLY"  # 1.7.0: offline lists the raw-text passages
     assert len(res_raw["primary_quotes"]) >= 1
 
     exp = ExplainabilityEngine("RawOnlyTarget", raw_only_dirs).explain_claim("Empirical verification")
@@ -310,7 +310,6 @@ def test_twin_chat_word_boundary_greeting_and_offline_composer(monkeypatch: pyte
         goal="Invite to empirical workshop",
         context="Joint mechanism design review",
     )
-    assert "Invite to empirical workshop" in outreach["initial_draft"]
-    assert "**Question:** this topic" not in outreach["initial_draft"]
-    assert "**Question:** this topic" not in outreach["adversarial_rejection_analysis"]
-    assert "**Question:** this topic" not in outreach["optimized_final_pitch"]
+    # 1.7.0: offline compose writes no template draft at all.
+    assert outreach["status"] == "REQUIRES_LLM_PROVIDER"
+    assert "initial_draft" not in outreach and "optimized_final_pitch" not in outreach

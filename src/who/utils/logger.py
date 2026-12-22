@@ -6,7 +6,7 @@ Enforces epistemic formatting and probabilistic evidence presentation.
 from __future__ import annotations
 
 import logging
-from typing import List, Optional
+from typing import Any, Dict
 
 from rich.console import Console
 from rich.logging import RichHandler
@@ -54,64 +54,45 @@ def print_banner() -> None:
     )
 
 
-def print_probabilistic_claim(
-    claim: str,
-    confidence_score: float,
-    sources: List[str],
-    quotes: List[str],
-    graph_path: Optional[List[str]] = None,
-    status: Optional[str] = None,
-    statement: Optional[str] = None,
-) -> None:
-    """
-    Format and display a behavioral finding with strict epistemological rigor:
-    - Probabilistic phrasing only
-    - Explicit confidence percentage
-    - Direct primary quote citations
-    - Optional graph trace path
-    """
-    score_pct = int(confidence_score * 100)
-    color = "green" if confidence_score >= 0.8 else ("yellow" if confidence_score >= 0.6 else "red")
+_ANSWERS = {
+    "SUPPORTED": "[green]Supported[/green]",
+    "PARTIALLY_SUPPORTED": "[yellow]Partly supported[/yellow]",
+    "TOPICAL_OVERLAP_ONLY": "[yellow]Topic only[/yellow]",
+    "CONTESTED": "[yellow]Contested[/yellow]",
+    "CONTRADICTED_BY_CORPUS": "[red]Contradicted[/red]",
+    "UNSUPPORTED": "[red]No evidence[/red]",
+    "LANGUAGE_MISMATCH": "[yellow]Not checked[/yellow]",
+}
+_CHECKED_BY = {
+    "meaning": "meaning (AI provider)",
+    "words (meaning check failed)": "words only: the AI provider did not answer",
+}
 
-    table = Table(title="[bold cyan]Probabilistic Behavioral Finding[/bold cyan]", show_header=False)
-    table.add_column("Field", style="bold white", width=18)
+
+def print_claim_finding(result: Dict[str, Any], offline: bool = False) -> None:
+    """Show the result of `explain`: the answer, how much evidence there is, how it was checked, and the passages."""
+    status = result.get("evidence_alignment_status", "UNSUPPORTED")
+    evidence = result.get("evidence") or {}
+    n_for, n_against, n_src = evidence.get("supporting", 0), evidence.get("contradicting", 0), evidence.get("sources", 0)
+    checked = evidence.get("checked_by", "words")
+
+    table = Table(show_header=False, box=None, padding=(0, 1))
+    table.add_column("Field", style="bold white", width=12)
     table.add_column("Details", style="white")
-
-    status_labels = {
-        "SUPPORTED": ("[green]SUPPORTED[/green]", "The data suggests a plausible alignment with"),
-        "PARTIALLY_SUPPORTED": (
-            "[yellow]PARTIALLY SUPPORTED[/yellow]",
-            "The core is supported, but some details are not evidenced, in",
-        ),
-        "TOPICAL_OVERLAP_ONLY": (
-            "[yellow]TOPICAL OVERLAP ONLY[/yellow]",
-            "Passages touch the topic but take no clear stance on",
-        ),
-        "CONTESTED": ("[yellow]CONTESTED[/yellow]", "The evidence is mixed regarding"),
-        "CONTRADICTED_BY_CORPUS": ("[red]CONTRADICTED BY CORPUS[/red]", "The subject's own statements conflict with"),
-        "UNSUPPORTED": ("[red]UNSUPPORTED[/red]", "No supporting evidence in the analyzed corpus for"),
-    }
-    if status is None:
-        table.add_row("Observed Pattern", f"The data suggests a plausible alignment with: [italic]{claim}[/italic]")
-    else:
-        label, lead = status_labels.get(status, (status, "Evidence assessment for"))
-        table.add_row("Evidence Status", label)
-        table.add_row("Observed Pattern", f"{lead}: [italic]{claim}[/italic]")
+    table.add_row("Claim", f"[italic]{result.get('original_claim', '')}[/italic]")
+    table.add_row("Answer", _ANSWERS.get(status, status))
     table.add_row(
-        "Confidence Score",
-        f"[{color}]{score_pct}%[/{color}] (Derived from {len(quotes)} primary quotes and {len(sources)} verified sources)",
+        "Evidence",
+        f"{n_for} passage{'s' if n_for != 1 else ''} for, {n_against} against, from {n_src} source{'s' if n_src != 1 else ''}",
     )
-    if statement:
-        table.add_row("Assessment", statement)
-
-    if sources:
-        table.add_row("Evidence Sources", "\n".join(f"• Based on observed evidence from {s}" for s in sources))
-
+    table.add_row("Checked by", _CHECKED_BY.get(checked, "words only (no AI provider)" if offline else "words only"))
+    if status in ("PARTIALLY_SUPPORTED", "TOPICAL_OVERLAP_ONLY", "LANGUAGE_MISMATCH", "CONTESTED"):
+        table.add_row("Note", result.get("required_phrasing", ""))
+    quotes = result.get("primary_quotes") or []
     if quotes:
-        quotes_formatted = "\n".join(f'  [dim]"{q}"[/dim]' for q in quotes[:5])
-        table.add_row("Primary Quotes", quotes_formatted)
-
-    if graph_path:
-        table.add_row("Graph Trace Path", " ➔ ".join(graph_path))
-
+        table.add_row("Passages", "\n".join(f'[dim]"{q}"[/dim]' for q in quotes[:5]))
+        table.add_row("Sources", ", ".join(result.get("evidence_sources") or []))
+    path = (result.get("graph_trace_paths") or [None])[0]
+    if path:
+        table.add_row("Concept path", " ➔ ".join(path))
     console.print(table)

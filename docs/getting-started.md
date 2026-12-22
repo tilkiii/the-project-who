@@ -22,7 +22,7 @@ pip install -e ".[dev]"
 
 ## Optional LLM Provider Setup
 
-Quantitative feature extraction, graph analytics, and offline corpus-grounded synthesis run **100% offline with zero API keys**. For full natural-language generation, copy `.env.example` to `.env` and configure any provider you prefer:
+Harvesting, `learn`, `build-vault`, `explain`, `ask` (closest passages) and `evaluate-profile` work without an API key. `simulate`, `compose`, `arena` and written answers from `ask` and `chat` need an AI provider. To set one up, copy `.env.example` to `.env` and configure any provider you prefer:
 
 ```ini
 ANTHROPIC_API_KEY=...   # Claude

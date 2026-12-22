@@ -1,7 +1,6 @@
 """
-Psychological and behavioral insights reporter for who??.
-Generates comprehensive behavioral reports backed by target quotes AND peer-reviewed academic literature.
-Incorporates Cognitive Chronomics, Graph-Driven Cognitive Dissonance, and Epistemic Manipulation Index.
+`who-twin psych-insights`: counts from the person's own texts, the reference literature that was retrieved, and,
+with an AI provider, a short written report that may cite only that literature.
 """
 
 from __future__ import annotations
@@ -11,23 +10,26 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-from who.config import call_llm
+from who.config import ProviderCallError, call_llm
+from who.engine.provider_gate import provider_missing
 from who.harvest.social_context_ingestor import load_cultural_signals
+from who.learn.indicators import NOT_ENOUGH, indicator_rows
 from who.learn.research.benchmarks import RETRACTED_CATALOG_DOIS, THEORETICAL_BACKGROUND, upgrade_weights
+from who.learn.skill_synthesizer import writing_style
 from who.utils.logger import get_logger
 
 logger = get_logger("who.engine.psych_insights")
 
 
 class PsychInsights:
-    """Generates dual-grounded psychological and behavioral reports with innovative psychoinformatic metrics."""
+    """Text counts plus retrieved literature; a written report only with an AI provider."""
 
     def __init__(self, target_name: str, target_dirs: Any):
         self.target_name = target_name
         self.dirs = target_dirs
 
     def generate_report(self) -> Dict[str, Any]:
-        """Generate behavioral insight report pairing observed target quotes with academic DOIs and psychoinformatic indicators."""
+        """Build the report. Without an AI provider it holds the counts and the literature, and no written text."""
         logger.info(f"Generating behavioral insight report for {self.target_name}")
 
         # 1. Load academic literature & calibrated scientific weights
@@ -117,171 +119,37 @@ class PsychInsights:
                 "note": w.get("agent_reasoning_note", "") if not legacy_prior else "",
             })
 
-        # 2. Load learned features (includes chronomics and epistemic manipulation index)
-        features_file = self.dirs.learned_skills_dir / "features.json"
-        features: Dict[str, Any] = {}
-        if features_file.exists():
-            try:
-                with open(features_file, "r", encoding="utf-8") as f:
-                    features = json.load(f)
-            except Exception:
-                pass
-
-        # Also check chronomics.json if not present in features
-        chronomics = features.get("chronomics", {})
-        if not chronomics:
-            chron_file = self.dirs.learned_skills_dir / "chronomics.json"
-            if chron_file.exists():
-                try:
-                    with open(chron_file, "r", encoding="utf-8") as f:
-                        chronomics = json.load(f)
-                except Exception:
-                    pass
-
-        # Epistemic manipulation index & Public vs. Private Persona divergence
-        manipulation = features.get("epistemic_manipulation_index", {})
+        # 2. What the texts show: counts from learn and build-vault, or "not enough data".
+        features = _load_json(self.dirs.learned_skills_dir / "features.json")
+        graph_metrics_file = self.dirs.vault_dir / "graph_metrics.json"
+        graph_metrics = _load_json(graph_metrics_file)
         pub_priv = features.get("public_vs_private_divergence", {})
         cultural_signals = load_cultural_signals(self.dirs.vault_dir)
+        quotes = _load_json(self.dirs.vault_dir / "character.json").get("postExamples", []) or []
 
-        # 3. Load graph metrics (includes cognitive dissonance clusters)
-        graph_metrics_file = self.dirs.vault_dir / "graph_metrics.json"
-        graph_metrics: Dict[str, Any] = {}
-        if graph_metrics_file.exists():
-            try:
-                with open(graph_metrics_file, "r", encoding="utf-8") as f:
-                    graph_metrics = json.load(f)
-            except Exception:
-                pass
-
-        dissonance = graph_metrics.get("cognitive_dissonance", {})
-
-        # 4. Read sample quotes from raw data or character.json
-        character_file = self.dirs.vault_dir / "character.json"
-        quotes = []
-        if character_file.exists():
-            try:
-                with open(character_file, "r", encoding="utf-8") as f:
-                    cdata = json.load(f)
-                    quotes = cdata.get("postExamples", [])
-            except Exception:
-                pass
-
-        epistemic = features.get("epistemic_markers", {})
-        cal_ratio = epistemic.get("epistemic_calibration_ratio", 1.0)
-        ttr = features.get("corpus_stats", {}).get("type_token_ratio", 0.5)
-
-        # 5. Extract Canonical Statements without fabricating default percentages when features are absent
-        # a. Chronomics
-        chronomics_stmt = chronomics.get("probabilistic_statement") or (
-            "Circadian Drift: No timestamped circadian feature data available yet (run 'who-twin learn' with timestamped logs)."
-        )
-
-        # b. Cognitive Dissonance (never claim 0% coherence when knowledge graph was never built)
-        top_dissonance_clusters = dissonance.get("dissonance_clusters", [])
-        if top_dissonance_clusters:
-            first_c = top_dissonance_clusters[0]
-            concepts_str = " and ".join(first_c.get("concepts", [])[:2])
-            dissonance_pct = int(first_c.get("mean_dissonance_score", 0.75) * 100)
-            dissonance_stmt = f"Cognitive Dissonance Cluster: Conflicting belief pattern detected between [{concepts_str}] at {dissonance_pct}% likelihood."
-        elif not graph_metrics_file.exists():
-            dissonance_stmt = "Cognitive Dissonance Cluster: Not yet computed (run 'who-twin build-vault' to build knowledge graph)."
-        elif not dissonance:
-            dissonance_stmt = (
-                "Cognitive Dissonance Cluster: Not computed for this knowledge graph (legacy graph_metrics.json "
-                "without dissonance analysis; rebuild with 'who-twin build-vault' to compute it)."
-            )
+        rows = dict(indicator_rows(features, graph_metrics if graph_metrics_file.exists() else None))
+        chronomics_stmt = f"Time of day: {rows.get('Time of day', NOT_ENOUGH)}"
+        manipulation_stmt = f"Absolute statements: {rows.get('Absolute statements', NOT_ENOUGH)}"
+        if not graph_metrics_file.exists():
+            dissonance_stmt = "Conflicting statements: not computed yet (run 'who-twin build-vault')."
         else:
-            dissonance_stmt = dissonance.get(
-                "probabilistic_statement",
-                "Cognitive Dissonance Cluster: No pronounced contradiction detected across extracted graph relationships.",
-            )
-
-        # c. Epistemic Manipulation Index
-        manipulation_stmt = manipulation.get("probabilistic_statement") or (
-            "Epistemic Manipulation Index: Not yet computed from corpus features (run 'who-twin learn')."
+            dissonance_stmt = f"Conflicting statements: {rows.get('Conflicting statements', NOT_ENOUGH)}"
+        public_vs_private_stmt = (
+            f"Public and private texts: {rows['Public and private texts']}"
+            if "Public and private texts" in rows
+            else "Public and private texts: not enough data (needs both public posts and private conversations)."
+        )
+        style, style_note = writing_style(features)
+        indicators_md = "\n".join(
+            [f"- **Writing style:** {style or style_note}"] + [f"- **{name}:** {value}" for name, value in rows.items()]
         )
 
-        # d. Public vs. Private Persona Divergence
-        public_vs_private_stmt = pub_priv.get("summary") or (
-            "Public vs. Private Persona: Provide both public social/web records and private dialogue logs to quantify divergence."
-        )
-
-        cultural_cue = ""
-        if cultural_signals:
-            top_artists = [a.get("name", "") for a in cultural_signals.get("top_artists", [])[:4] if a.get("name")]
-            themes = [str(t) for t in cultural_signals.get("cultural_themes", [])[:4] if t]
-            if top_artists or themes:
-                cultural_cue = f"- Cultural Showcase Context (Supporting Only): artists={top_artists}, themes={themes}\n"
-
-        system_prompt = (
-            f"You are the Scientific Behavioral Intelligence Engine for {self.target_name}.\n"
-            "STRICT EPISTEMIC STANDARD:\n"
-            "- Ground every claim in: 1) Primary target quotes, and 2) ONLY the literature and weights listed in the prompt.\n"
-            "- NEVER cite a paper, author, year, journal, DOI or URL that is not listed verbatim in the prompt.\n"
-            "- NEVER state a statistic (correlation r, p-value, sample size N, effect size) unless that exact value is listed in the prompt.\n"
-            "- If no literature or weights are listed, write 'No retrieved literature is available for this profile.' instead of filling the gap from memory.\n"
-            "- Never assert deterministic psychological profiles.\n"
-            "- Use: 'Based on observed evidence...', 'The data suggests a plausible alignment with...'\n"
-            "- Do not invent percentages or confidence scores; describe confidence in words unless a number is listed in the prompt.\n"
-            "- Entries marked THEORETICAL_BACKGROUND_NO_EFFECT_SIZE explain why a marker is measured; they report no effect size, so never attach a number to them.\n"
-            "- Include exact psychoinformatic metrics: Circadian Epistemic Drift, Cognitive Dissonance Tensions, and Manipulation Risk Index.\n"
-        )
-
-        user_prompt = (
-            f"TARGET OBSERVED SIGNALS:\n"
-            f"- Epistemic Calibration Ratio: {cal_ratio}\n"
-            f"- Lexical Density (TTR): {ttr}\n"
-            f"- Cognitive Chronomics (Circadian Epistemic Shift): {json.dumps(chronomics.get('circadian_drift_summary', {}))}\n"
-            f"- Epistemic Manipulation Index: {json.dumps(manipulation)}\n"
-            f"- Graph-Driven Cognitive Dissonance Clusters: {json.dumps(top_dissonance_clusters[:2])}\n"
-            f"- Public vs. Private Persona Divergence: {public_vs_private_stmt}\n"
-            f"{cultural_cue}"
-            f"- Primary Quotes: {json.dumps(quotes[:4])}\n\n"
-            f"CANONICAL PSYCHOINFORMATIC FINDINGS:\n"
-            f"- {chronomics_stmt}\n"
-            f"- {dissonance_stmt}\n"
-            f"- {manipulation_stmt}\n\n"
-            f"REFERENCE LITERATURE (verified; r/N present only where the cited paper reports them):\n"
-            f"{json.dumps(agent_reasoning_items, indent=2)}\n\n"
-            f"RETRIEVED SCIENTIFIC LITERATURE:\n{json.dumps(literature[:4])}\n\n"
-            "Generate a structured Behavioral Science Report containing:\n"
-            "1. Cognitive Architecture & Reasoning Stance (with primary quote citations)\n"
-            "2. Academic Literature Mapping & Autonomous Agent Calibration (cite only the DOIs/URLs listed above; report an r value only if it is listed above; include any 'Agent Scientific Reasoning Note' verbatim)\n"
-            "3. Cognitive Chronomics & Circadian Epistemic Drift Analysis\n"
-            "4. Graph-Driven Cognitive Dissonance Tensions\n"
-            "5. Epistemic Manipulation & Rhetorical Dogmatism Assessment\n"
-            "6. Stress & Decision Heuristics\n"
-            "7. Epistemic Confidence Summary (%)\n\n"
-            "Include the canonical statements verbatim under sections 3, 4, and 5 (they already start with their own label; do not repeat the label)."
-        )
-
-        try:
-            report_content = call_llm(user_prompt, system_prompt=system_prompt, temperature=0.2)
-        except Exception as e:
-            logger.warning(f"Psychological report LLM synthesis failed ({e}), using empirical fallback synthesis.")
-            report_content = (
-                f"# Scientific Behavioral Report: {self.target_name}\n\n"
-                f"## 1. Cognitive Architecture & Reasoning Stance\n"
-                f"Based on observed corpus signals, target exhibits epistemic calibration of {cal_ratio:.2f} and lexical density (TTR) of {ttr:.2f}.\n\n"
-                f"## 2. Academic Literature Mapping & Autonomous Calibration\n"
-                f"Empirical behavioral signals mapped to peer-reviewed literature.\n\n"
-                f"## 3. Cognitive Chronomics & Circadian Epistemic Drift\n- {chronomics_stmt}\n\n"
-                f"## 4. Graph-Driven Cognitive Dissonance Tensions\n- {dissonance_stmt}\n\n"
-                f"## 5. Epistemic Manipulation & Rhetorical Dogmatism Assessment\n- {manipulation_stmt}\n"
-            )
-
-        report_content, removed_items = _strip_unverified_scholarship(report_content, agent_reasoning_items, literature)
-        if removed_items:
-            logger.warning(f"Removed {removed_items} unverified statistic(s)/citation(s) from the generated report.")
-
-        # Guarantee inclusion of canonical statements and academic agent notes in final markdown
-        academic_segment = ""
+        literature_md = ""
         if agent_reasoning_items:
             notes_lines = []
             for it in agent_reasoning_items:
                 if it["r"] is not None:
                     ci = it.get("ci_95")
-                    ci_txt = f", 95% CI [{ci[0]}, {ci[1]}]" if ci else ""
                     n_txt = f", N={it['sample_size']}" if it.get("sample_size") is not None else ""
                     ci_txt = f", 95% CI [{ci[0]:.2f}, {ci[1]:.2f}]" if ci else ""
                     effect = f"Published effect: `r={float(it['r']):.2f}{ci_txt}{n_txt}`"
@@ -295,52 +163,67 @@ class PsychInsights:
                 if it.get("note"):
                     line += f"\n  * {it['note']}"
                 notes_lines.append(line)
-            notes_block = "\n".join(notes_lines)
-            academic_segment = (
-                f"\n\n---\n\n### 📚 Reference Literature (theoretical background)\n"
-                f"{notes_block}\n"
+            literature_md = (
+                "\n\n### Reference Literature (theoretical background)\n"
+                "These papers are about people in general. They do not describe this person.\n"
+                + "\n".join(notes_lines) + "\n"
             )
 
-        if "Reference Literature (theoretical background)" not in report_content and academic_segment:
-            report_content += academic_segment
-
-        if chronomics_stmt not in report_content and "Circadian Drift" not in report_content:
-            report_content += (
-                f"\n\n---\n\n### 🔬 Cognitive Chronomics & Epistemic Tension Indicators\n"
-                f"- **{chronomics_stmt}**\n"
-                f"- **{dissonance_stmt}**\n"
-                f"- **{manipulation_stmt}**\n"
-            )
-
-        if pub_priv.get("available") and "Public vs. Private Persona" not in report_content:
-            report_content += (
-                f"\n\n---\n\n### 🎭 Public Persona vs. Private Dialogue Divergence\n"
-                f"- **{public_vs_private_stmt}**\n"
-            )
-
-        if (
-            cultural_signals
-            and (
-                cultural_signals.get("playlists")
-                or cultural_signals.get("top_artists")
-                or cultural_signals.get("visual_showcase_observations")
-            )
-            and "Cultural & Visual Showcase Context" not in report_content
+        cultural_md = ""
+        if cultural_signals and (
+            cultural_signals.get("playlists") or cultural_signals.get("top_artists")
+            or cultural_signals.get("visual_showcase_observations")
         ):
             artists_str = ", ".join(
                 a.get("name", "") for a in cultural_signals.get("top_artists", [])[:5] if a.get("name")
-            ) or "None"
-            themes_str = ", ".join(str(t) for t in cultural_signals.get("cultural_themes", [])[:6]) or "None"
-            disclaimer = cultural_signals.get("scientific_disclaimer", "")
-            report_content += (
-                f"\n\n---\n\n### 🎵 Cultural & Visual Showcase Context (Supporting Signals)\n"
-                f"- **Top Artists:** {artists_str}\n"
-                f"- **Observable Cultural Themes:** {themes_str}\n"
+            ) or "none"
+            themes_str = ", ".join(str(t) for t in cultural_signals.get("cultural_themes", [])[:6]) or "none"
+            cultural_md = (
+                "\n\n### Music and pictures (context only)\n"
+                f"- **Artists:** {artists_str}\n- **Themes:** {themes_str}\n"
             )
-            if disclaimer:
-                report_content += f"- *Methodological Note:* {disclaimer}\n"
 
-        # Evidence-weighted report confidence (0.0 on empty profiles, never fixed 0.88)
+        header = (
+            f"# Text report: {self.target_name}\n\n"
+            "Counts from the person's own texts. They describe the texts, not the person's character.\n\n"
+            f"## What the texts show\n{indicators_md}\n"
+        )
+
+        if provider_missing():
+            written = "\n_A written report needs an AI provider; the counts above are all who?? can show without one._\n"
+            removed_items = 0
+        else:
+            system_prompt = (
+                f"You write a short report on the texts of {self.target_name}.\n"
+                "RULES:\n"
+                "- Base every statement on the person's quotes and the counts given; cite quotes when you use them.\n"
+                "- Cite only the papers listed in the prompt, and give a statistic only if that exact value is listed.\n"
+                "- If no literature is listed, write 'No retrieved literature is available for this profile.'\n"
+                "- Do not diagnose the person or describe their character as fixed.\n"
+                "- Do not give percentages or scores of certainty.\n"
+                "- Where a count says 'not enough data', say that the texts do not show it."
+            )
+            user_prompt = (
+                f"COUNTS FROM THE TEXTS:\n{indicators_md}\n"
+                f"QUOTES: {json.dumps(quotes[:4], ensure_ascii=False)}\n\n"
+                f"REFERENCE LITERATURE (r/N present only where the cited paper reports them):\n"
+                f"{json.dumps(agent_reasoning_items, indent=2)}\n\n"
+                f"RETRIEVED LITERATURE:\n{json.dumps(literature[:4])}\n\n"
+                "Write: 1. What the texts are about (with quotes). 2. What the counts show and what they cannot show. "
+                "3. How the listed literature relates to these counts."
+            )
+            try:
+                written = call_llm(user_prompt, system_prompt=system_prompt, temperature=0.2, fallback=False)
+            except ProviderCallError as exc:
+                written = f"_{exc} No written report._"
+            written, removed_items = _strip_unverified_scholarship(written, agent_reasoning_items, literature)
+            if removed_items:
+                logger.warning(f"Removed {removed_items} unverified statistic(s)/citation(s) from the generated report.")
+            written = f"\n## Written report (by the AI model)\n{written}\n"
+
+        report_content = header + written + literature_md + cultural_md
+
+        # Deprecated: an amount of input, not the chance of being right. Not shown; removed in 2.0.
         has_any_evidence = bool(quotes or features or literature or graph_metrics)
         if not has_any_evidence:
             report_confidence = 0.0
@@ -357,6 +240,7 @@ class PsychInsights:
         return {
             "target_name": self.target_name,
             "report_markdown": report_content,
+            "indicators": rows,
             "academic_citations": [lit.get("doi_or_url") for lit in literature[:4]],
             "observed_quotes_cited": quotes[:3],
             "chronomics_statement": chronomics_stmt,
@@ -367,16 +251,20 @@ class PsychInsights:
             "cultural_signals": cultural_signals,
             "scientific_weights": _displayable_weights(calibrated_weights),
             "agent_reasoning_items": agent_reasoning_items,
-            "innovative_metrics": {
-                "chronomics": chronomics,
-                "cognitive_dissonance": dissonance,
-                "epistemic_manipulation": manipulation,
-                "public_vs_private_divergence": pub_priv,
-            },
             "evidence_status": evidence_status,
             "confidence_score": report_confidence,
             "unverified_items_removed": removed_items,
         }
+
+
+def _load_json(path: Path) -> Dict[str, Any]:
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def _displayable_weights(calibrated_weights: Dict[str, Any]) -> List[Dict[str, Any]]:

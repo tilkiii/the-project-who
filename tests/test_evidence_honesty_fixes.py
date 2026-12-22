@@ -119,9 +119,10 @@ def test_explain_distinguishes_supported_contradicted_unrelated(target_x):
 def test_explain_cli_shows_evidence_status(target_x):
     res = runner.invoke(app, ["explain", "-t", "Target X", "-c", "Enjoys baking sourdough bread on weekends"])
     assert res.exit_code == 0, res.output
-    assert "Evidence Status" in res.output
-    assert "UNSUPPORTED" in res.output
-    assert "No supporting evidence" in res.output
+    # 1.7.0: plain answer and passage counts instead of the status code and a percentage.
+    assert "No evidence" in res.output
+    assert "0 passages for, 0 against, from 0 sources" in res.output
+    assert "%" not in res.output
 
 
 # --------------------------------------------------------------------------- H4: missing targets fail cleanly
@@ -283,19 +284,19 @@ def test_example_05_prints_ensemble_schema(capsys):
         "method": "evidence_bootstrap_ensemble",
         "status": "OK",
         "samples_run": 4,
+        "valid_samples": 4,
         "evidence_pool_size": 6,
-        "dominant_stance": "REJECT_AND_COUNTER",
-        "stance_distribution": {"REJECT_AND_COUNTER": 0.75, "DEADLOCK_WALKAWAY": 0.25},
-        "agreement": 0.75,
-        "normalized_entropy": 0.41,
-        "citation_validity": 1.0,
-        "verdict": "CONSISTENT",
-        "stance_support": {"REJECT_AND_COUNTER": {"example_reaction": "I reject this.", "top_passages": []}},
-        "interpretation": "Evidence agreement, not a calibrated probability.",
+        "dominant_stance": "COUNTER",
+        "stance_counts": {"COUNTER": 3, "WALK_AWAY": 1},
+        "citations_total": 5,
+        "citations_invalid": 0,
+        "stance_support": {"COUNTER": {"example_reaction": "I reject this.", "top_passages": []}},
+        "interpretation": "The counts show how consistent the texts are.",
     })
     out = capsys.readouterr().out
-    assert "REJECT_AND_COUNTER" in out
-    assert "75.0%" in out
+    assert "COUNTER" in out
+    assert "3 of 4" in out
+    assert "%" not in out
     assert "None" not in out
 
 
@@ -310,6 +311,7 @@ def test_compose_prompts_are_grounded_in_profile(target_x, monkeypatch):
         return "draft"
 
     monkeypatch.setattr(composer_mod, "call_llm", _fake_llm)
+    monkeypatch.setattr(composer_mod, "provider_missing", lambda: False)  # 1.7.0: compose needs a provider
     res = composer_mod.Composer("Target X", target_x).compose_outreach("Propose a joint research audit framework")
     assert len(prompts) == 3
     mindset_head = (target_x.vault_dir / "mindset_summary.md").read_text(encoding="utf-8").strip()[:60]

@@ -40,7 +40,7 @@ class GraphAnalytics:
 
     def run_analytics(self) -> Dict[str, Any]:
         """Compute full graph metrics suite (PageRank, Centrality, Communities, Cognitive Dissonance, Ising & Signed Spectral Physics)."""
-        logger.info(f"Computing graph metrics and GDS analytics for target '{self.store.target_name}'.")
+        logger.info(f"Computing concept graph metrics for '{self.store.target_name}'.")
 
         g = self.store.nx_graph
         if len(g.nodes) == 0:
@@ -158,7 +158,7 @@ class GraphAnalytics:
             with open(self.vault_dir / "relationship_strengths.json", "w", encoding="utf-8") as f:
                 json.dump(relationship_strengths, f, indent=2)
 
-            logger.info("Saved graph_metrics.json (with Z2 Gauge-Fixed Ising & Signed Spectral Physics) successfully.")
+            logger.info("Saved graph_metrics.json.")
 
         return analytics_payload
 
@@ -627,17 +627,11 @@ class GraphAnalytics:
             top_cluster = dissonance_clusters[0]
             concepts_str = " and ".join(top_cluster["concepts"][:2])
             prob_stmt = (
-                f"Cognitive Dissonance Cluster: Conflicting belief/attitude pattern detected between [{concepts_str}] "
-                f"at {int(top_cluster['mean_dissonance_score'] * 100)}% likelihood "
-                f"(Ising Ground Energy H={ising_physics['hamiltonian_ground_energy_H']}, "
-                f"Structural Frustration Φ={ising_physics['structural_frustration_index']}; "
-                f"{top_cluster.get('primary_conflict', '')})."
+                f"Conflicting statements: {len(contradiction_edges)} conflicting relation(s), for example between "
+                f"[{concepts_str}] ({top_cluster.get('primary_conflict', '')})."
             )
         else:
-            prob_stmt = (
-                "Cognitive Dissonance Level: No pronounced contradiction detected across observed graph edges; "
-                "conceptual coherence is high (Dissonance Score: 0%, Ising Frustration Φ=0.0)."
-            )
+            prob_stmt = f"Conflicting statements: none found among {len(g.edges)} relation(s) between ideas."
 
         return {
             "overall_index": overall_index,

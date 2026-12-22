@@ -206,9 +206,9 @@ def test_evaluator_honesty_rejects_malformed_and_incompatible_indexes(monkeypatc
     # 1. Ten empty dicts must yield retrieval_quality = 0.0 and INVALID_INDEX_RECORDS
     (dirs.chroma_dir / "local_vector_index.json").write_text(json.dumps([{}] * 10), encoding="utf-8")
     res_bad = ProfileEvaluator("EvalHonestyTarget", dirs).evaluate_profile()
-    assert res_bad["metrics"]["retrieval_quality"]["score"] == 0.0
+    assert res_bad["metrics"]["retrieval_quality"]["chunks_indexed"] == 0
     assert res_bad["metrics"]["retrieval_quality"]["index_status"] == "INVALID_INDEX_RECORDS"
-    assert res_bad["evaluation_verdict"] != "RESEARCH_GRADE"
+    assert res_bad["evaluation_verdict"] == "INVALID_INDEX_RECORDS"  # 1.7.0: the problem is the status
     assert "capability_verdicts" in res_bad
 
     # 2. Valid 10 chunks with incompatible embedding dimension must score <= 0.20 (never 1.0)
@@ -218,7 +218,7 @@ def test_evaluator_honesty_rejects_malformed_and_incompatible_indexes(monkeypatc
     )
     res_incompat = ProfileEvaluator("EvalHonestyTarget", dirs).evaluate_profile()
     assert res_incompat["metrics"]["retrieval_quality"]["index_status"] == "INDEX_INCOMPATIBLE"
-    assert res_incompat["metrics"]["retrieval_quality"]["score"] <= 0.20
+    assert res_incompat["metrics"]["retrieval_quality"]["index_compatible"] is False
     assert res_incompat["evaluation_verdict"] == "INDEX_INCOMPATIBLE"
 
 
@@ -415,7 +415,8 @@ def test_topic_rank_graph_noise_oracle_name_guard_and_stratified_quotes(tmp_path
     assert ev["capability_verdicts"]["index_and_retrieval"]["non_target_speaker_leaks"] == 0
     assert ev["metrics"]["citation_validity"]["verified_in_corpus"] == ev["metrics"]["citation_validity"]["quotes_checked"]
 
-    sim_res = Simulator(e2e_target, e2e_dirs).simulate_scenario(
+    # 1.7.0: the context/branch model only runs inside the retained heuristic path (no command uses it offline).
+    sim_res = Simulator(e2e_target, e2e_dirs)._heuristic_simulate_scenario(
         "Hafta sonu arkadaşlarla buluşma planı son dakikada değişirse ne yapar?"
     )
     assert sim_res["caps_situational_context"]["active_context"] == "INTERPERSONAL_DIALOGUE"

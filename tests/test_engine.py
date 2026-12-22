@@ -43,7 +43,9 @@ def test_oracle(target_dirs):
 
     assert "answer" in res
     assert "confidence_score" in res
-    assert res["confidence_score"] > 0.0
+    # 1.7.0: offline, ask lists the closest passages instead of writing an answer.
+    assert res["evidence_status"] in ("PASSAGES_ONLY", "NO_RELEVANT_EVIDENCE")
+    assert res["provider_invoked"] is False
 
 
 def test_boltzmann_gibbs_statistical_mechanics():
@@ -68,7 +70,9 @@ def test_boltzmann_gibbs_statistical_mechanics():
 
 def test_simulator(target_dirs):
     sim = Simulator("Alice", target_dirs)
-    res = sim.simulate_scenario("Proposing a closed-source proprietary governance council during an urgent crisis")
+    # 1.7.0: offline, simulate produces nothing; the heuristic path stays (unused) until 1.8.
+    assert sim.simulate_scenario("x")["status"] == "REQUIRES_LLM_PROVIDER"
+    res = sim._heuristic_simulate_scenario("Proposing a closed-source proprietary governance council during an urgent crisis")
 
     assert "simulation_analysis" in res
     assert "confidence_score" in res
@@ -88,9 +92,9 @@ def test_composer(target_dirs):
     composer = Composer("Alice", target_dirs)
     res = composer.compose_outreach("Request a technical collaboration on verifiable proofs")
 
-    assert "initial_draft" in res
-    assert "adversarial_rejection_analysis" in res
-    assert "optimized_final_pitch" in res
+    # 1.7.0: without a provider compose writes nothing.
+    assert res["status"] == "REQUIRES_LLM_PROVIDER"
+    assert "initial_draft" not in res
 
 
 def test_psych_insights(target_dirs):
@@ -115,12 +119,14 @@ def test_profile_evaluator_and_temporal_backtest(target_dirs):
     evaluator = ProfileEvaluator("Alice", target_dirs)
     res = evaluator.evaluate_profile()
 
-    assert "overall_evaluation_score" in res
+    # 1.7.0: counts only, no overall score.
+    assert "overall_evaluation_score" not in res
     assert "metrics" in res
     assert "citation_validity" in res["metrics"]
-    assert "profile_consistency" in res["metrics"]
-    assert "hallucination_rate" in res["metrics"]
-    assert "temporal_holdout_backtest" in res["metrics"]
+    assert "profile_consistency" not in res["metrics"]
+    assert "hallucination_rate" not in res["metrics"]
+    assert res["own_text"]["words"] > 0
+    assert res["evaluation_verdict"] == "MISSING_INDEX"  # no build-vault here; index problems come first
 
     bt = evaluator.run_temporal_backtest(holdout_ratio=0.25)
     assert "brier_score" in bt
@@ -219,7 +225,8 @@ def test_twin_chat_dynamic_character_voice(target_dirs):
 
 def test_simulator_monte_carlo(target_dirs):
     sim = Simulator("Alice", target_dirs)
-    res = sim.simulate_monte_carlo("Counterparty demands unilateral board veto under 48h deadline", iterations=15, random_seed=42)
+    assert sim.simulate_monte_carlo("x", iterations=3)["status"] == "REQUIRES_LLM_PROVIDER"
+    res = sim._heuristic_sweep("Counterparty demands unilateral board veto under 48h deadline", iterations=15, random_seed=42)
 
     assert "dominant_branch" in res
     assert "branch_probabilities" in res

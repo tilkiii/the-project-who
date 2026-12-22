@@ -7,12 +7,12 @@
 | Tool Name | Parameters | Description |
 |---|---|---|
 | `who_list_targets` | `{}` | Lists all profiled targets in the local vault. |
-| `who_get_profile` | `{"target": str}` | Returns target's psychometric dimensions, CAPS matrix, and operational rules. |
+| `who_get_profile` | `{"target": str}` | Returns the profile: status (`READY` or `THIN` below 100 words), word count, stored counts and rules. No percentages. |
 | `who_chat` | `{"target": str, "message": str, "tone"?: str}` | Executes evidence-grounded in-character dialogue query. |
-| `who_simulate` | `{"target": str, "scenario": str, "monte_carlo"?: bool, "iterations"?: int}` | Simulates scenario reactions or runs Monte Carlo simulation (evidence-bootstrap ensemble, or an offline heuristic sweep). |
-| `who_explain` | `{"target": str, "claim": str}` | Traces assertions to verified quotes and knowledge graph paths. |
+| `who_simulate` | `{"target": str, "scenario": str, "monte_carlo"?: bool, "iterations"?: int}` | How the person might react, written by the AI provider from their passages; with `monte_carlo` it counts the stances over several samples. Needs a provider: returns `REQUIRES_LLM_PROVIDER` without one. |
+| `who_explain` | `{"target": str, "claim": str}` | Checks a claim against the person's texts: status, passages for and against, and an `evidence` count. Works offline. |
 | `who_academic_research` | `{"topic": str, "target"?: str, "limit"?: int, "ingest"?: bool}` | Queries arXiv, PubMed, Semantic Scholar, and Crossref with 0–100 Scientific Rigor scoring. |
-| `who_compose_outreach` | `{"target": str, "goal": str, "context"?: str}` | Drafts communication tailored to the target's cognitive profile. |
+| `who_compose_outreach` | `{"target": str, "goal": str, "context"?: str}` | Writes a message from the person's passages. Needs a provider: returns `REQUIRES_LLM_PROVIDER` without one. |
 
 ---
 

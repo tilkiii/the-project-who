@@ -2,7 +2,7 @@
 01_quick_chat.py - Connect and Chat with a Cognitive Digital Twin
 ================================================================
 Demonstrates how to initialize a CognitiveTwin instance, inspect its
-calibrated personality and guardrails, and execute an interactive query.
+profile status and rules, and execute an interactive query.
 """
 
 import sys
@@ -16,7 +16,7 @@ def main():
     print("=== Available Targets in Local Vault ===")
     targets = list_targets()
     for t in targets:
-        status = "READY" if t["is_ready"] else "PARTIAL"
+        status = t["status"]
         print(f" - {t['name']} ({t['slug']}): [{status}] ({t['raw_documents_count']} documents)")
 
     # Initialize Cognitive Twin for Target X

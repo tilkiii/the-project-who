@@ -52,7 +52,7 @@ class ProfileSlugCollisionError(ValueError):
 
 
 class ProviderCallError(RuntimeError):
-    """Raised when the configured AI provider fails and WHO_STRICT_PROVIDER forbids the offline fallback."""
+    """Raised when the configured AI provider fails and the caller (or WHO_STRICT_PROVIDER) forbids the offline fallback."""
 
 
 def _normalize_identity_key(name: str) -> str:
@@ -313,10 +313,13 @@ def call_llm(
     temperature: float = 0.2,
     max_tokens: int = 2048,
     provider_id: Optional[str] = None,
+    fallback: bool = True,
 ) -> str:
     """
     Unified LLM call supporting Google Gemini, OpenAI, Claude, Groq, DeepSeek, and Ollama.
-    Automatically routes to the configured provider or falls back safely.
+
+    With fallback=False a failed call raises ProviderCallError instead of returning the offline text, for
+    commands whose output must come from the model or not at all.
     """
     provider = provider_manager.get_provider(provider_id)
     try:
@@ -328,9 +331,11 @@ def call_llm(
             max_tokens=max_tokens,
         )
     except Exception as e:
-        if provider.provider_id != "offline" and os.getenv("WHO_STRICT_PROVIDER", "").strip().lower() in ("1", "true", "yes"):
+        if provider.provider_id != "offline" and (
+            not fallback or os.getenv("WHO_STRICT_PROVIDER", "").strip().lower() in ("1", "true", "yes")
+        ):
             raise ProviderCallError(
-                f"Provider '{provider.display_name}' call failed and WHO_STRICT_PROVIDER is set: {e}"
+                f"The AI provider '{provider.display_name}' did not answer: {' '.join(str(e).split())[:200]}"
             ) from e
         logger.warning(
             f"Provider '{provider.display_name}' call failed: {e}. "

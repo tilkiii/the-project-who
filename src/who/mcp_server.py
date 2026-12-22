@@ -56,7 +56,7 @@ TOOLS_SCHEMA: List[Dict[str, Any]] = [
     },
     {
         "name": "who_simulate",
-        "description": "Simulate target's plausible reaction to a hypothetical proposition. With monte_carlo=true and an LLM provider, runs an evidence-bootstrap ensemble: repeated twin reactions over resampled slices of the subject's own passages, returning a stance distribution, agreement and cited passages (offline: experimental heuristic sweep).",
+        "description": "How the person might react to a scenario, written by the AI provider from passages of their own texts; returns the answer and those passages. With monte_carlo=true it asks several times over random samples of the passages and counts the stances. Needs an AI provider; returns status REQUIRES_LLM_PROVIDER without one.",
         "annotations": {
             "readOnlyHint": True,
             "destructiveHint": False,
@@ -77,12 +77,12 @@ TOOLS_SCHEMA: List[Dict[str, Any]] = [
                 "monte_carlo": {
                     "type": "boolean",
                     "default": False,
-                    "description": "Whether to run the ensemble simulation (stance distribution across evidence resamples).",
+                    "description": "Ask several times over random samples of the passages and count the stances.",
                 },
                 "iterations": {
                     "type": "integer",
                     "default": 25,
-                    "description": "Number of samples if monte_carlo is True (ensemble mode caps at 20).",
+                    "description": "Number of samples if monte_carlo is True (at most 20 are run).",
                 },
             },
             "required": ["target", "scenario"],
@@ -110,7 +110,7 @@ TOOLS_SCHEMA: List[Dict[str, Any]] = [
     },
     {
         "name": "who_explain",
-        "description": "Trace any claim or behavioral assertion back to primary corpus quotes, knowledge graph relationships, and epistemic confidence scores.",
+        "description": "Check a claim against the person's own texts. Returns the status, the passages for and against it, and an evidence count (supporting, contradicting, sources, checked_by). Works without an AI provider.",
         "annotations": {
             "readOnlyHint": True,
             "destructiveHint": False,
@@ -168,7 +168,7 @@ TOOLS_SCHEMA: List[Dict[str, Any]] = [
     },
     {
         "name": "who_compose_outreach",
-        "description": "Draft communication aligned with the profiled subject's epistemic framing and evaluate potential conceptual friction points.",
+        "description": "Write a message to the person from their own passages, check it and improve it. Needs an AI provider; returns status REQUIRES_LLM_PROVIDER without one.",
         "annotations": {
             "readOnlyHint": True,
             "destructiveHint": False,

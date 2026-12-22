@@ -8,12 +8,39 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from who import __version__
+from who.learn.indicators import without_unmeasured
 from who.utils.logger import get_logger
 
 logger = get_logger("who.learn.skill_synthesizer")
+
+
+# A style needs enough text and enough words that hedge or assert; zero such words is no style.
+MIN_STYLE_WORDS = 100
+MIN_STYLE_MARKERS = 5
+
+
+PLAIN_STYLES = ("Hedges more than asserts", "Asserts more than hedges", "Hedges and asserts about equally")
+
+
+def writing_style(features: Dict[str, Any]) -> Tuple[Optional[str], str]:
+    """The person's writing style, or None and the reason there is not enough text to tell."""
+    words = int(features.get("corpus_stats", {}).get("total_words", 0) or 0)
+    markers = features.get("epistemic_markers", {})
+    per_1k = float(markers.get("certainty_per_1k", 0.0) or 0.0) + float(markers.get("tentative_per_1k", 0.0) or 0.0)
+    found = round(per_1k * words / 1000.0)
+    if words < MIN_STYLE_WORDS:
+        return None, f"not enough text ({words} words)"
+    if found < MIN_STYLE_MARKERS:
+        return None, f"not enough words that hedge or assert ({found} in {words} words)"
+    ratio = float(markers.get("epistemic_calibration_ratio", 1.0) or 0.0)
+    if ratio > 1.2:
+        return "Hedges more than asserts", f"{found} hedging or certain words in {words} words"
+    if ratio < 0.6:
+        return "Asserts more than hedges", f"{found} hedging or certain words in {words} words"
+    return "Hedges and asserts about equally", f"{found} hedging or certain words in {words} words"
 
 
 class SkillSynthesizer:
@@ -33,36 +60,21 @@ class SkillSynthesizer:
         logger.info(f"Synthesizing scientific behavioral mapping skill for: {target_name}")
 
         epistemic = features.get("epistemic_markers", {})
-        pronouns = features.get("pronoun_ratios", {})
-        stats = features.get("corpus_stats", {})
 
-        # Compute empirical behavioral heuristics
         cal_ratio = epistemic.get("epistemic_calibration_ratio", 1.0)
-        i_ratio = pronouns.get("first_person_singular_pct", 0.0)
-        ttr = stats.get("type_token_ratio", 0.5)
+        cognitive_style, style_note = writing_style(features)
 
-        cognitive_style = "Probabilistic / Calibrated" if cal_ratio > 1.2 else (
-            "Decisive / Assertive" if cal_ratio < 0.6 else "Balanced Empirical"
-        )
-        social_orientation = "Individualist / First-Person Centric" if i_ratio > 3.5 else "Collaborative / Collective"
-        lexical_richness = "High Conceptual Density" if ttr > 0.4 else "Direct / Operational"
-
+        # Only rules that rest on the texts themselves. A style label from a handful of words, or a guess
+        # from pronoun counts, must not steer how the twin speaks.
         rules = [
-            f"Ground all statements in verifiable observations. Target demonstrates {cognitive_style.lower()} reasoning patterns.",
-            f"Reflect observed social orientation ({social_orientation.lower()}) in communicative framing.",
-            "Enforce strict epistemic humility: avoid deterministic psychological claims; frame findings with explicit confidence levels.",
+            "Ground all statements in the person's own words. Do not make psychological claims that the texts do not show.",
         ]
+        if cognitive_style:
+            rules.append(f"In the person's texts: {cognitive_style.lower()}.")
 
         if topics:
             top_themes = [t.get("name", "") for t in topics[:3]]
             rules.append(f"Primary thematic focus centers upon: {', '.join(top_themes)}.")
-
-        # Include CAPS IF-THEN contextual rules if available
-        caps_matrix = features.get("caps_contextual_matrix", {})
-        for sig in caps_matrix.get("if_then_signatures", [])[:2]:
-            rule_text = f"[CAPS_{sig.get('if_context', 'CONTEXT')}] {sig.get('then_behavior', '')}"
-            if rule_text not in rules:
-                rules.append(rule_text)
 
         # Check for empirical behavioral boundaries & operational rules
         boundaries_payload = {}
@@ -84,17 +96,17 @@ class SkillSynthesizer:
                 "scientific_basis": lit.get("title"),
                 "citation": lit.get("doi_or_url"),
                 "domain": lit.get("repository", "Academic"),
-                "applied_insight": f"Supports {cognitive_style} inference based on observed linguistic markers.",
+                "applied_insight": "Background literature; it does not describe this person.",
             })
 
         skill_payload = {
             "target_name": target_name,
             "version": __version__,
-            "epistemic_framework": "Probabilistic Reasoning & Quantified Uncertainty",
-            "behavioral_profile": {
+            "epistemic_framework": "Statements grounded in the person's own words",
+            # Counts stay; percentages, threshold labels and guessed intervals are left out (1.7.0).
+            "behavioral_profile": without_unmeasured({
                 "cognitive_style": cognitive_style,
-                "social_orientation": social_orientation,
-                "lexical_richness": lexical_richness,
+                "cognitive_style_note": style_note,
                 "calibration_ratio": cal_ratio,
                 "extended_psychometrics": {
                     "machiavellianism": features.get("machiavellianism_index", {}),
@@ -107,14 +119,13 @@ class SkillSynthesizer:
                 },
                 "caps_contextual_matrix": features.get("caps_contextual_matrix", {}),
                 "stated_vs_revealed_preference": features.get("stated_vs_revealed_preference", {}),
-            },
-            "empirical_decision_boundaries": boundaries_payload.get("boundaries", {}),
+            }),
+            "empirical_decision_boundaries": without_unmeasured(boundaries_payload.get("boundaries", {})),
             "generation_rules": rules,
             "supported_evidence_models": academic_grounding,
             "required_output_phrasings": [
                 "Based on observed evidence from [Source X]...",
-                "The data suggests a plausible alignment with [Pattern Y]...",
-                "Confidence Score: X% (Derived from [N] supporting primary quotes)",
+                "The person's texts show [Pattern Y] in [N] passage(s)...",
             ],
             "forbidden_phrasings": [
                 "Determine exactly how the target thinks",

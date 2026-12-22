@@ -17,82 +17,77 @@ from who.engine.composer import Composer
 from who.engine.evaluator import ProfileEvaluator
 from who.engine.explainability_engine import ExplainabilityEngine
 from who.engine.oracle import Oracle
+from who.engine.provider_gate import PROVIDER_FAILED, REQUIRES_LLM_PROVIDER, needs_provider_message, provider_missing
 from who.engine.psych_insights import PsychInsights
 from who.engine.simulator import Simulator
 from who.engine.twin_chat import TwinChat
-from who.utils.logger import console, print_banner, print_probabilistic_claim
+from who.providers.manager import provider_manager
+from who.utils.logger import console, print_banner, print_claim_finding
 from who.vault.vector_embedder import incompatible_index_message, index_state
+
+_DATA_STATUS = {
+    "DATA_COMPLETE": "[green]data complete[/green]",
+    "TOO_LITTLE_TEXT": "[yellow]too little text[/yellow]",
+    "PROFILE_FILES_MISSING": "[yellow]profile files missing: run learn and build-vault[/yellow]",
+}
 
 
 def evaluate_profile(
     target: str = typer.Option(..., "--target", "-t", help="Target individual name"),
 ) -> None:
-    """Run empirical evaluation of retrieval quality, profile consistency, and Temporal Holdout Brier Score."""
+    """Check the data a profile is built from: the person's own text, the profile quotes and the search index."""
     print_banner()
     dirs = resolve_existing_target(target)
 
-    evaluator = ProfileEvaluator(target, dirs)
-    results = evaluator.evaluate_profile()
-
-    score_pct = results.get("overall_score_pct")
+    results = ProfileEvaluator(target, dirs).evaluate_profile()
     metrics = results.get("metrics", {})
-    bt = metrics.get("temporal_holdout_backtest", {})
+    own = results.get("own_text", {})
+    cit = metrics.get("citation_validity", {})
+    ret = metrics.get("retrieval_quality", {})
+    ret_status = ret.get("index_status", "UNKNOWN")
 
-    table = Table(title=f"Profile Scientific Evaluation Audit: {target}", header_style="bold cyan")
-    table.add_column("Evaluation Dimension", style="bold white", width=28)
-    table.add_column("Score", style="green", width=14)
-    table.add_column("Audit Findings", style="dim")
+    table = Table(title=f"Profile data: {target}", header_style="bold cyan", show_lines=True)
+    table.add_column("Check", style="bold white", width=24)
+    table.add_column("Result", style="cyan", width=22)
+    table.add_column("What it means")
 
+    words = own.get("words", 0)
     table.add_row(
-        "Citation Validity",
-        f"{int((metrics.get('citation_validity', {}).get('score') or 0) * 100)}%",
-        f"Verified in corpus: {metrics.get('citation_validity', {}).get('verified_in_corpus')} / {metrics.get('citation_validity', {}).get('quotes_checked')}",
+        "The person's own words",
+        f"{words} words, {own.get('sources', 0)} source(s)",
+        "Text the person wrote or said, without other speakers. "
+        + (f"Below {own.get('min_words_recommended', 100)} words, the profile is thin." if words < own.get("min_words_recommended", 100) else "Enough to build a profile."),
     )
+    approx = cit.get("approximate_verified", 0)
     table.add_row(
-        "Profile Consistency",
-        f"{int((metrics.get('profile_consistency', {}).get('score') or 0) * 100)}%",
-        "Cross-layer verification across skill, mindset, and graph",
+        "Profile quotes",
+        (f"{cit.get('verbatim_verified', 0)} of {cit.get('quotes_checked', 0)} word for word" + (f", {approx} approximate" if approx else ""))
+        if cit.get("quotes_checked") else "none stored",
+        "Quotes stored in the profile that were found in the person's texts.",
     )
-    ret_m = metrics.get("retrieval_quality", {})
-    ret_status = ret_m.get("index_status", "UNKNOWN")
+    built = "built for the active provider" if ret.get("index_compatible") else "not built for the active provider"
+    probes = ret.get("self_retrieval_probes", 0)
     table.add_row(
-        "Retrieval Quality",
-        f"{int((ret_m.get('score') or 0) * 100)}%",
-        f"Valid chunks: {ret_m.get('chunks_indexed')} • Status: {ret_status} (Recall@3: {ret_m.get('self_retrieval_recall_at_3')})",
+        "Search index",
+        f"{ret.get('chunks_indexed', 0)} passage(s)",
+        f"{built.capitalize()}."
+        + (f" Searching with {probes} of its own passages found {ret.get('self_retrieval_hits', 0)} of them." if probes else "")
+        + ("" if ret_status == "VERIFIED" else f" Status: {ret_status}."),
     )
-    hall_score = metrics.get("hallucination_rate", {}).get("score")
-    hall_display = f"{round(hall_score * 100, 1)}%" if hall_score is not None else "N/A"
+    leaks = ret.get("non_target_speaker_leaks", 0)
     table.add_row(
-        "Hallucination Rate",
-        hall_display,
-        f"Status: {metrics.get('hallucination_rate', {}).get('status')}",
+        "Other speakers in the index",
+        f"{leaks}",
+        "Passages by interviewers or other people. Must be 0." if not leaks else "[red]Passages by other people are in the index; harvest again with the right --authorship.[/red]",
     )
-    if bt:
-        brier_val = bt.get("brier_score")
-        acc_val = bt.get("holdout_accuracy_pct")
-        conf_val = bt.get("empirical_confidence_score")
-        drift_val = bt.get("topic_drift_jaccard")
-        brier_str = f"BS={brier_val}" if brier_val is not None else "N/A"
-        acc_str = f"{acc_val}%" if acc_val is not None else "N/A"
-        conf_str = f"{int(conf_val * 100)}%" if conf_val is not None else "N/A"
-        drift_str = f" • TopicDrift={drift_val}" if drift_val is not None else ""
-        table.add_row(
-            "Linguistic Consistency",
-            brier_str,
-            f"Holdout Accuracy: {acc_str} • Confidence: {conf_str}{drift_str} ({bt.get('calibration_tier')})",
-        )
-
-    cap_v = results.get("capability_verdicts", {})
-    if cap_v:
-        dec_status = (cap_v.get("behavioral_decision_holdout") or {}).get("status", "NOT_EVALUATED_NO_DECISION_LABELS")
-        table.add_row(
-            "Decision Prediction",
-            "N/A",
-            dec_status,
-        )
+    missing = results.get("missing_files") or []
+    if missing:
+        table.add_row("Missing profile files", str(len(missing)), ", ".join(missing))
 
     console.print(table)
-    console.print(f"\n[bold]Overall Scientific Integrity Rating:[/bold] [bold green]{score_pct}[/bold green] ([cyan]{results.get('evaluation_verdict')}[/cyan])\n")
+    verdict = results.get("evaluation_verdict", "")
+    console.print(f"\n[bold]Profile data:[/bold] {_DATA_STATUS.get(verdict, f'[red]{verdict}[/red]')}")
+    console.print("[dim]This checks the profile's data. It does not measure how accurately the twin answers.[/dim]\n")
     if ret_status == "INDEX_INCOMPATIBLE":
         state = index_state(dirs.chroma_dir)
         console.print(incompatible_index_message(target, dirs.chroma_dir, state["index_model"], state["active_model"]) + "\n", style="yellow", markup=False)
@@ -102,23 +97,12 @@ def explain(
     target: str = typer.Option(..., "--target", "-t", help="Target individual name"),
     claim: str = typer.Option(..., "--claim", "-c", help="Claim to trace and verify"),
 ) -> None:
-    """Trace any claim back to primary quotes, knowledge graph paths, and confidence scores."""
+    """Check a claim against the person's own texts and show the passages for and against it."""
     dirs = resolve_existing_target(target)
     engine = ExplainabilityEngine(target, dirs)
     res = engine.explain_claim(claim)
 
-    graph_path_str = [" -> ".join(p) for p in res.get("graph_trace_paths", [])]
-    first_path = graph_path_str[0].split(" -> ") if graph_path_str else None
-
-    print_probabilistic_claim(
-        claim=res.get("calibrated_probabilistic_statement", claim),
-        confidence_score=res.get("confidence_score", 0.0),
-        sources=res.get("evidence_sources", []),
-        quotes=res.get("primary_quotes", []),
-        graph_path=first_path,
-        status=res.get("evidence_alignment_status", "UNSUPPORTED"),
-        statement=res.get("required_phrasing"),
-    )
+    print_claim_finding(res, offline=provider_manager.get_provider().provider_id == "offline")
 
     if res.get("passage_search") == "words (embedding failed)":
         console.print(
@@ -143,37 +127,12 @@ def explain(
 def psych_insights(
     target: str = typer.Option(..., "--target", "-t", help="Target individual name"),
 ) -> None:
-    """Generate behavioral report citing both target quotes AND academic paper DOIs."""
+    """Counts from the person's own texts and the retrieved literature; a written report with an AI provider."""
     print_banner()
     dirs = resolve_existing_target(target)
-    reporter = PsychInsights(target, dirs)
-    report = reporter.generate_report()
+    report = PsychInsights(target, dirs).generate_report()
 
-    console.print(Panel(report.get("report_markdown", ""), title=f"[bold cyan]Scientific Behavioral Report: {target}[/bold cyan]", border_style="cyan"))
-
-    table = Table(title=f"🔬 Psychoinformatic & Epistemic Metrics: {target}", header_style="bold magenta")
-    table.add_column("Capability / Analysis Dimension", style="bold white", width=34)
-    table.add_column("Probabilistic Inference & Grounded Finding", style="cyan")
-
-    table.add_row(
-        "Cognitive Chronomics (Circadian)",
-        report.get("chronomics_statement", "Circadian drift analysis completed across daytime and nocturnal corpus segments.")
-    )
-    table.add_row(
-        "Graph Cognitive Dissonance",
-        report.get("dissonance_statement", "Knowledge graph evaluated for opposing concept clusters and [CONTRADICTS] edges.")
-    )
-    table.add_row(
-        "Epistemic Manipulation Index",
-        report.get("manipulation_statement", "Dogmatic and unsubstantiated absolutist framing tendency evaluated.")
-    )
-    if report.get("public_vs_private_statement"):
-        table.add_row(
-            "Public vs. Private Persona",
-            report["public_vs_private_statement"],
-        )
-
-    console.print(table)
+    console.print(Panel(report.get("report_markdown", ""), title=f"[bold cyan]Text report: {target}[/bold cyan]", border_style="cyan"))
     console.print()
 
     cultural = report.get("cultural_signals") or {}
@@ -198,14 +157,14 @@ def psych_insights(
             panel_lines.append(f"[dim]{cultural['scientific_disclaimer']}[/dim]")
         console.print(Panel(
             "\n".join(panel_lines),
-            title="[bold cyan]Cultural & Showcase Context (Supporting Signals)[/bold cyan]",
+            title="[bold cyan]Music and pictures (context only)[/bold cyan]",
             border_style="blue",
         ))
         console.print()
 
     weights = report.get("scientific_weights", [])
     if weights:
-        w_table = Table(title=f"📚 Reference Literature & Extracted Effect Sizes ({target})", header_style="bold green")
+        w_table = Table(title="Reference literature (about people in general, not this person)", header_style="bold green")
         w_table.add_column("Behavioral Marker", style="bold white", width=22)
         w_table.add_column("Construct", style="cyan", width=22)
         w_table.add_column("Evidence Tier", style="blue", width=24)
@@ -232,183 +191,146 @@ def psych_insights(
         console.print()
 
 
+_ASK_TITLES = {
+    "EVIDENCE_MATCHED": ("Answer backed by {n} quote{s}", "green"),
+    "CONTESTED_EVIDENCE": ("Answer: the texts point both ways", "yellow"),
+    "NO_DIRECT_ANSWER": ("No answer in the texts", "yellow"),
+    "NO_RELEVANT_EVIDENCE": ("No answer in the texts", "yellow"),
+    "ANSWER_NOT_SUPPORTED": ("Not shown by the texts", "red"),
+    "ANSWER_CONTRADICTS_EVIDENCE": ("Not shown by the texts", "red"),
+    "UNCITED_ANSWER": ("Not shown by the texts", "red"),
+    "INVALID_CITATION": ("Not shown by the texts", "red"),
+    "PASSAGES_ONLY": ("Closest passages (no AI provider)", "cyan"),
+    "PROVIDER_FAILED": ("No answer: the AI provider did not answer", "red"),
+}
+
+
 def ask(
     target: str = typer.Option(..., "--target", "-t", help="Target individual name"),
     prompt: str = typer.Option(..., "--prompt", "-p", help="Question to ask about the target"),
 ) -> None:
-    """Evidence-backed Q&A answering questions about the target using Graph + Vector memory."""
+    """Answer a question about the person from their own texts, with the quotes behind the answer."""
     dirs = resolve_existing_target(target)
     oracle = Oracle(target, dirs)
     res = oracle.ask(prompt)
 
     console.print(f"\n[bold cyan]Question:[/bold cyan] {prompt}")
-    console.print(Panel(res.get("answer", ""), title=f"[bold green]Oracle Answer ({int(res.get('confidence_score', 0.8) * 100)}% Confidence)[/bold green]", border_style="green"))
-
     status = res.get("evidence_status")
-    if status == "ANSWER_NOT_SUPPORTED":
+    n_quotes = len(res.get("primary_quotes") or [])
+    title, color = _ASK_TITLES.get(status, ("Answer", "green"))
+    console.print(Panel(res.get("answer", ""), title=f"[bold {color}]{title.format(n=n_quotes, s='' if n_quotes == 1 else 's')}[/bold {color}]", border_style=color))
+
+    if status in ("ANSWER_NOT_SUPPORTED", "ANSWER_CONTRADICTS_EVIDENCE", "UNCITED_ANSWER"):
         console.print("[bold yellow]The passages below do not show this answer. Do not rely on it.[/bold yellow]")
-    if res.get("primary_quotes"):
-        is_evidence = status not in ("NO_DIRECT_ANSWER", "ANSWER_NOT_SUPPORTED")
-        console.print(f"[bold white]{'Supporting Primary Quotes' if is_evidence else 'Passages searched'}:[/bold white]")
+    if res.get("primary_quotes") and status != "PASSAGES_ONLY":
+        is_evidence = status in ("EVIDENCE_MATCHED", "CONTESTED_EVIDENCE")
+        console.print(f"[bold white]{'Quotes behind the answer' if is_evidence else 'Passages searched'}:[/bold white]")
         for q in res.get("primary_quotes", [])[:2]:
             console.print(f"  [dim]• \"{q}\"[/dim]")
     console.print()
 
 
+def _stop_without_answer(res: dict) -> None:
+    """Commands that need an AI provider print one clear message and exit non-zero instead of making text up."""
+    if res.get("status") in (REQUIRES_LLM_PROVIDER, PROVIDER_FAILED):
+        console.print(f"[bold red]{res.get('message')}[/bold red]")
+        raise typer.Exit(1)
+
+
+def _require_provider(command: str) -> None:
+    if provider_missing():
+        console.print(f"[bold red]{needs_provider_message(command)}[/bold red]")
+        raise typer.Exit(1)
+
+
+_STANCE_WORDS = {
+    "ACCEPT": "Would accept",
+    "COUNTER": "Would refuse these terms but suggest others",
+    "CONCEDE": "Would give in",
+    "WALK_AWAY": "Would walk away",
+    "INSUFFICIENT_EVIDENCE": "The texts do not say",
+}
+
+
+def _print_passages(pool: list, cited: Optional[list] = None) -> None:
+    if not pool:
+        return
+    cited_set = set(cited or [])
+    console.print("[bold]Passages from the person's texts given to the model[/bold]" + (" (★ = cited)" if cited is not None else ""))
+    for p in pool:
+        mark = " ★" if p.get("ref") in cited_set else ""
+        console.print(f"  [dim]{p.get('ref')}{mark} ({p.get('source_id')}):[/dim] {p.get('text', '')[:220]}")
+    console.print()
+
+
 def _render_ensemble_result(res: dict) -> None:
-    """Render an evidence-bootstrap ensemble simulation result."""
+    """Show the ensemble as counts: how many samples took each stance, and the passages behind it."""
     status = res.get("status")
     if status != "OK":
         console.print(Panel(str(res.get("message", status)), title=f"[bold yellow]{status}[/bold yellow]", border_style="yellow"))
-        for p in res.get("evidence_pool", []) or []:
-            console.print(f"  [dim]{p.get('ref')}[/dim] {p.get('text', '')[:160]}")
+        _print_passages(res.get("evidence_pool") or [])
         return
 
-    dist = res.get("stance_distribution", {})
-    dom = res.get("dominant_stance")
+    counts = res.get("stance_counts") or {}
+    valid = res.get("valid_samples")
+    run = res.get("samples_run")
     table = Table(
-        title=f"Evidence-Bootstrap Ensemble (samples={res.get('samples_run')}, pool={res.get('evidence_pool_size')} passages)",
+        title=f"Stances in {valid} usable answer(s) of {run}, each from a random sample of {res.get('evidence_pool_size')} passages",
         header_style="bold magenta",
     )
-    table.add_column("Stance", style="bold white", width=24)
-    table.add_column("Share", style="bold green", width=14)
-    table.add_column("Distribution", style="cyan", width=22)
-    for stance, share in sorted(dist.items(), key=lambda x: x[1], reverse=True):
-        if not share:
-            continue
-        bar_len = int(share * 16)
-        mark = " ★" if stance == dom else ""
-        table.add_row(stance, f"{int(round(share * 100))}%{mark}", "[" + "█" * bar_len + "░" * (16 - bar_len) + "]")
+    table.add_column("Stance", style="bold white", width=28)
+    table.add_column("Answers", style="bold green", width=10)
+    for stance, count in sorted(counts.items(), key=lambda x: x[1], reverse=True):
+        if count:
+            table.add_row(_STANCE_WORDS.get(stance, stance), f"{count} of {valid}")
     console.print(table)
-
-    cv = res.get("citation_validity")
-    console.print(
-        f"[bold white]Verdict:[/bold white] [bold cyan]{res.get('verdict')}[/bold cyan] • "
-        f"valid samples={res.get('valid_samples')}/{res.get('samples_run')} • "
-        f"agreement={res.get('agreement')} • entropy={res.get('normalized_entropy')} • "
-        f"citation validity={'n/a' if cv is None else f'{int(cv * 100)}%'}\n"
-    )
+    if res.get("citations_total"):
+        console.print(
+            f"Passage citations: {res['citations_total'] - res.get('citations_invalid', 0)} of {res['citations_total']} "
+            "pointed to a passage the model was given.\n"
+        )
     for stance, info in (res.get("stance_support") or {}).items():
         body = f"[italic]{info.get('example_reaction', '')}[/italic]\n"
         for p in info.get("top_passages", []):
-            body += f"\n[dim]{p['ref']} (cited {p['times_cited']}x, {p['source_id']}):[/dim] {p['text'][:220]}"
-        console.print(Panel(body, title=f"{stance} ({int(info.get('share', 0) * 100)}%)", border_style="magenta"))
+            body += f"\n[dim]{p['ref']} (cited {p['times_cited']} times, {p['source_id']}):[/dim] {p['text'][:220]}"
+        console.print(Panel(body, title=_STANCE_WORDS.get(stance, stance), border_style="magenta"))
     console.print(f"[dim italic]{res.get('interpretation')}[/dim italic]\n")
 
 
 def simulate(
     target: str = typer.Option(..., "--target", "-t", help="Target individual name"),
     scenario: str = typer.Option(..., "--scenario", "-s", help="Scenario to simulate"),
-    monte_carlo: bool = typer.Option(False, "--monte-carlo", "-m", help="Run an ensemble simulation (evidence-bootstrap with an LLM provider; heuristic sweep offline)"),
-    iterations: int = typer.Option(25, "--iterations", "-n", min=1, max=500, help="Samples (ensemble mode uses at most 20) or heuristic iterations (1-500)"),
+    monte_carlo: bool = typer.Option(False, "--monte-carlo", "-m", help="Ask several times, each with a different random sample of the person's passages, and count the stances"),
+    iterations: int = typer.Option(25, "--iterations", "-n", min=1, max=500, help="How many times to ask in --monte-carlo mode (at most 20 are run)"),
 ) -> None:
-    """Simulate plausible reactions and counter-moves under explicit scenario assumptions."""
-    if monte_carlo and iterations < 1:
-        console.print(f"[bold red]Error:[/bold red] --iterations must be >= 1, got {iterations}.")
-        raise typer.Exit(1)
+    """How the person might react to a scenario, written by the AI provider from their own passages. Needs an AI provider."""
     dirs = resolve_existing_target(target)
+    _require_provider("simulate --monte-carlo" if monte_carlo else "simulate")
     sim = Simulator(target, dirs)
 
     if monte_carlo:
-        console.print(f"\n[bold cyan]Executing Monte Carlo Game-Theoretic Simulation:[/bold cyan] {target}")
-        console.print(f"[dim]Scenario: '{scenario}' • Perturbations: N={iterations}[/dim]\n")
+        console.print(f"\n[bold cyan]Asking {min(iterations, 20)} times:[/bold cyan] {target}")
+        console.print(f"[dim]Scenario: '{scenario}'[/dim]\n")
         res = sim.simulate_monte_carlo(scenario, iterations=iterations)
-        if res.get("method") == "evidence_bootstrap_ensemble":
-            _render_ensemble_result(res)
-            return
+        _stop_without_answer(res)
+        _render_ensemble_result(res)
+        return
 
-        console.print(
-            "[yellow]Offline / heuristic mode: hand-tuned sensitivity sweep (experimental). "
-            "Configure an LLM provider for the evidence-bootstrap ensemble.[/yellow]\n"
-        )
-        probs = res.get("branch_probabilities", {})
-        dom = res.get("dominant_branch", "")
-
-        table = Table(title=f"🎲 Monte Carlo Decision Space Distribution (N={iterations})", header_style="bold magenta")
-        table.add_column("Decision Branch", style="bold white", width=28)
-        table.add_column("Probability", style="bold green", width=14)
-        table.add_column("Distribution Curve", style="cyan", width=22)
-        table.add_column("Epistemic Posture", style="dim")
-
-        branch_meta = {
-            "REJECT_AND_COUNTER": ("Normative rejection of asymmetric terms; demands reciprocal veto/terms.", "red"),
-            "STRATEGIC_CONCESSION": ("Yields on secondary terms in exchange for verified structural guarantees.", "yellow"),
-            "SUBGAME_EQUILIBRIUM_ACCEPT": ("Pareto-optimal alignment satisfies participation constraints.", "green"),
-            "DEADLOCK_WALKAWAY": ("Friction exceeds loss-aversion tolerance; unilateral walkaway.", "magenta"),
-        }
-
-        for branch, pct in sorted(probs.items(), key=lambda x: x[1], reverse=True):
-            bar_len = int(pct * 16)
-            bar = "█" * bar_len + "░" * (16 - bar_len)
-            is_dom = " ★ DOMINANT" if branch == dom else ""
-            pct_str = f"{int(pct * 100)}%{is_dom}"
-            desc, _ = branch_meta.get(branch, ("", "white"))
-            table.add_row(branch, pct_str, f"[{bar}]", desc)
-
-        console.print(table)
-        console.print()
-
-        bounds = res.get("payoff_bounds", {})
-        sens = res.get("critical_sensitivity", {})
-        caps = res.get("caps_situational_context", {})
-        dual = res.get("dual_layer_prediction", {})
-        cal = res.get("calibration_metrics", {})
-        stat_mech = res.get("statistical_mechanics", {})
-        transp = res.get("model_transparency", {})
-        kg_anchors = ", ".join(transp.get("matched_knowledge_graph_anchors", [])[:4]) or "None"
-        sources_str = ", ".join(transp.get("observed_sources_used", [])) or "Default priors (no corpus)"
-
-        payoff_summary = (
-            f"[bold white]Most Likely Branch:[/bold white] [bold cyan]{dom}[/bold cyan] ({int(probs.get(dom, 0)*100)}% likelihood)\n"
-            f"[bold white]Expected Heuristic Payoff (E[U]):[/bold white] [bold green]{res.get('expected_nash_payoff')}[/bold green] "
-            f"[dim](P10: {bounds.get('p10')} | Median: {bounds.get('median')} | P90: {bounds.get('p90')})[/dim]\n"
-            f"[bold white]Softmax over heuristic scores:[/bold white] β={stat_mech.get('inverse_temperature_beta', 3.5)} "
-            f"(T={stat_mech.get('cognitive_temperature_T', 0.28)}) • Entropy S={stat_mech.get('shannon_decision_entropy_S', 0.0)} "
-            f"• Soft-max score -F={stat_mech.get('helmholtz_free_energy_F', 0.0)} [{stat_mech.get('phase_regime', 'ORDERED')}]\n"
-            f"[bold white]Active CAPS Context:[/bold white] [bold yellow]{caps.get('if_then_signature', '')}[/bold yellow]\n"
-            f"[bold white]Stated Public Reaction:[/bold white] {dual.get('stated_public_reaction', {}).get('posture', '')}\n"
-            f"[bold white]Revealed Strategic Action:[/bold white] {dual.get('revealed_strategic_action', {}).get('operational_move', '')} "
-            f"[dim](Divergence Δ={dual.get('preference_divergence_index', 0.0)})[/dim]\n"
-            f"[bold white]Critical Sensitivity Variable:[/bold white] [bold yellow]{sens.get('key_variable')}[/bold yellow]\n"
-            f"[dim]{sens.get('finding')}[/dim]\n"
-            f"[bold white]Model Type:[/bold white] Corpus-Conditioned Scenario Model (Non-Predictive) • "
-            f"[bold white]Grounded Sources:[/bold white] {sources_str}\n"
-            f"[bold white]Matched KG Anchors:[/bold white] {kg_anchors}\n"
-            f"[bold white]Empirical Calibration:[/bold white] Brier Score={cal.get('brier_score', 0.20)} • "
-            f"Stylometric JSD={cal.get('stylometric_jsd', 0.05)} • Confidence={int(res.get('confidence_score', 0.78)*100)}%"
-        )
-        console.print(Panel(payoff_summary, title="[bold green]📊 Heuristic Action Distribution (softmax) & Dual-Layer Prediction[/bold green]", border_style="green"))
-
-        if res.get("strategic_synthesis"):
-            console.print(Panel(res.get("strategic_synthesis", ""), title="[bold magenta]Strategic Negotiation Guidance[/bold magenta]", border_style="magenta"))
-        console.print(f"[dim italic]{res.get('epistemic_qualification')}[/dim italic]\n")
-    else:
-        res = sim.simulate_scenario(scenario)
-        caps = res.get("caps_situational_context", {})
-        dual = res.get("dual_layer_prediction", {})
-        cal = res.get("calibration_metrics", {})
-        transp = res.get("model_transparency", {})
-        kg_anchors = ", ".join(transp.get("matched_knowledge_graph_anchors", [])[:4]) or "None"
-        sources_str = ", ".join(transp.get("observed_sources_used", [])) or "Default priors (no corpus)"
-        console.print(f"\n[bold cyan]Simulated Scenario:[/bold cyan] {scenario}")
-        console.print(Panel(
-            res.get("simulation_analysis", ""),
-            title=f"[bold magenta]Plausible Reaction Simulation ({int(res.get('confidence_score', 0.75) * 100)}% Calibrated Confidence | Brier={cal.get('brier_score', 0.20)})[/bold magenta]",
-            border_style="magenta",
-        ))
-        if dual:
-            console.print(Panel(
-                f"[bold yellow]CAPS Rule:[/bold yellow] {caps.get('if_then_signature', '')}\n"
-                f"[bold cyan]Stated Public Reaction:[/bold cyan] {dual.get('stated_public_reaction', {}).get('posture', '')}\n"
-                f"[bold green]Revealed Strategic Action:[/bold green] {dual.get('revealed_strategic_action', {}).get('operational_move', '')} "
-                f"(Divergence Δ={dual.get('preference_divergence_index', 0.0)})\n"
-                f"[bold white]Model Type:[/bold white] Corpus-Conditioned Scenario Model (Non-Predictive) • "
-                f"[bold white]Grounded Sources:[/bold white] {sources_str}\n"
-                f"[bold white]Matched KG Anchors:[/bold white] {kg_anchors}",
-                title="[bold cyan]🎭 Stated vs. Revealed Preference & CAPS Analysis[/bold cyan]",
-                border_style="cyan",
-            ))
-        console.print(f"[dim italic]{res.get('epistemic_qualification')}[/dim italic]\n")
+    res = sim.simulate_scenario(scenario)
+    _stop_without_answer(res)
+    console.print(f"\n[bold cyan]Scenario:[/bold cyan] {scenario}")
+    if res.get("status") != "OK":
+        console.print(Panel(str(res.get("message")), title=f"[bold yellow]{res.get('status')}[/bold yellow]", border_style="yellow"))
+        return
+    console.print(Panel(
+        res.get("simulation_analysis", ""),
+        title=f"[bold magenta]How {target} might react[/bold magenta]",
+        subtitle="[dim]written by the AI model from the passages below[/dim]",
+        border_style="magenta",
+    ))
+    _print_passages(res.get("evidence_pool") or [], res.get("cited_passages") or [])
+    if res.get("invalid_citations"):
+        console.print(f"[yellow]The answer cites passages it was not given: {', '.join(res['invalid_citations'])}[/yellow]\n")
 
 
 def compose(
@@ -416,15 +338,18 @@ def compose(
     goal: str = typer.Option(..., "--goal", "-g", help="Communication or outreach goal"),
     context: Optional[str] = typer.Option(None, "--context", help="Additional context"),
 ) -> None:
-    """Generate hyper-tailored outreach letters with adversarial rejection stress-testing."""
+    """Write a message to the person, check it against their own words, and improve it. Needs an AI provider."""
     dirs = resolve_existing_target(target)
-    composer = Composer(target, dirs)
-    res = composer.compose_outreach(goal, context=context)
+    _require_provider("compose")
+    res = Composer(target, dirs).compose_outreach(goal, context=context)
+    _stop_without_answer(res)
 
-    console.print(f"\n[bold cyan]Outreach Goal:[/bold cyan] {goal}\n")
-    console.print(Panel(res.get("initial_draft", ""), title="[dim]Initial Calibrated Draft[/dim]", border_style="blue"))
-    console.print(Panel(res.get("adversarial_rejection_analysis", ""), title="[bold red]Adversarial Rejection Stress-Test[/bold red]", border_style="red"))
-    console.print(Panel(res.get("optimized_final_pitch", ""), title="[bold green]Optimized Final Pitch[/bold green]", border_style="green"))
+    console.print(f"\n[bold cyan]Goal:[/bold cyan] {goal}\n")
+    console.print(Panel(res.get("initial_draft", ""), title="[dim]First draft[/dim]", border_style="blue"))
+    console.print(Panel(res.get("adversarial_rejection_analysis", ""), title="[bold red]Why they might turn it down[/bold red]", border_style="red"))
+    console.print(Panel(res.get("optimized_final_pitch", ""), title="[bold green]Final message[/bold green]", border_style="green"))
+    used = len((res.get("grounding") or {}).get("evidence_passages") or [])
+    console.print(f"[dim]{used} passage(s) of {target}'s own texts were given to the model.[/dim]\n")
 
 
 def chat(
@@ -454,13 +379,8 @@ def chat(
 
             response = twin.respond(user_input)
             diag = twin.last_turn_diagnostics
-            subtitle = (
-                f"[dim]CAPS: {diag.get('active_caps_context', 'DIALOGUE')} • "
-                f"Stylometric JSD: {diag.get('stylometric_jsd', 0.05)} • "
-                f"Fidelity: {int(diag.get('stylometric_fidelity_score', 0.85)*100)}%[/dim]"
-                if diag
-                else None
-            )
+            used = len((diag or {}).get("evidence_ledger") or [])
+            subtitle = f"[dim]{used} quote{'s' if used != 1 else ''} from {target}'s texts used[/dim]" if used else None
             console.print(Panel(response, title=f"[bold cyan]{target}[/bold cyan]", subtitle=subtitle, border_style="cyan"))
             console.print()
         except (KeyboardInterrupt, EOFError):
@@ -470,26 +390,27 @@ def chat(
 
 def arena(
     targets: str = typer.Option(..., "--targets", "-t", help="Comma-separated target participant names (e.g. 'Target X, Test Target')"),
-    topic: str = typer.Option(..., "--topic", "-p", help="Debate proposition, dilemma, or policy question"),
-    rounds: int = typer.Option(2, "--rounds", "-r", help="Number of multi-agent debate rounds (1-5)"),
+    topic: str = typer.Option(..., "--topic", "-p", help="Debate question or topic"),
+    rounds: int = typer.Option(2, "--rounds", "-r", help="Number of debate rounds (1-5)"),
 ) -> None:
-    """Convene multiple digital twins into an interactive debate arena tracking consensus divergence."""
+    """Let two or more twins debate a topic, each from their own words. Needs an AI provider."""
     print_banner()
     participant_list = list(dict.fromkeys(p.strip() for p in targets.split(",") if p.strip()))
     if len(participant_list) < 2:
-        console.print("[bold red]Error:[/bold red] Swarm Arena requires at least 2 distinct target participants.")
+        console.print("[bold red]Error:[/bold red] The arena needs at least 2 different participants.")
         raise typer.Exit(1)
     if not 1 <= rounds <= 5:
         console.print("[bold red]Error:[/bold red] --rounds must be between 1 and 5.")
         raise typer.Exit(2)
     for participant in participant_list:
         resolve_existing_target(participant)
+    _require_provider("arena")
 
-    console.print(f"[bold magenta]⚔️ Initiating Swarm Arena Debate:[/bold magenta] [bold cyan]{' vs '.join(participant_list)}[/bold cyan]")
-    console.print(f"[bold yellow]Proposition:[/bold yellow] [italic]{topic}[/italic]\n")
+    console.print(f"[bold magenta]Arena:[/bold magenta] [bold cyan]{' vs '.join(participant_list)}[/bold cyan]")
+    console.print(f"[bold yellow]Topic:[/bold yellow] [italic]{topic}[/italic]\n")
 
-    swarm = SwarmArena(participant_names=participant_list, topic=topic, rounds=rounds)
-    debate_res = swarm.run_debate()
+    debate_res = SwarmArena(participant_names=participant_list, topic=topic, rounds=rounds).run_debate()
+    _stop_without_answer(debate_res)
 
     for turn in debate_res.get("transcript", []):
         console.print(Panel(
@@ -499,21 +420,15 @@ def arena(
         ))
 
     synth = debate_res.get("synthesis", {})
-    ising = debate_res.get("coupled_ising_physics", {})
-    common_pts = "\n".join(f"- {c}" for c in synth.get("common_ground_points", []))
-    friction_pts = "\n".join(f"- {f}" for f in synth.get("irreconcilable_frictions", []))
-
+    parts = []
+    if synth.get("common_ground_points"):
+        parts.append("[bold yellow]Where they agree:[/bold yellow]\n" + "\n".join(f"- {c}" for c in synth["common_ground_points"]))
+    if synth.get("irreconcilable_frictions"):
+        parts.append("[bold red]Where they disagree:[/bold red]\n" + "\n".join(f"- {f}" for f in synth["irreconcilable_frictions"]))
+    if synth.get("emergent_synthesis"):
+        parts.append(f"[bold green]Outcome:[/bold green] {synth['emergent_synthesis']}")
     console.print(Panel(
-        f"[bold]Consensus Score:[/bold] [green]{synth.get('consensus_score_pct', 55)}%[/green] | "
-        f"[bold]Divergence / Friction:[/bold] [red]{synth.get('consensus_divergence_pct', 45)}%[/red]\n"
-        f"[bold]Weighted Disagreement Score (H_AB):[/bold] [cyan]{ising.get('final_hamiltonian_H_AB', 0.0)}[/cyan] "
-        f"(ΔH={ising.get('hamiltonian_energy_shift_delta_H', 0.0)}) • "
-        f"[bold]Mean Agreement (q_AB):[/bold] {ising.get('edwards_anderson_overlap_q_AB', 0.0)} • "
-        f"[bold]Discourse JSD:[/bold] {ising.get('inter_agent_discourse_jsd', 0.0)} "
-        f"[dim][{ising.get('phase_equilibrium_verdict', 'METASTABLE')}][/dim]\n\n"
-        f"[bold yellow]Common Ground:[/bold yellow]\n{common_pts}\n\n"
-        f"[bold red]Key Frictions:[/bold red]\n{friction_pts}\n\n"
-        f"[bold green]Emergent Synthesis:[/bold green] {synth.get('emergent_synthesis', '')}",
-        title="[bold magenta]📊 Swarm Arena Consensus & Heuristic Agreement Report[/bold magenta]",
+        "\n\n".join(parts) or "(no summary)",
+        title="[bold magenta]Summary (written by the AI model)[/bold magenta]",
         border_style="magenta"
     ))

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from typer.testing import CliRunner
 
+import who.engine.arena as arena_mod
 from who.cli import app
 from who.config import settings
 from who.engine.arena import SwarmArena
@@ -57,7 +58,7 @@ def _seed_profile(name: str) -> None:
     )
 
 
-def test_swarm_arena_execution(tmp_path: Path):
+def test_swarm_arena_execution(tmp_path: Path, monkeypatch):
     targets = ["Target X", "Test Target"]
     for t in targets:
         _seed_profile(t)
@@ -69,26 +70,30 @@ def test_swarm_arena_execution(tmp_path: Path):
     assert "Target X" in participants
     assert "Test Target" in participants
 
+    # 1.7.0: without a provider the arena writes nothing and no report.
+    offline = arena.run_debate()
+    assert offline["status"] == "REQUIRES_LLM_PROVIDER" and "transcript" not in offline
+    assert not list(tmp_path.glob("debate_*.md"))
+
+    replies = iter(["Ben denetimi savunurum.", "Ben özerkliği savunurum."])
+    synthesis = '{"common_ground_points": ["Denetim"], "irreconcilable_frictions": ["Merkez"], "emergent_synthesis": "Kısmi uzlaşı", "most_persuasive_pivot": "Kanıt"}'
+    monkeypatch.setattr(arena_mod, "provider_missing", lambda: False)
+    monkeypatch.setattr(arena_mod, "call_llm", lambda prompt, *a, **k: synthesis if "Return ONLY valid JSON" in prompt else next(replies))
     debate_res = arena.run_debate()
 
+    assert debate_res["status"] == "OK"
     assert debate_res["topic"] == topic
     assert len(debate_res["transcript"]) == 2  # 2 participants x 1 round
-    assert "coupled_ising_physics" in debate_res
-    ising = debate_res["coupled_ising_physics"]
-    assert "final_hamiltonian_H_AB" in ising
-    assert "edwards_anderson_overlap_q_AB" in ising
-    assert "inter_agent_discourse_jsd" in ising
-    assert "phase_equilibrium_verdict" in ising
-    assert "synthesis" in debate_res
-    assert "consensus_score_pct" in debate_res["synthesis"]
-    assert "consensus_divergence_pct" in debate_res["synthesis"]
+    assert "coupled_ising_physics" not in debate_res
+    assert debate_res["synthesis"]["common_ground_points"] == ["Denetim"]
+    assert "consensus_score_pct" not in debate_res["synthesis"]
 
-    # Verify report was generated
     report_files = list(tmp_path.glob("debate_*.md"))
     assert len(report_files) == 1
     content = report_files[0].read_text(encoding="utf-8")
-    assert "Multi-Agent Swarm Arena" in content
-    assert "Target X" in content
+    assert "# Arena: Target X vs Test Target" in content
+    assert "Kısmi uzlaşı" in content
+    assert "%" not in content
 
 
 def test_cli_monitor_and_arena_commands():
@@ -101,6 +106,5 @@ def test_cli_monitor_and_arena_commands():
 
     # 2. Test CLI arena
     res_arena = runner.invoke(app, ["arena", "--targets", "Target X, Test Target", "--topic", "Oyun teorisi ve konsensüs protokolleri", "--rounds", "1"])
-    assert res_arena.exit_code == 0
-    assert "Swarm Arena Debate" in res_arena.output
-    assert "Consensus" in res_arena.output
+    assert res_arena.exit_code == 1  # 1.7.0: the arena needs an AI provider
+    assert "needs an AI provider" in res_arena.output

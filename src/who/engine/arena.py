@@ -1,11 +1,12 @@
 """
-Multi-agent debate and negotiation engine.
-Convenes multiple digital twins into structured rounds to track consensus with heuristic
-agreement scores: a weighted disagreement score (H_AB, hand-set axis weights), a mean
-agreement score (q_AB), round-by-round Jensen-Shannon Divergence (JSD), and emergent insights.
+Debates between digital twins (`who-twin arena`).
 
-JSON keys such as ``coupled_ising_physics`` or ``final_hamiltonian_H_AB`` are legacy names kept
-for backward compatibility; the values are heuristic scores, not physical energies.
+Each twin speaks in turn, written by the AI provider from that person's own quotes and topics, and the provider
+then sums up where they agree and disagree. Without a provider the arena does not run; a failed call stops the
+debate instead of filling in a template.
+
+The older agreement scores (_compute_pairwise_agreement_scores: hand-set axis weights) are no longer shown or
+sent to the model; they are removed in 1.8.
 """
 
 from __future__ import annotations
@@ -18,8 +19,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from who import __version__
-from who.config import call_llm, settings
+from who.config import ProviderCallError, call_llm, settings
 from who.engine.evaluator import compute_jensen_shannon_divergence
+from who.engine.provider_gate import provider_failed, provider_missing, requires_provider
 from who.learn.feature_extractor import FeatureExtractor
 from who.utils.logger import get_logger
 
@@ -310,50 +312,36 @@ class SwarmArena:
     _compute_coupled_ising_arena_physics = _compute_pairwise_agreement_scores
 
     def run_debate(self) -> Dict[str, Any]:
-        """Execute multi-round debate turns, compute heuristic agreement scores, and synthesize consensus divergence."""
+        """Run the rounds and the summary. Status REQUIRES_LLM_PROVIDER or PROVIDER_FAILED when nothing could be written."""
+        base = {"topic": self.topic, "participants": self.participant_names, "rounds": self.rounds}
+        # Profiles first: a missing participant is refused even before the provider is asked (no invented voices).
         if not self.participants_data:
             self.load_participants()
-
         if len(self.participants_data) < 2:
-            raise ValueError("Swarm Arena requires at least 2 participants with existing profiles.")
+            raise ValueError("The arena needs at least 2 participants with existing profiles.")
+        if provider_missing():
+            return {**base, **requires_provider("arena")}
 
-        logger.info(f"Initiating Swarm Arena debate on topic: '{self.topic}' across {len(self.participants_data)} participants.")
+        logger.info(f"Starting arena debate on '{self.topic}' with {len(self.participants_data)} participants.")
 
         debate_transcript: List[Dict[str, Any]] = []
-        live_ising_state: Optional[Dict[str, Any]] = None
+        try:
+            for round_idx in range(1, self.rounds + 1):
+                for p_data in self.participants_data.values():
+                    debate_transcript.append(
+                        self._generate_turn(speaker=p_data, round_num=round_idx, transcript=debate_transcript)
+                    )
+            synthesis = self._synthesize_debate(debate_transcript)
+        except ProviderCallError as exc:
+            return {**base, **provider_failed(exc), "transcript": debate_transcript}
 
-        for round_idx in range(1, self.rounds + 1):
-            for p_name, p_data in self.participants_data.items():
-                speaker_turn = self._generate_turn(
-                    speaker=p_data,
-                    round_num=round_idx,
-                    transcript=debate_transcript,
-                    live_ising_state=live_ising_state,
-                )
-                debate_transcript.append(speaker_turn)
-            # Compute agreement scores after round_idx so round_idx+1 reacts to disagreeing axes
-            live_ising_state = self._compute_pairwise_agreement_scores(debate_transcript)
-            for t_rec in debate_transcript:
-                if t_rec["round"] == round_idx and "round_ising_hamiltonian_H_AB" not in t_rec:
-                    t_rec["round_ising_hamiltonian_H_AB"] = live_ising_state["final_hamiltonian_H_AB"]
-                    t_rec["active_frustrated_axes"] = live_ising_state["antiferromagnetic_frustrated_axes"]
-
-        # Final agreement scores across the full trajectory (legacy key: coupled_ising_physics)
-        coupled_ising_physics = live_ising_state or self._compute_pairwise_agreement_scores(debate_transcript)
-
-        # Meta-analysis and synthesis grounded in the agreement scores
-        synthesis = self._synthesize_debate(debate_transcript, coupled_ising_physics)
-        synthesis["coupled_ising_physics"] = coupled_ising_physics
-
-        report_markdown = self._build_report_markdown(debate_transcript, synthesis, coupled_ising_physics)
+        report_markdown = self._build_report_markdown(debate_transcript, synthesis)
         self._persist_report(report_markdown, synthesis)
 
         return {
-            "topic": self.topic,
-            "participants": self.participant_names,
-            "rounds": self.rounds,
+            **base,
+            "status": "OK",
             "transcript": debate_transcript,
-            "coupled_ising_physics": coupled_ising_physics,
             "synthesis": synthesis,
             "report_markdown": report_markdown,
         }
@@ -363,64 +351,39 @@ class SwarmArena:
         speaker: Dict[str, Any],
         round_num: int,
         transcript: List[Dict[str, Any]],
-        live_ising_state: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        """Generate a single debate turn reflecting speaker's calibrated cognitive style and in-loop agreement feedback."""
+        """One turn, written by the AI provider from the speaker's own quotes. Raises ProviderCallError on failure."""
         speaker_name = speaker["name"]
-        quotes_json = json.dumps(speaker["quotes"], ensure_ascii=False)
-        topics_str = ", ".join(speaker["topics"])
+        quotes_block = "\n".join(f'- "{q}"' for q in speaker["quotes"]) or "- (no quotes)"
+        topics_str = ", ".join(speaker["topics"]) or "(none found)"
 
         history_text = ""
         if transcript:
-            history_text = "PREVIOUS ROUNDS:\n" + "\n".join(
-                f"- [{t['speaker']} (Round {t['round']})]: {t['statement']}" for t in transcript[-4:]
-            )
-
-        ising_feedback_block = ""
-        if live_ising_state:
-            frust_axes = ", ".join(live_ising_state.get("antiferromagnetic_frustrated_axes", [])) or "none"
-            aligned_axes = ", ".join(live_ising_state.get("ferromagnetic_aligned_axes", [])) or "none"
-            ising_feedback_block = (
-                f"PREVIOUS ROUND AGREEMENT FEEDBACK (heuristic scores):\n"
-                f"- Weighted disagreement H_AB(t-1) = {live_ising_state.get('final_hamiltonian_H_AB', 0.0)} | "
-                f"Mean agreement q_AB(t-1) = {live_ising_state.get('edwards_anderson_overlap_q_AB', 0.0)}\n"
-                f"- Disagreeing Axes (address directly this round): [{frust_axes}]\n"
-                f"- Agreeing Axes: [{aligned_axes}]\n\n"
+            history_text = "EARLIER TURNS:\n" + "\n".join(
+                f"- [{t['speaker']} (round {t['round']})]: {t['statement']}" for t in transcript[-4:]
             )
 
         system_prompt = (
-            f"You are the probabilistic digital twin of '{speaker_name}' in an intellectual debate arena.\n"
-            f"Ground your arguments strictly in your verified cognitive mindset, primary quotes, and epistemological stance.\n"
-            "STRICT RULES:\n"
-            "- Speak in first person.\n"
-            "- Never make absolute psychological assertions about opponents; use probabilistic reasoning.\n"
-            "- Directly address the preceding speaker's points, highlighting points of alignment or epistemic friction.\n"
-            "- Reflect your characteristic vocabulary and intellectual anchors.\n"
-            "- Length: 2 to 4 concise, substantive paragraphs in the same language as the debate topic."
+            f"You speak as the digital twin of '{speaker_name}' in a debate, using only what their own words show.\n"
+            "RULES:\n"
+            "- Speak in the first person.\n"
+            "- Base your points on your own quotes and topics below; do not invent views, facts or numbers.\n"
+            "- If your texts say nothing about the topic, say so instead of guessing.\n"
+            "- Answer the previous speaker's points: where you agree and where you do not.\n"
+            "- Do not give percentages.\n"
+            "- Length: 2 to 4 short paragraphs, in the language of the debate topic."
         )
 
         user_prompt = (
             f"DEBATE TOPIC: {self.topic}\n"
             f"ROUND: {round_num}/{self.rounds}\n"
-            f"YOUR IDENTITY & COGNITIVE ANCHORS:\n"
-            f"- Core Concepts: {topics_str}\n"
-            f"- Primary Quotes: {quotes_json}\n\n"
-            f"{ising_feedback_block}"
+            f"YOUR FREQUENT TOPICS: {topics_str}\n"
+            f"YOUR OWN WORDS:\n{quotes_block}\n\n"
             f"{history_text}\n\n"
-            f"It is your turn to speak ({speaker_name}). Evaluate the proposition and prior speakers' arguments "
-            f"from your intellectual and epistemic stance."
+            f"It is your turn to speak ({speaker_name})."
         )
 
-        try:
-            statement = call_llm(user_prompt, system_prompt=system_prompt, temperature=0.3)
-        except Exception as e:
-            logger.warning(f"Arena LLM turn generation failed ({e}), using empirical fallback synthesis.")
-            statement = (
-                f"Based on observed evidence, our approach to '{self.topic}' should rest on institutional clarity "
-                f"and verifiable principles. While the preceding speaker raises notable points, evaluating this through "
-                f"my epistemic framework indicates that {topics_str} dynamics cannot be overlooked."
-            )
-
+        statement = call_llm(user_prompt, system_prompt=system_prompt, temperature=0.3, fallback=False)
         return {
             "round": round_num,
             "speaker": speaker_name,
@@ -428,112 +391,64 @@ class SwarmArena:
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
 
-    def _synthesize_debate(
-        self,
-        transcript: List[Dict[str, Any]],
-        ising_physics: Dict[str, Any],
-    ) -> Dict[str, Any]:
-        """Evaluate consensus divergence, key friction axes, and emergent synthesis grounded in the agreement scores."""
+    def _synthesize_debate(self, transcript: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """The provider's summary: points of agreement and disagreement. No scores; nothing is made up on failure."""
         all_text = "\n\n".join(f"[{t['speaker']}]: {t['statement']}" for t in transcript)
-
         prompt = (
-            f"You are the Chief Epistemic Moderator analyzing an intellectual debate arena on topic: '{self.topic}'.\n"
-            f"PARTICIPANTS: {', '.join(self.participant_names)}\n"
-            f"WEIGHTED DISAGREEMENT SCORE (H_AB, heuristic): {ising_physics['final_hamiltonian_H_AB']} "
-            f"(Mean agreement q_AB={ising_physics['edwards_anderson_overlap_q_AB']}, Discourse JSD={ising_physics['inter_agent_discourse_jsd']})\n\n"
-            f"FULL DEBATE TRANSCRIPT:\n{all_text}\n\n"
-            "Analyze the debate and return ONLY valid JSON with this schema (write string values in the same language as the debate topic while keeping JSON keys in English):\n"
+            f"Summarize this debate on '{self.topic}' between {', '.join(self.participant_names)}.\n\n"
+            f"TRANSCRIPT:\n{all_text}\n\n"
+            "Return ONLY valid JSON with these keys (string values in the language of the debate topic, keys in English). "
+            "Do not give percentages or scores.\n"
             "{\n"
-            '  "consensus_divergence_pct": 0-100,\n'
-            '  "consensus_score_pct": 0-100,\n'
-            '  "common_ground_points": ["string", "string"],\n'
-            '  "irreconcilable_frictions": ["string", "string"],\n'
-            '  "emergent_synthesis": "string (Summary of constructive outcome)",\n'
+            '  "common_ground_points": ["string"],\n'
+            '  "irreconcilable_frictions": ["string"],\n'
+            '  "emergent_synthesis": "string",\n'
             '  "most_persuasive_pivot": "string"\n'
             "}"
         )
-
-        try:
-            res = call_llm(prompt, temperature=0.1)
-            m = re.search(r"\{.*\}", res, re.DOTALL)
-            if m:
+        res = call_llm(prompt, temperature=0.1, fallback=False)
+        m = re.search(r"\{.*\}", res or "", re.DOTALL)
+        if m:
+            try:
                 parsed = json.loads(m.group(0))
-                if "consensus_score_pct" in parsed and "consensus_divergence_pct" in parsed:
-                    return parsed
-        except Exception as e:
-            logger.warning(f"Debate synthesis LLM parsing failed ({e}), using heuristic agreement-score synthesis.")
+            except json.JSONDecodeError:
+                parsed = None
+            if isinstance(parsed, dict):
+                return {
+                    "status": "OK",
+                    "common_ground_points": [str(x) for x in parsed.get("common_ground_points") or []],
+                    "irreconcilable_frictions": [str(x) for x in parsed.get("irreconcilable_frictions") or []],
+                    "emergent_synthesis": str(parsed.get("emergent_synthesis") or ""),
+                    "most_persuasive_pivot": str(parsed.get("most_persuasive_pivot") or ""),
+                }
+        # The provider answered, but not in the asked form: show its words as they are.
+        return {"status": "UNSTRUCTURED", "emergent_synthesis": (res or "").strip(),
+                "common_ground_points": [], "irreconcilable_frictions": [], "most_persuasive_pivot": ""}
 
-        c_score = ising_physics["calibrated_consensus_score_pct"]
-        d_score = ising_physics["calibrated_divergence_pct"]
-
-        return {
-            "consensus_divergence_pct": d_score,
-            "consensus_score_pct": c_score,
-            "common_ground_points": [
-                "Both participants converge on the need for rational, verifiable, and transparent institutional processes.",
-                "Preventing arbitrary or unchecked decision-making emerges as a shared baseline priority.",
-            ],
-            "irreconcilable_frictions": [
-                "Prioritization tension between individual autonomy and centralized institutional oversight."
-            ],
-            "emergent_synthesis": (
-                f"Debate on '{self.topic}' converged toward a [{ising_physics['phase_equilibrium_verdict']}] regime "
-                f"with weighted disagreement score H_AB={ising_physics['final_hamiltonian_H_AB']} "
-                f"(q_AB={ising_physics['edwards_anderson_overlap_q_AB']}, JSD={ising_physics['inter_agent_discourse_jsd']})."
-            ),
-            "most_persuasive_pivot": "Appeals anchored in empirical evidence and institutional legitimacy framing.",
-        }
-
-    def _build_report_markdown(
-        self,
-        transcript: List[Dict[str, Any]],
-        synthesis: Dict[str, Any],
-        ising_physics: Dict[str, Any],
-    ) -> str:
-        """Format arena debate into a comprehensive markdown report including heuristic agreement scores."""
+    def _build_report_markdown(self, transcript: List[Dict[str, Any]], synthesis: Dict[str, Any]) -> str:
+        """The debate as markdown: the summary, then every turn."""
         now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-        participants_str = " vs ".join(self.participant_names)
-
         lines = [
-            f"# ⚔️ Multi-Agent Swarm Arena: {participants_str}",
-            f"*Debate Topic: {self.topic}*",
-            f"*Generated on {now_str} by who?? Swarm Engine v{__version__}*\n",
-            "> [!NOTE]",
-            "> All statements are generated by probabilistic digital twins grounded in observed corpus footprints.",
-            "> A weighted disagreement score ($H_{AB}$, hand-set axis weights) and Jensen-Shannon Divergence ($\\text{JSD}$) summarize multi-agent alignment. These are heuristic scores, not physical quantities.\n",
-            "---",
-            "## 1. 📊 Epistemic Consensus & Heuristic Agreement Scores",
-            f"- **Consensus Level:** `{synthesis.get('consensus_score_pct', 55)}%`",
-            f"- **Divergence / Friction:** `{synthesis.get('consensus_divergence_pct', 45)}%`",
-            f"- **Weighted Disagreement Score ($H_{{AB}}$):** `{ising_physics.get('final_hamiltonian_H_AB', 0.0)}` "
-            f"($\\Delta H_{{AB}} = {ising_physics.get('hamiltonian_energy_shift_delta_H', 0.0)}$)",
-            f"- **Mean Agreement Score ($q_{{AB}}$):** `{ising_physics.get('edwards_anderson_overlap_q_AB', 0.0)}`",
-            f"- **Discourse Divergence (JSD):** `{ising_physics.get('inter_agent_discourse_jsd', 0.0)}`",
-            f"- **Agreement Regime (threshold label):** `{ising_physics.get('phase_equilibrium_verdict', 'METASTABLE')}`",
-            f"- **Most Persuasive Pivot:** {synthesis.get('most_persuasive_pivot', 'Not specified')}\n",
-            "### 🤝 Common Ground:",
+            f"# Arena: {' vs '.join(self.participant_names)}",
+            f"*Topic: {self.topic}*",
+            f"*Made on {now_str} by who?? v{__version__}*\n",
+            "> Every turn was written by an AI model from the person's own quotes. It shows how they might argue,",
+            "> not what they said.\n",
+            "## Summary",
         ]
-
-        for cg in synthesis.get("common_ground_points", []):
-            lines.append(f"- ✓ {cg}")
-
-        lines.append("\n### ⚡ Irreconcilable Frictions:")
-        for f in synthesis.get("irreconcilable_frictions", []):
-            lines.append(f"- ⚠️ {f}")
-
-        lines.extend([
-            "\n### 💡 Emergent Synthesis:",
-            f"{synthesis.get('emergent_synthesis', '')}\n",
-            "---",
-            "## 2. 🎙️ Live Debate Protocol\n",
-        ])
-
+        if synthesis.get("common_ground_points"):
+            lines.append("\n### Where they agree")
+            lines.extend(f"- {cg}" for cg in synthesis["common_ground_points"])
+        if synthesis.get("irreconcilable_frictions"):
+            lines.append("\n### Where they disagree")
+            lines.extend(f"- {f}" for f in synthesis["irreconcilable_frictions"])
+        if synthesis.get("emergent_synthesis"):
+            lines.extend(["\n### Outcome", synthesis["emergent_synthesis"]])
+        if synthesis.get("most_persuasive_pivot"):
+            lines.extend(["\n### Strongest point", synthesis["most_persuasive_pivot"]])
+        lines.extend(["\n## The debate\n"])
         for t in transcript:
-            lines.extend([
-                f"### [Round {t['round']}] {t['speaker']}",
-                f"{t['statement']}\n",
-            ])
-
+            lines.extend([f"### Round {t['round']}: {t['speaker']}", f"{t['statement']}\n"])
         return "\n".join(lines)
 
     def _persist_report(self, markdown: str, synthesis: Dict[str, Any]) -> None:

@@ -87,10 +87,10 @@ def test_cognitive_twin_chat(populated_target):
 def test_cognitive_twin_simulate_scenario(populated_target):
     twin = CognitiveTwin(populated_target)
     sim = twin.simulate_scenario("Kendisine kurumsal sadakatini bozması teklif ediliyor")
-    assert isinstance(sim, dict)
-    assert "simulation_analysis" in sim
-    assert "confidence_score" in sim
-    assert sim["confidence_score"] > 0
+    # 1.7.0: offline the SDK says a provider is needed and generates nothing.
+    assert sim["status"] == "REQUIRES_LLM_PROVIDER"
+    assert "who-twin init" in sim["message"]
+    assert "simulation_analysis" not in sim and "confidence_score" not in sim
 
 
 def test_academic_researcher_evaluate():
@@ -112,11 +112,8 @@ def test_academic_researcher_evaluate():
 def test_cognitive_twin_simulate_monte_carlo(populated_target):
     twin = CognitiveTwin(populated_target)
     sim = twin.simulate_monte_carlo("Counterparty offers aggressive valuation for immediate operational takeover", iterations=10, random_seed=42)
-    assert isinstance(sim, dict)
-    assert "dominant_branch" in sim
-    assert "branch_probabilities" in sim
-    assert "expected_nash_payoff" in sim
-    assert "critical_sensitivity" in sim
+    assert sim["status"] == "REQUIRES_LLM_PROVIDER"
+    assert "branch_probabilities" not in sim and "expected_nash_payoff" not in sim
 
 
 def test_cognitive_twin_analyze_drift(populated_target):

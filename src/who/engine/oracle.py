@@ -8,9 +8,10 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List
 
-from who.config import call_llm, settings
+from who.config import ProviderCallError, call_llm, settings
 from who.engine.claim_verifier import decompose, passage_sentences, stance_contradiction, verify_text
 from who.engine.meaning_check import check_answer
+from who.engine.provider_gate import PROVIDER_FAILED, provider_failed, provider_missing
 from who.utils.abstention import is_abstaining_answer
 from who.utils.logger import get_logger
 from who.utils.translation import message_language, search_across_languages
@@ -137,6 +138,28 @@ class Oracle:
                 "graph_paths": [],
             }
 
+        base = {
+            "target_name": self.target_name,
+            "query": query,
+            "confidence_score": 0.0,
+            "relevance_threshold": MIN_RELEVANCE_SCORE,
+            "primary_quotes": quotes[:3],
+            "passage_citations": passage_citations,
+            "sources": sources,
+            "graph_paths": graph_rels,
+        }
+        if provider_missing():
+            # Without a model there is no answer to write. The passages are the honest result.
+            listed = "\n".join(f'[{pc["ref"]}] "{pc["quote"]}"' for pc in passage_citations)
+            lead = (
+                "Yapay zekâ sağlayıcısı kurulu olmadığı için yazılı bir cevap yok. Soruya en yakın pasajlar aşağıda; "
+                "soruyu cevaplayıp cevaplamadıklarına kendiniz bakın."
+                if is_turkish
+                else "No AI provider is set up, so there is no written answer. These are the passages closest to the "
+                "question; read them to see whether they answer it."
+            )
+            return {**base, "answer": f"{lead}\n\n{listed}".strip(), "evidence_status": "PASSAGES_ONLY", "provider_invoked": False}
+
         # 3. Read mindset summary if exists
         mindset_path = self.dirs.vault_dir / "mindset_summary.md"
         mindset_ctx = mindset_path.read_text(encoding="utf-8") if mindset_path.exists() else ""
@@ -173,7 +196,10 @@ class Oracle:
             "Synthesize an evidence-backed probabilistic answer referencing the passage IDs above."
         )
 
-        raw_answer = call_llm(user_prompt, system_prompt=system_prompt, temperature=0.2)
+        try:
+            raw_answer = call_llm(user_prompt, system_prompt=system_prompt, temperature=0.2, fallback=False)
+        except ProviderCallError as exc:
+            return {**base, "answer": provider_failed(exc)["message"], "evidence_status": PROVIDER_FAILED, "provider_invoked": True}
 
         avg_sim = (
             sum(float(v.get("similarity_score", 0.0)) for v in vector_results) / len(vector_results)

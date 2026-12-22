@@ -51,7 +51,8 @@ def main():
     })
     content = json.loads(profile_call["result"]["content"][0]["text"])
     print(f"Target Name: {content.get('name')}")
-    print(f"Cognitive Style: {content.get('behavioral_profile', {}).get('cognitive_style')}")
+    print(f"Profile status: {content.get('status')} ({content.get('own_words')} words of own text)")
+    print(f"Writing style: {content.get('cognitive_style') or 'not shown (not enough text)'}")
     print(f"Operational Rules: {content.get('operational_rules')}")
 
     # 4. Call 'who_chat' tool
