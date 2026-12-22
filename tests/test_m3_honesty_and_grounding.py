@@ -9,11 +9,9 @@ Milestone 3 verification suite:
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from types import SimpleNamespace
 
-from who.engine.simulator import Simulator
 from who.learn.autonomous_researcher import AutonomousAcademicResearcher
 from who.learn.feature_extractor import FeatureExtractor
 from who.learn.scientific_referee import ScientificReferee
@@ -163,99 +161,3 @@ def _make_profile_dirs(base: Path, name: str) -> SimpleNamespace:
     for d in (dirs.vault_dir, dirs.learned_skills_dir, dirs.raw_data_dir, dirs.chroma_dir):
         d.mkdir(parents=True, exist_ok=True)
     return dirs
-
-
-def test_simulator_corpus_and_kg_binding_with_transparency(tmp_path: Path):
-    """Distinct observed corpora and KG relations must shift simulation distributions and surface provenance."""
-    def_dirs = _make_profile_dirs(tmp_path, "defensive_target")
-    (def_dirs.learned_skills_dir / "features.json").write_text(
-        json.dumps({
-            "corpus_stats": {"total_words": 450},
-            "loss_aversion_index": {"estimated_score": 2.25},
-            "machiavellianism_index": {"estimated_score": 0.78},
-            "need_for_closure_index": {"estimated_score": 0.72},
-            "affective_volatility_index": {"volatility_score": 0.25},
-            "epistemic_markers": {"epistemic_calibration_ratio": 0.45},
-            "epistemic_manipulation_index": {"score": 0.60},
-            "moral_foundations_profile": {"dominant_foundation": "BINDING_AUTHORITY"},
-            "stated_vs_revealed_preference": {
-                "stated_cooperation_polarity": 0.25,
-                "revealed_cooperation_polarity": 0.15,
-            },
-        }),
-        encoding="utf-8",
-    )
-    (def_dirs.vault_dir / "concept_network.json").write_text(
-        json.dumps({
-            "nodes": [{"name": "Algorithmic Governance", "type": "Concept"}],
-            "relationships": [
-                {"source": "defensive_target", "target": "Algorithmic Governance", "relation": "CRITIQUES"},
-                {"source": "Algorithmic Governance", "target": "Centralized Control", "relation": "CONTRADICTS"},
-            ],
-        }),
-        encoding="utf-8",
-    )
-
-    coop_dirs = _make_profile_dirs(tmp_path, "cooperative_target")
-    (coop_dirs.learned_skills_dir / "features.json").write_text(
-        json.dumps({
-            "corpus_stats": {"total_words": 450},
-            "loss_aversion_index": {"estimated_score": 0.90},
-            "machiavellianism_index": {"estimated_score": 0.10},
-            "need_for_closure_index": {"estimated_score": 0.28},
-            "affective_volatility_index": {"volatility_score": 0.10},
-            "epistemic_markers": {"epistemic_calibration_ratio": 1.85},
-            "epistemic_manipulation_index": {"score": 0.12},
-            "moral_foundations_profile": {"dominant_foundation": "INDIVIDUALIZING_FAIRNESS"},
-            "stated_vs_revealed_preference": {
-                "stated_cooperation_polarity": 0.85,
-                "revealed_cooperation_polarity": 0.88,
-            },
-        }),
-        encoding="utf-8",
-    )
-    (coop_dirs.vault_dir / "concept_network.json").write_text(
-        json.dumps({
-            "nodes": [{"name": "Algorithmic Governance", "type": "Concept"}],
-            "relationships": [
-                {"source": "cooperative_target", "target": "Algorithmic Governance", "relation": "ADVOCATES"},
-                {"source": "Algorithmic Governance", "target": "Open Audits", "relation": "SUPPORTS"},
-            ],
-        }),
-        encoding="utf-8",
-    )
-
-    fixed_ranges = {
-        "counterparty_leverage": (0.45, 0.45),
-        "deadline_pressure_days": (7.0, 7.0),
-        "information_asymmetry": (0.30, 0.30),
-        "reputation_risk": (0.30, 0.30),
-    }
-    scenario = "Proposal for joint Algorithmic Governance parity council"
-
-    def_res = Simulator("defensive_target", def_dirs)._heuristic_sweep(  # 1.7.0: hand-weighted sweep, no longer behind a command
-        scenario, iterations=10, parameter_ranges=fixed_ranges, random_seed=42
-    )
-    coop_res = Simulator("cooperative_target", coop_dirs)._heuristic_sweep(
-        scenario, iterations=10, parameter_ranges=fixed_ranges, random_seed=42
-    )
-
-    assert coop_res["branch_probabilities"]["SUBGAME_EQUILIBRIUM_ACCEPT"] > def_res["branch_probabilities"]["SUBGAME_EQUILIBRIUM_ACCEPT"]
-    assert (
-        def_res["branch_probabilities"]["REJECT_AND_COUNTER"] + def_res["branch_probabilities"]["DEADLOCK_WALKAWAY"]
-        > coop_res["branch_probabilities"]["REJECT_AND_COUNTER"] + coop_res["branch_probabilities"]["DEADLOCK_WALKAWAY"]
-    )
-
-    for res in (def_res, coop_res):
-        tr = res["model_transparency"]
-        assert tr["model_type"] == "corpus_conditioned_scenario_model"
-        assert tr["is_trained_behavioral_predictor"] is False
-        assert tr["corpus_grounded"] is True
-        assert "Algorithmic Governance" in tr["matched_knowledge_graph_anchors"]
-        assert tr["corpus_field_source"] == "observed_features_and_graph"
-
-    # Empty ghost profile must honestly disclose default priors
-    empty_dirs = _make_profile_dirs(tmp_path, "empty_ghost")
-    empty_res = Simulator("empty_ghost", empty_dirs)._heuristic_simulate_scenario(scenario)
-    assert empty_res["model_transparency"]["corpus_grounded"] is False
-    assert "default_prior_fallback" in empty_res["model_transparency"]["parameter_provenance"].values()

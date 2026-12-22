@@ -622,19 +622,10 @@ class FeatureExtractor:
         question_count = combined_text.count("?")
         exclamation_count = combined_text.count("!")
 
-        # 6. Top characteristic keywords
-        stopwords = {
-            "the", "a", "an", "and", "or", "but", "in", "on", "at", "to", "for", "of", "with",
-            "is", "was", "are", "were", "be", "been", "being", "have", "has", "had", "do", "does",
-            "did", "that", "this", "these", "those", "it", "its", "as", "by", "from", "about",
-            "bir", "ve", "veya", "ile", "de", "da", "bu", "şu", "su", "o", "için", "icin", "gibi",
-            "kadar", "daha", "en", "çok", "cok", "her", "tüm", "tum", "ise", "ama", "fakat", "lakin"
-        }
-        word_freq: Dict[str, int] = {}
-        for w in words:
-            if len(w) > 3 and w not in stopwords:
-                word_freq[w] = word_freq.get(w, 0) + 1
-        sorted_keywords = sorted(word_freq.items(), key=lambda x: x[1], reverse=True)[:20]
+        # 6. Recurring content words and word pairs (Turkish words grouped by stem; no function words or verbs)
+        from who.learn.key_terms import key_terms  # local: key_terms imports the engine package
+
+        characteristic_terms = [str(t["term"]) for t in key_terms(combined_text, max_terms=10)]
 
         # 7. Epistemic Gaslighting & Manipulation Index
         manipulation_metrics = self._calculate_manipulation_index(combined_text, words, total_words)
@@ -728,7 +719,7 @@ class FeatureExtractor:
                 "intensity_ratio": round((exclamation_count / total_sentences) * 100, 2),
             },
             "chronomics": chronomics_data,
-            "top_characteristic_terms": [k for k, _ in sorted_keywords[:10]],
+            "top_characteristic_terms": characteristic_terms,
         }
 
         if self.output_dir:

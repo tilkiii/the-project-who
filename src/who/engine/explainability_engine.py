@@ -14,18 +14,21 @@ from who.engine.claim_verifier import (
     claim_language,
     compare,
     decompose,
+    extract_stances,
     foreign_subject,
     is_stance_word,
     missing_predicate,
     passage_sentences,
     same_word,
     split_actions,
+    statement_language,
     use_corpus_words,
 )
 from who.engine.meaning_check import ProviderFailures, conflict_is_real, judge_parts
 from who.engine.stance import analyze_stance, stem
+from who.engine.statement_match import match_statement
 from who.utils.logger import get_logger
-from who.utils.text_cleaner import search_raw_corpus_paragraphs
+from who.utils.text_cleaner import search_raw_corpus_paragraphs, search_terms
 from who.utils.translation import (
     corpus_language,
     is_mixed_corpus,
@@ -38,6 +41,18 @@ from who.vault.graph_store import GraphStore
 from who.vault.vector_embedder import HASH_MODEL, VectorEmbedder, active_embedding_model, embeddings_leave_this_computer
 
 logger = get_logger("who.engine.explainability")
+
+
+_WORDS_ONLY = "\0words only"
+
+
+def _same_stance(claim: str, sentence: str, ignore_terms: List[str]) -> bool:
+    """True when the claim takes a stance ("requires audits") and the sentence takes the same one."""
+    wanted = extract_stances(claim, ignore_terms)
+    return bool(wanted) and any(
+        s.polarity == wanted[0].polarity and any(same_word(a, b) for a in wanted[0].target for b in s.target)
+        for s in extract_stances(sentence, ignore_terms)
+    )
 
 
 def _counted(results: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -121,6 +136,12 @@ class ExplainabilityEngine:
                     query,
                     top_k=5,
                     target_name=self.target_name,
+                )
+            elif not self._passages_may_be_sent():
+                # The offline index ranks by shared letters and misses short sentences, so every passage that has
+                # all the words of the claim is added. (With a provider's index only its own passages are used.)
+                vector_matches = vector_matches + search_raw_corpus_paragraphs(
+                    self.dirs.raw_data_dir, query, top_k=5, target_name=self.target_name, all_terms=True
                 )
             for m in vector_matches:
                 quote = (m.get("text", ""), m.get("metadata", {}).get("source_id", "corpus"))
@@ -419,6 +440,8 @@ class ExplainabilityEngine:
     ) -> List[str]:
         """The parts of the claim (subject, details, verb) that this one sentence does not mention."""
         claim, _ = use_corpus_words(claim, alternatives, [sentence], lang)
+        if match_statement(claim, sentence, statement_language(claim, sentence), name_parts) == "aligned":
+            return []
         content = set(analyze_stance(sentence, ignore_terms=target_words).content)
         # "Sells cars" has no word that tells its language; the sentence then does.
         details = self._unverified_claim_details(claim, content, name_parts, claim_language(sentence))
@@ -428,6 +451,9 @@ class ExplainabilityEngine:
         verb = missing_predicate(claim, [sentence], lang, name_parts)
         if verb and verb not in details:
             details.append(verb)
+        if not details and not _same_stance(claim, sentence, name_parts):
+            # The words are all there, but not as a statement of the claim ("my brother plays the piano").
+            return [_WORDS_ONLY]
         return details
 
     def _assess_claims(
@@ -493,7 +519,7 @@ class ExplainabilityEngine:
 
         target_words = re.findall(r"[^\W_]{3,}", (self.target_name or "").replace("İ", "i").lower())
         claim_prof = analyze_stance(claim, ignore_terms=target_words)
-        if not claim_prof.content:
+        if not claim_prof.content and not search_terms(claim, target_words):  # "eats ham" has short words only
             return {
                 "status": "UNSUPPORTED",
                 "aligned_quotes_count": 0,
@@ -573,6 +599,7 @@ class ExplainabilityEngine:
                 unverified_details = list(dict.fromkeys(d for part in split_actions(claim, name_parts) for d in missing(part)))
         if unverified_details:
             status = "PARTIALLY_SUPPORTED"
+            unverified_details = [d for d in unverified_details if d != _WORDS_ONLY]
 
         return {
             "status": status,

@@ -214,8 +214,6 @@ def test_monte_carlo_offline_requires_a_provider(subject_dirs):
     res = Simulator("Bora", subject_dirs).simulate_monte_carlo("unilateral control without audit", iterations=5)
     assert res["status"] == "REQUIRES_LLM_PROVIDER"
     assert "branch_probabilities" not in res
-    # The heuristic code stays (unused) until 1.8.
-    assert Simulator("Bora", subject_dirs)._heuristic_sweep("x", iterations=5)["method"] == "heuristic_sensitivity_sweep"
 
 
 def test_ensemble_invalid_or_missing_citations_do_not_vote(subject_dirs, llm_active, monkeypatch: pytest.MonkeyPatch):

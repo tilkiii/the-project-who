@@ -184,19 +184,18 @@ class CognitiveTwin:
             scenario, samples=samples, subset_size=subset_size, random_seed=random_seed
         )
 
-    def backtest(self, holdout_ratio: float = 0.25) -> Dict[str, Any]:
-        """
-        Run Out-of-Sample Temporal Holdout Backtesting (T-Split Validation).
-        Computes Brier Score (BS), Holdout Accuracy %, Semantic Alignment, and Empirical Confidence (1 - BS).
-        """
-        return self.evaluator.run_temporal_backtest(holdout_ratio=holdout_ratio)
-
     def verify_response(self, candidate_text: str) -> Dict[str, Any]:
         """
-        Verify a candidate response against the target's stylometric distribution (Jensen-Shannon Divergence),
-        operational boundary rules, and primary corpus Evidence Ledger.
+        Check a candidate reply the way the chat gate does: against the person's own texts (supporting and
+        contradicting quotes, unverified personal claims) and the profile's boundary rules. `referee_gate_passed`
+        says whether chat would accept it. The internal style-distance numbers are not returned.
         """
-        return self.evaluator.verify_stylometric_and_epistemic_fidelity(candidate_text)
+        audit = dict(self.evaluator.verify_stylometric_and_epistemic_fidelity(candidate_text))
+        for key in ("stylometric_jsd", "stylometric_fidelity_score"):
+            audit.pop(key, None)
+        style = dict(audit.get("stylometric_alignment") or {})
+        audit["stylometric_alignment"] = {"style_gate_passed": bool(style.get("style_gate_passed"))}
+        return audit
 
     @property
     def drift_detector(self) -> Any:
@@ -211,8 +210,8 @@ class CognitiveTwin:
         new_documents: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
         """
-        Quantify longitudinal cognitive drift between baseline corpus and recent public footprint.
-        Calculates Delta-Calibration, Delta-Dogmatism, Delta-TTR, and Concept Centrality Shifts.
+        Compare new texts with the profile's texts: changes in word use, hedging and absolute statements, and in
+        the main ideas. The changes describe the texts, not the person.
         """
         return self.drift_detector.detect_drift(new_texts=new_texts, new_documents=new_documents)
 

@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, Iterable, List, Tuple
 
 _TURKISH_SLUG_TRANS = str.maketrans({
     "ı": "i",
@@ -202,12 +202,12 @@ def redact_pii(text: str) -> str:
     return sanitized
 
 
-def is_boilerplate_or_junk(text: str) -> bool:
+def is_boilerplate_or_junk(text: str, min_length: int = 25) -> bool:
     """Detect whether a text snippet is web footer, copyright boilerplate, cookie policy, or UI junk."""
     if not text:
         return True
     t_clean = text.strip().lower()
-    if len(t_clean) < 25:
+    if len(t_clean) < min_length:
         return True
 
     junk_patterns = [
@@ -270,11 +270,50 @@ def _tokenize_search_terms(text: str) -> List[str]:
     return re.findall(r"[^\W_]{3,}", norm, re.UNICODE)
 
 
+def _search_words(text: str) -> List[str]:
+    """Like `_tokenize_search_terms`, with two-letter words ("et", "su", "ev")."""
+    norm = unicodedata.normalize("NFC", str(text or "").replace("İ", "i")).lower()
+    return re.findall(r"[^\W\d_]{2,}|[^\W_]{3,}", norm, re.UNICODE)
+
+
 def _derive_target_name_exclusions(target_name: str | None) -> set[str]:
     """Return lowercase target-name tokens to strip when target_name acts as a person reference in a query."""
     if not target_name:
         return set()
     return set(_tokenize_search_terms(target_name))
+
+
+# Short words count in a search ("car", "eat", "çay"), except those that say nothing about the subject.
+_SEARCH_STOPWORDS = set(
+    "the and but for not are was were has had have does did his her him she they them their this that these those with from "
+    "you your our its who whom what when where which why how can may will would than then too very own about into over "
+    "bir için ile ama hem çok daha gibi kadar değil var yok ben sen biz siz onu ona onun onlar bunu buna bunun şey her "
+    "hiç asla never always often only ve de da ki mi mı mu mü ne en ya bu şu of to in on at by or as is it be he we me my us "
+    "an am no do if so up".split()
+)
+
+
+def search_terms(query: str, excluded: Iterable[str] = ()) -> set[str]:
+    """The words of a query that say something: no stopwords and no part of the subject's name."""
+    names = [ex for ex in excluded if len(ex) >= 3]
+    return {
+        tok
+        for tok in _search_words(query)
+        if tok not in _SEARCH_STOPWORDS and tok not in excluded and not any(tok.startswith(ex) for ex in names)
+    }
+
+
+def _matching_words(token: str, vocabulary: set[str]) -> set[str]:
+    """The corpus words that are a form of the search word: "sells" / "sell", "arabasını" / "arabamı"."""
+    from who.utils.word_forms import same_base
+
+    return {
+        w
+        for w in vocabulary
+        if w == token
+        or (len(token) >= 5 and w.startswith(token[:5]))
+        or (w[0] == token[0] and (same_base(token, w, "en") or same_base(token, w, "tr")))
+    }
 
 
 def search_raw_corpus_paragraphs(
@@ -284,8 +323,13 @@ def search_raw_corpus_paragraphs(
     *,
     target_name: str | None = None,
     exclude_terms: set[str] | List[str] | Tuple[str, ...] | None = None,
+    all_terms: bool = False,
 ) -> List[Dict[str, Any]]:
-    """Fallback lexical paragraph search across raw_data/*.md|*.txt strictly limited to TARGET_PRIMARY passages."""
+    """
+    Lexical paragraph search across raw_data/*.md|*.txt strictly limited to TARGET_PRIMARY passages.
+
+    With `all_terms`, only passages that contain every word of the query (in any form) are returned.
+    """
     if not raw_data_dir or not raw_data_dir.exists() or not query.strip():
         return []
 
@@ -295,19 +339,12 @@ def search_raw_corpus_paragraphs(
     if exclude_terms:
         excluded.update(t.lower() for t in exclude_terms if t)
 
-    raw_q_tokens = _tokenize_search_terms(query)
-    q_tokens = {
-        tok
-        for tok in raw_q_tokens
-        if len(tok) >= 4
-        and tok not in excluded
-        and not any(tok.startswith(ex) and len(ex) >= 3 for ex in excluded)
-    }
+    q_tokens = search_terms(query, excluded)
     if not q_tokens:
         return []
 
     files = sorted(list(raw_data_dir.glob("*.md")) + list(raw_data_dir.glob("*.txt")))
-    scored: List[Tuple[int, Dict[str, Any]]] = []
+    found: List[Tuple[str, set[str], str, Dict[str, Any]]] = []
     seen_texts: set[str] = set()
 
     for fpath in files:
@@ -318,36 +355,36 @@ def search_raw_corpus_paragraphs(
         target_passages = extract_target_primary_passages(content, target_name=target_name, source_id=fpath.name)
         for p in target_passages:
             block = re.sub(r"^(?:>|[-*]|\d+\.)\s*", "", str(p.get("text") or "")).strip()
-            if len(block) < 25 or is_boilerplate_or_junk(block):
+            if len(block.split()) < 2 or is_boilerplate_or_junk(block, min_length=8):
                 continue
             if block in seen_texts:
                 continue
             seen_texts.add(block)
-            block_tokens = set(_tokenize_search_terms(block))
-            hits = sum(
-                1
-                for tok in q_tokens
-                if tok in block_tokens
-                or (len(tok) >= 5 and any(bt.startswith(tok[:5]) for bt in block_tokens))
-            )
-            if hits > 0:
-                score = round(min(0.85, 0.45 + (0.10 * hits)), 3)
-                scored.append((
-                    hits,
-                    {
-                        "text": block,
-                        "metadata": {
-                            "source_id": fpath.name,
-                            "passage_id": p.get("passage_id", f"{fpath.name}#L1-L1"),
-                            "line_start": int(p.get("line_start", 1)),
-                            "line_end": int(p.get("line_end", 1)),
-                            "speaker": "TARGET_PRIMARY",
-                            "attribution_basis": p.get("attribution_basis", "unmarked_primary_prose"),
-                            "language": p.get("language", "unknown"),
-                        },
-                        "similarity_score": score,
-                    },
-                ))
+            found.append((block, set(_search_words(block)), fpath.name, p))
+
+    vocabulary = set().union(*(words for _, words, _, _ in found)) if found else set()
+    forms = [_matching_words(tok, vocabulary) for tok in q_tokens]
+    scored: List[Tuple[int, Dict[str, Any]]] = []
+    for block, words, file_name, p in found:
+        hits = sum(1 for form in forms if form & words)
+        if not hits or (all_terms and hits < len(forms)):
+            continue
+        scored.append((
+            hits,
+            {
+                "text": block,
+                "metadata": {
+                    "source_id": file_name,
+                    "passage_id": p.get("passage_id", f"{file_name}#L1-L1"),
+                    "line_start": int(p.get("line_start", 1)),
+                    "line_end": int(p.get("line_end", 1)),
+                    "speaker": "TARGET_PRIMARY",
+                    "attribution_basis": p.get("attribution_basis", "unmarked_primary_prose"),
+                    "language": p.get("language", "unknown"),
+                },
+                "similarity_score": round(min(0.85, 0.45 + (0.10 * hits)), 3),
+            },
+        ))
 
     scored.sort(key=lambda item: (item[0], item[1]["similarity_score"]), reverse=True)
     return [item[1] for item in scored[:top_k]]

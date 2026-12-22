@@ -5,22 +5,19 @@ Each twin speaks in turn, written by the AI provider from that person's own quot
 then sums up where they agree and disagree. Without a provider the arena does not run; a failed call stops the
 debate instead of filling in a template.
 
-The older agreement scores (_compute_pairwise_agreement_scores: hand-set axis weights) are no longer shown or
-sent to the model; they are removed in 1.8.
+The older agreement scores with hand-set axis weights were removed in 1.8.
 """
 
 from __future__ import annotations
 
 import json
-import math
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 from who import __version__
 from who.config import ProviderCallError, call_llm, settings
-from who.engine.evaluator import compute_jensen_shannon_divergence
 from who.engine.provider_gate import provider_failed, provider_missing, requires_provider
 from who.learn.feature_extractor import FeatureExtractor
 from who.utils.logger import get_logger
@@ -109,207 +106,6 @@ class SwarmArena:
             logger.info(f"Loaded arena profile for participant: {name}")
 
         return self.participants_data
-
-    def _extract_agent_spin_vector(
-        self,
-        features: Dict[str, Any],
-        statement_text: str = "",
-    ) -> Tuple[Dict[str, float], List[float]]:
-        """
-        Map an agent's cognitive & psychometric state (blended with live round discourse)
-        into a 6-dimensional stance vector s_i in [-1.0, +1.0] (keys keep the legacy '_spin' suffix):
-        1. epistemic_calibration_spin (+1 probabilistic vs -1 dogmatic)
-        2. cooperative_utility_spin (+1 cooperative vs -1 Machiavellian)
-        3. cognitive_openness_spin (+1 open/exploratory vs -1 rigid closure)
-        4. risk_prospect_spin (+1 opportunity-seeking vs -1 loss-aversive)
-        5. moral_foundation_spin (+1 individualizing/fairness vs -1 binding/authority)
-        6. revealed_action_spin (+1 collaborative commitment vs -1 autonomous veto/exit)
-        Also returns a 5D normalized discourse distribution for JSD calculation.
-        """
-        live_feats = self.feature_extractor.extract_features([statement_text]) if statement_text.strip() else {}
-
-        def _blend(base_val: float, live_val: Optional[float], w_live: float = 0.45) -> float:
-            if live_val is None or not statement_text.strip():
-                return base_val
-            return (1.0 - w_live) * base_val + (w_live * live_val)
-
-        # 1. Calibration spin
-        base_cal = float(features.get("epistemic_markers", {}).get("epistemic_calibration_ratio", 1.0))
-        live_cal = float(live_feats.get("epistemic_markers", {}).get("epistemic_calibration_ratio", base_cal)) if live_feats else None
-        cal = _blend(base_cal, live_cal)
-        spin_cal = math.tanh(cal - 0.85)
-
-        # 2. Cooperative vs Machiavellian spin
-        base_mach = float(features.get("machiavellianism_index", {}).get("estimated_score", 0.35))
-        live_mach = float(live_feats.get("machiavellianism_index", {}).get("estimated_score", base_mach)) if live_feats else None
-        mach = _blend(base_mach, live_mach)
-        spin_coop = math.tanh((0.45 - mach) * 2.5)
-
-        # 3. Openness vs Closure spin
-        base_clos = float(features.get("need_for_closure_index", {}).get("estimated_score", 0.45))
-        live_clos = float(live_feats.get("need_for_closure_index", {}).get("estimated_score", base_clos)) if live_feats else None
-        clos = _blend(base_clos, live_clos)
-        spin_open = math.tanh((0.50 - clos) * 2.5)
-
-        # 4. Risk Prospect spin
-        base_loss = float(features.get("loss_aversion_index", {}).get("estimated_score", 1.65))
-        live_loss = float(live_feats.get("loss_aversion_index", {}).get("estimated_score", base_loss)) if live_feats else None
-        loss = _blend(base_loss, live_loss)
-        spin_risk = math.tanh((1.65 - loss) * 1.5)
-
-        # 5. Moral Foundation spin
-        moral_base = features.get("moral_foundations_profile", {})
-        ind_hits = float(moral_base.get("individualizing_hits", 1))
-        bind_hits = float(moral_base.get("binding_hits", 1))
-        if live_feats:
-            m_live = live_feats.get("moral_foundations_profile", {})
-            ind_hits += float(m_live.get("individualizing_hits", 0))
-            bind_hits += float(m_live.get("binding_hits", 0))
-        spin_moral = math.tanh((ind_hits - bind_hits) / max(1.0, ind_hits + bind_hits))
-
-        # 6. Revealed Action spin
-        pref_base = features.get("stated_vs_revealed_preference", {})
-        base_rev = float(pref_base.get("revealed_cooperation_polarity", 0.50))
-        live_rev = float(live_feats.get("stated_vs_revealed_preference", {}).get("revealed_cooperation_polarity", base_rev)) if live_feats else None
-        rev = _blend(base_rev, live_rev)
-        spin_rev = math.tanh((rev - 0.50) * 2.5)
-
-        spin_map = {
-            "epistemic_calibration": round(spin_cal, 4),
-            "cooperative_utility": round(spin_coop, 4),
-            "cognitive_openness": round(spin_open, 4),
-            "risk_prospect": round(spin_risk, 4),
-            "moral_foundation": round(spin_moral, 4),
-            "revealed_action": round(spin_rev, 4),
-        }
-
-        # Positive probability vector for JSD comparison
-        prob_vec = [max(0.05, 0.5 * (s + 1.0)) for s in spin_map.values()]
-        v_sum = sum(prob_vec) or 1.0
-        norm_prob_vec = [p / v_sum for p in prob_vec]
-
-        return spin_map, norm_prob_vec
-
-    def _compute_pairwise_agreement_scores(
-        self,
-        transcript: List[Dict[str, Any]],
-    ) -> Dict[str, Any]:
-        """
-        Score pairwise agreement between debate participants with hand-set heuristic axis weights:
-        - Weighted disagreement score between agents A and B at round t (legacy key '..._hamiltonian_H_AB'):
-          H_AB(t) = - (sum_k J_k * s_{k,t}^{(A)} * s_{k,t}^{(B)}) / sum_k J_k   (J_k = hand-set axis weights)
-        - Mean agreement score (legacy key 'edwards_anderson_overlap_q_AB'):
-          q_AB(t) = (1 / M) * sum_{k=1}^M s_{k,t}^{(A)} * s_{k,t}^{(B)} in [-1, +1]
-        - Tracks the round-by-round change Delta_H and discourse JSD convergence.
-        Verdict labels (e.g. FERROMAGNETIC_CONSENSUS_ATTRACTOR) are legacy names for simple
-        thresholds on H_AB, kept for output compatibility.
-        """
-        coupling_weights = {
-            "epistemic_calibration": 1.15,
-            "cooperative_utility": 1.25,
-            "cognitive_openness": 1.00,
-            "risk_prospect": 1.10,
-            "moral_foundation": 0.95,
-            "revealed_action": 1.25,
-        }
-        weight_sum = sum(coupling_weights.values())
-
-        round_numbers = sorted({t["round"] for t in transcript}) or [1]
-        round_trajectories: List[Dict[str, Any]] = []
-
-        for r_num in round_numbers:
-            round_turns = [t for t in transcript if t["round"] == r_num]
-            agent_spins: Dict[str, Dict[str, float]] = {}
-            agent_probs: Dict[str, List[float]] = {}
-
-            for p_name in self.participant_names:
-                p_info = self.participants_data.get(p_name, {})
-                stmt = next((t["statement"] for t in round_turns if t["speaker"] == p_name), "")
-                s_map, p_vec = self._extract_agent_spin_vector(p_info.get("features", {}), stmt)
-                agent_spins[p_name] = s_map
-                agent_probs[p_name] = p_vec
-
-            # Compute pairwise H_AB, q_AB, and JSD across all participant pairs
-            pair_energies: List[float] = []
-            pair_overlaps: List[float] = []
-            pair_jsds: List[float] = []
-            axis_products: Dict[str, float] = {k: 0.0 for k in coupling_weights}
-            pair_count = 0
-
-            names = list(agent_spins.keys())
-            for i in range(len(names)):
-                for j in range(i + 1, len(names)):
-                    a_name, b_name = names[i], names[j]
-                    s_a, s_b = agent_spins[a_name], agent_spins[b_name]
-                    p_a, p_b = agent_probs[a_name], agent_probs[b_name]
-
-                    h_ab = -sum(coupling_weights[k] * s_a[k] * s_b[k] for k in coupling_weights) / weight_sum
-                    q_ab = sum(s_a[k] * s_b[k] for k in coupling_weights) / len(coupling_weights)
-                    jsd_ab = compute_jensen_shannon_divergence(p_a, p_b)
-
-                    pair_energies.append(h_ab)
-                    pair_overlaps.append(q_ab)
-                    pair_jsds.append(jsd_ab)
-                    for k in coupling_weights:
-                        axis_products[k] += s_a[k] * s_b[k]
-                    pair_count += 1
-
-            denom = max(1, pair_count)
-            mean_h = round(sum(pair_energies) / denom, 4)
-            mean_q = round(sum(pair_overlaps) / denom, 4)
-            mean_jsd = round(sum(pair_jsds) / denom, 4)
-            mean_axis_overlap = {k: round(v / denom, 4) for k, v in axis_products.items()}
-
-            round_trajectories.append({
-                "round": r_num,
-                "interaction_hamiltonian_H_AB": mean_h,
-                "edwards_anderson_overlap_q_AB": mean_q,
-                "inter_agent_discourse_jsd": mean_jsd,
-                "axis_spin_correlations": mean_axis_overlap,
-                "agent_spin_states": agent_spins,
-            })
-
-        initial_state = round_trajectories[0]
-        final_state = round_trajectories[-1]
-        delta_h = round(final_state["interaction_hamiltonian_H_AB"] - initial_state["interaction_hamiltonian_H_AB"], 4)
-        delta_jsd = round(final_state["inter_agent_discourse_jsd"] - initial_state["inter_agent_discourse_jsd"], 4)
-        final_q = final_state["edwards_anderson_overlap_q_AB"]
-        final_jsd = final_state["inter_agent_discourse_jsd"]
-
-        # Partition axes into agreeing (positive product) vs disagreeing (negative product) axes
-        final_axes = final_state["axis_spin_correlations"]
-        aligned_axes = [k for k, v in sorted(final_axes.items(), key=lambda x: x[1], reverse=True) if v >= 0.0]
-        frustrated_axes = [k for k, v in sorted(final_axes.items(), key=lambda x: x[1]) if v < 0.0]
-
-        if final_state["interaction_hamiltonian_H_AB"] <= -0.15:
-            phase_verdict = "FERROMAGNETIC_CONSENSUS_ATTRACTOR"
-        elif final_state["interaction_hamiltonian_H_AB"] >= 0.15:
-            phase_verdict = "ANTIFERROMAGNETIC_SPIN_GLASS_DEADLOCK"  # legacy label: high weighted disagreement
-        else:
-            phase_verdict = "METASTABLE_NEGOTIATION_COEXISTENCE"
-
-        # Derive mathematically calibrated consensus % in [15, 92]
-        raw_consensus = 50.0 * (1.0 + final_q) * (1.0 - 0.35 * final_jsd)
-        calibrated_consensus_pct = int(round(max(15.0, min(92.0, raw_consensus))))
-
-        return {
-            "initial_hamiltonian_H_AB": initial_state["interaction_hamiltonian_H_AB"],
-            "final_hamiltonian_H_AB": final_state["interaction_hamiltonian_H_AB"],
-            "hamiltonian_energy_shift_delta_H": delta_h,
-            "cross_agent_spin_correlation_q_AB": final_q,
-            "edwards_anderson_overlap_q_AB": final_q,
-            "inter_agent_discourse_jsd": final_jsd,
-            "discourse_jsd_shift_delta_jsd": delta_jsd,
-            "ferromagnetic_aligned_axes": aligned_axes,
-            "antiferromagnetic_frustrated_axes": frustrated_axes,
-            "phase_equilibrium_verdict": phase_verdict,
-            "calibrated_consensus_score_pct": calibrated_consensus_pct,
-            "calibrated_divergence_pct": 100 - calibrated_consensus_pct,
-            "round_trajectories": round_trajectories,
-        }
-
-    # Backward-compatible alias for the previous method name.
-    _compute_coupled_ising_arena_physics = _compute_pairwise_agreement_scores
 
     def run_debate(self) -> Dict[str, Any]:
         """Run the rounds and the summary. Status REQUIRES_LLM_PROVIDER or PROVIDER_FAILED when nothing could be written."""

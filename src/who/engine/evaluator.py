@@ -8,17 +8,8 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, List, Optional
 
-from who.engine.evaluation.action_labels import ActionLabelEvaluationMixin
-from who.engine.evaluation.backtest import TemporalBacktestMixin
+from who.engine.evaluation.documents import CorpusDocumentsMixin
 from who.engine.evaluation.fidelity import StylometricFidelityMixin
-from who.engine.evaluation.metrics import (
-    _kl_divergence,  # noqa: F401  (re-export)
-    compute_jensen_shannon_divergence,  # noqa: F401  (re-export)
-    compute_murphy_brier_decomposition,  # noqa: F401  (re-export)
-    compute_split_conformal_prediction_set,  # noqa: F401  (re-export)
-    validate_conformal_alpha,  # noqa: F401  (re-export)
-)
-from who.engine.evaluation.parameter_recovery import ParameterRecoveryMixin
 from who.engine.quote_verifier import verify_quote_across_corpus
 from who.learn.feature_extractor import MIN_WORDS_RECOMMENDED
 from who.learn.indicators import own_word_count
@@ -30,10 +21,8 @@ logger = get_logger("who.engine.evaluator")
 _INDEX_PROBLEMS = ("MISSING_INDEX", "INVALID_INDEX_RECORDS", "INDEX_INCOMPATIBLE", "EMPTY_INDEX", "SPEAKER_LEAK_DETECTED", "DEGRADED_RETRIEVAL")
 
 
-class ProfileEvaluator(TemporalBacktestMixin, ParameterRecoveryMixin, ActionLabelEvaluationMixin, StylometricFidelityMixin):
-    """
-    Checks a profile's data. The mixins keep older analyses that no command presents as a measurement.
-    """
+class ProfileEvaluator(CorpusDocumentsMixin, StylometricFidelityMixin):
+    """Checks a profile's data, and checks chat replies against the person's own texts (the chat gate)."""
 
     def __init__(self, target_name: str, target_dirs: Any):
         self.target_name = target_name

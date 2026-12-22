@@ -82,13 +82,12 @@ Checks a claim against the person's own texts and returns the passages for and a
 Writes a message to the person from their own passages, lists why they might turn it down, and improves it. Needs an AI provider (`REQUIRES_LLM_PROVIDER` without one, `PROVIDER_FAILED` on a failed call).
 
 #### `analyze_drift(new_texts=None, new_documents=None) -> Dict[str, Any]`
-Measures longitudinal psycholinguistic drift relative to the target's baseline corpus.
-
-#### `backtest(holdout_ratio: float = 0.25) -> Dict[str, Any]`
-Splits the texts by date and checks whether the later ones repeat the earlier topics. Kept for compatibility; no command shows its numbers, and it does not measure how accurately the twin answers.
+Compares new texts with the profile's texts: changes in word use, hedging and absolute statements, and in the main ideas. The changes describe the texts, not the person.
 
 #### `verify_response(candidate_text: str) -> Dict[str, Any]`
-Compares the word use of a candidate response with the person's texts and checks it against the boundary rules. Kept for compatibility; no command shows its numbers.
+Checks a candidate reply the way chat does before it answers: the passages of the person's own texts that support or contradict it, personal claims no passage backs (`epistemic_claim_support`), and the boundary rules. `referee_gate_passed` says whether chat would accept the reply. Since 1.8 the internal style-distance numbers (`stylometric_jsd`, `stylometric_fidelity_score`) are not returned; `stylometric_alignment` holds only `style_gate_passed`.
+
+`backtest()` was removed in 1.8: it did not measure how accurately the twin answers.
 
 #### `get_profile() -> Dict[str, Any]`
 Returns the profile: `status` (`READY`, `THIN` when built from fewer than 100 words of the person's own text, `PARTIAL_NO_VAULT`, `RAW_ONLY`, `CORRUPT_ARTIFACT`, `NOT_FOUND` or `EMPTY`), `own_words`, `cognitive_style` (`None` unless the texts have at least 100 words and enough hedging or certain words), the stored counts, character lore and decision boundaries. Percentages, threshold labels and guessed intervals are left out. A `THIN` profile can be used.

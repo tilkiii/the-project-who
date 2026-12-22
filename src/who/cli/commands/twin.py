@@ -7,6 +7,7 @@ from __future__ import annotations
 from typing import Optional
 
 import typer
+from rich.markup import escape
 from rich.panel import Panel
 from rich.prompt import Prompt
 from rich.table import Table
@@ -354,6 +355,19 @@ def compose(
     console.print(f"[dim]{used} passage(s) of {target}'s own texts were given to the model.[/dim]\n")
 
 
+def _show_sources(diagnostics: dict, target: str) -> None:
+    """The sentences of the person that share the most words with the reply, each with the file it comes from."""
+    if not diagnostics.get("referee_gate_passed"):
+        return
+    close = [e for e in diagnostics.get("evidence_ledger") or [] if e.get("match_weight", 0.0) >= 0.5]
+    if not close:
+        console.print(f"[dim]No sentence in {escape(target)}'s texts is close to this reply.[/dim]")
+        return
+    console.print(f"[dim]Closest sentences in {escape(target)}'s texts:[/dim]")
+    for entry in close:
+        console.print(f"[dim]  \"{escape(entry['quote_snippet'])}\" ({escape(entry['source_id'])})[/dim]")
+
+
 def chat(
     target: str = typer.Option(..., "--target", "-t", help="Target individual name"),
     mode: str = typer.Option("autodetect", "--mode", "-m", help="Tone mode: autodetect, formal, informal"),
@@ -380,10 +394,10 @@ def chat(
                 break
 
             response = twin.respond(user_input)
-            diag = twin.last_turn_diagnostics
-            used = len((diag or {}).get("evidence_ledger") or [])
-            subtitle = f"[dim]{used} quote{'s' if used != 1 else ''} from {target}'s texts used[/dim]" if used else None
-            console.print(Panel(response, title=f"[bold cyan]{target}[/bold cyan]", subtitle=subtitle, border_style="cyan"))
+            console.print(Panel(escape(response), title=f"[bold cyan]{escape(target)}[/bold cyan]", border_style="cyan"))
+            diagnostics = twin.last_turn_diagnostics or {}
+            if not diagnostics.get("is_pure_social_turn"):
+                _show_sources(diagnostics, target)
             console.print()
         except (KeyboardInterrupt, EOFError):
             console.print("\n[dim]Session interrupted. Exiting.[/dim]")

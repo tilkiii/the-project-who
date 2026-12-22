@@ -30,7 +30,6 @@ from who.config import ProfileSlugCollisionError, settings
 from who.engine.evaluator import ProfileEvaluator
 from who.engine.explainability_engine import ExplainabilityEngine
 from who.engine.oracle import Oracle
-from who.engine.simulator import Simulator
 from who.harvest.dialogue_harvester import DialogueHarvester
 from who.harvest.document_ingestor import DocumentIngestor
 from who.harvest.social_context_ingestor import SocialContextIngestor, load_cultural_signals
@@ -469,8 +468,8 @@ def test_p2_01_and_p2_02_spotify_150_tracks_and_empty_vision_json(tmp_path: Path
     assert vis_res["status"] == "VISION_UNAVAILABLE"
 
 
-def test_beta_binomial_invariance_and_simulator_floor():
-    """Unrelated neutral filler words must not narrow 95% CI, and unbacked Simulator confidence can drop < 0.50."""
+def test_beta_binomial_invariance():
+    """Unrelated neutral filler words must not narrow 95% CI."""
     ci_small = FeatureExtractor._compute_bayesian_credible_interval(4, 4, total_words=100)
     ci_large = FeatureExtractor._compute_bayesian_credible_interval(4, 4, total_words=10000)
     assert ci_small == ci_large
@@ -485,13 +484,3 @@ def test_beta_binomial_invariance_and_simulator_floor():
     f_padded = fe.extract_features([f"{base_corpus} {filler}"])
     assert f_short["loss_aversion_index"]["credible_interval_95"] == f_padded["loss_aversion_index"]["credible_interval_95"]
     assert f_short["loss_aversion_index"]["evidence_density_tier"] == f_padded["loss_aversion_index"]["evidence_density_tier"]
-
-    # Unbacked Simulator target (no features, no mindset, no holdout backtest) reports < 0.50
-    empty_dirs = settings.get_target_dirs("UnbackedSimTarget")
-    sim_conf, _ = Simulator("UnbackedSimTarget", empty_dirs)._compute_calibrated_confidence(
-        evaluator=ProfileEvaluator("UnbackedSimTarget", empty_dirs),
-        features_data={},
-        stylometric_fidelity=0.40,
-        has_mindset=False,
-    )
-    assert sim_conf < 0.50

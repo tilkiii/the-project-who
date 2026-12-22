@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from who.learn.key_terms import content_tokens, text_language
 from who.utils.logger import get_logger
 
 logger = get_logger("who.learn.topics")
@@ -134,46 +135,46 @@ class TopicMapper:
         return False
 
     def _fallback_topic_modeling(self, texts: List[str], nr_topics: int = 5) -> Dict[str, Any]:
-        """Unicode-aware log-TF-IDF co-occurrence clustering fallback (English + Turkish)."""
-        stopwords = {
-            "the", "a", "an", "and", "or", "but", "in", "on", "at", "to", "for", "of", "with",
-            "is", "was", "are", "were", "be", "been", "being", "have", "has", "had", "do", "does",
-            "did", "that", "this", "these", "those", "it", "its", "as", "by", "from", "about",
-            "can", "could", "will", "would", "should", "not", "their", "they", "we", "you", "i",
-            "also", "only", "more", "most", "some", "such", "than", "then", "when", "what", "which",
-            "into", "before", "after", "while", "first", "second", "third", "over", "under",
-            "ile", "veya", "ama", "fakat", "ancak", "çünkü", "için", "olarak", "daha", "gibi",
-            "kadar", "bence", "peki", "olan", "ilgili", "üzerinde", "hakkında", "sonra", "önce",
-            "böyle", "şekilde", "birlikte", "büyük", "küçük", "yeni", "tüm", "her", "bazı", "eğer",
-            "yani", "belki", "hatta", "diğer", "bunun", "şunun", "olmayan", "gerekir", "yapmak",
-            "tamam", "evet", "hayır", "hayir", "şimdi", "simdi", "bana", "seni", "sana", "falan",
-            "işte", "iste", "zaten", "oldu", "olur", "olsun", "biri", "biraz", "nasıl", "nasil",
-            "diarized", "dialogue", "whatsapp", "telegram", "zoom", "teams", "file", "name",
-            "source", "type", "document", "html", "http", "https", "target", "primary",
-            "interlocutor", "context", "redacted", "email_thread", "speaker", "turns",
+        """
+        Topics without BERTopic: the content words with the highest log-TF x IDF, each with the words that occur
+        with it in the same sentences. Turkish words are grouped by stem ("arılar", "arılarımı" -> "arı"), and
+        function words, numbers, days and verbs are left out. No text gives no topic: nothing is made up.
+        """
+        noise = {
+            "diarized", "dialogue", "whatsapp", "telegram", "zoom", "teams", "file", "name", "source", "type",
+            "document", "html", "http", "https", "target", "primary", "interlocutor", "context", "redacted",
+            "email_thread", "speaker", "turns",
         }
-
-        # Tokenize per document using full Unicode word letters (preserves şeffaflık, ölçülebilir, kırılganlık)
-        doc_tokens = []
+        lang = text_language("\n".join(texts))
+        doc_tokens: List[List[str]] = []
+        sentence_tokens: List[set[str]] = []
+        surfaces: Dict[str, Counter[str]] = {}
         term_doc_count: Dict[str, int] = {}
         tf_total: Counter[str] = Counter()
         for text in texts:
-            cleaned = self._clean_text_for_topics(text).replace("İ", "i").lower()
-            raw_words = re.findall(r"\b[^\W\d_]{4,}\b", cleaned, re.UNICODE)
-            toks = [
-                w for w in raw_words
-                if w not in stopwords
-                and not w.startswith("doc_")
-                and not self._is_keysmash_noise(w)
-                and len(w) >= 4
-            ]
+            cleaned = self._clean_text_for_topics(text)
+            toks: List[str] = []
+            for sentence in re.split(r"(?<=[.!?])\s+|\n+", cleaned):
+                start = len(toks)
+                for key, surface in content_tokens(sentence, lang):
+                    low = surface.lower()
+                    if not key or len(low) < 4 or low in noise or low.startswith("doc_") or self._is_keysmash_noise(low):
+                        continue
+                    toks.append(key)
+                    surfaces.setdefault(key, Counter())[low] += 1
+                if len(toks) > start:
+                    sentence_tokens.append(set(toks[start:]))
             doc_tokens.append(toks)
             tf_total.update(toks)
             for t in set(toks):
                 term_doc_count[t] = term_doc_count.get(t, 0) + 1
 
+        def shown(key: str) -> str:
+            forms = surfaces[key]
+            return sorted(forms, key=lambda f: (len(f), -forms[f], f))[0]
+
         num_docs = len(texts)
-        # Compute smooth log-TF * smoothed-IDF so term frequency ranks domain concepts above sparse alphabetical coincidences
+        # Log-TF x smoothed IDF, so that frequent topic words rank above words that happen to occur once.
         top_terms = []
         for term, df in term_doc_count.items():
             if df >= max(1, int(num_docs * 0.15)) and df <= max(1, int(num_docs * 0.85) + 1):
@@ -182,29 +183,30 @@ class TopicMapper:
                 score = (1.0 + math.log(max(1, tf_val))) * idf
                 top_terms.append((term, score, tf_val))
         if not top_terms:
-            top_terms = [(term, float(tf_total[term]), tf_total[term]) for term, df in term_doc_count.items()]
+            top_terms = [(term, float(tf_total[term]), tf_total[term]) for term in term_doc_count]
         top_terms.sort(key=lambda x: (-x[1], -x[2], x[0]))
 
-        selected_seeds = [t[0] for t in top_terms[:nr_topics]]
-        if not selected_seeds:
-            selected_seeds = ["analysis", "strategy", "governance", "systems", "research"]
-
-        topics = []
-        for idx, seed in enumerate(selected_seeds[:nr_topics]):
-            # Find words co-occurring with seed
+        topics: List[Dict[str, Any]] = []
+        named: set[str] = set()
+        for seed, _score, _tf in top_terms:
+            if len(topics) >= nr_topics:
+                break
+            if seed in named:  # already a keyword of an earlier topic: the same topic again
+                continue
             cooccur: Counter[str] = Counter()
-            doc_matches = 0
-            for toks in doc_tokens:
-                if seed in toks:
-                    doc_matches += 1
-                    cooccur.update(toks)
+            doc_matches = sum(1 for toks in doc_tokens if seed in toks)
+            for sent in sentence_tokens:
+                if seed in sent:
+                    cooccur.update(sent)
             cooccur.pop(seed, None)
-            top_co = [w for w, _ in cooccur.most_common(6)]
+            neighbours = [w for w, _ in sorted(cooccur.items(), key=lambda x: (-x[1], -tf_total[x[0]], x[0]))[:6]]
+            named.update([seed] + neighbours)
+            keywords = [shown(seed)] + [shown(w) for w in neighbours]
             topics.append({
-                "topic_id": idx,
-                "name": f"{seed.capitalize()} & Related Dynamics",
+                "topic_id": len(topics),
+                "name": ", ".join(keywords[:3]),
                 "count": doc_matches or 1,
-                "keywords": [seed] + top_co,
+                "keywords": keywords,
             })
 
         return {"topics": topics}

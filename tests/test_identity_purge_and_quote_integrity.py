@@ -28,7 +28,6 @@ from who.engine.evaluator import ProfileEvaluator
 from who.engine.explainability_engine import ExplainabilityEngine
 from who.engine.oracle import Oracle
 from who.engine.psych_insights import PsychInsights
-from who.engine.simulator import Simulator
 from who.harvest.social_context_ingestor import SocialContextIngestor, load_cultural_signals
 from who.vault.graph_store import GraphStore
 from who.vault.mindset_profiler import MindsetProfiler
@@ -255,8 +254,8 @@ def test_p1_06_neo4j_queries_strictly_scope_by_target_owner():
         assert p["owner"] == "Neo4jScopedTarget"
 
 
-def test_p2_02_p3_01_and_bilimsel_karne_cli_na_backtest_conformal():
-    """Verify CLI prints N/A for None hallucination rate, dead helper gone, backtest target-only, and Simulator honest label."""
+def test_p2_02_p3_01_cli_na_and_dead_helper():
+    """Verify CLI prints N/A for None hallucination rate and the dead helper is gone."""
     import who.config as cfg
 
     # P3-01: unused helper removed
@@ -268,28 +267,3 @@ def test_p2_02_p3_01_and_bilimsel_karne_cli_na_backtest_conformal():
     res_cli = runner.invoke(app, ["evaluate-profile", "--target", "CLINaTarget"])
     assert res_cli.exit_code == 0
     assert "none stored" in res_cli.output and "%" not in res_cli.output
-
-    # Bilimsel Karne 1: run_temporal_backtest strips [INTERLOCUTOR_CONTEXT] segments
-    bt_dirs = settings.get_target_dirs("BacktestCleanTarget")
-    (bt_dirs.raw_data_dir / "chat1.md").write_text(
-        "[10:00] [INTERLOCUTOR_CONTEXT]: Positive cheerful happy agreement sentence one.\n"
-        "[10:01] [INTERLOCUTOR_CONTEXT]: Another amazing wonderful cheerful happy agreement sentence two.\n",
-        encoding="utf-8",
-    )
-    (bt_dirs.raw_data_dir / "chat2.md").write_text(
-        "[10:02] [INTERLOCUTOR_CONTEXT]: More wonderful awesome interlocutor agreement sentence three.\n"
-        "[10:03] [INTERLOCUTOR_CONTEXT]: Final cheerful interlocutor agreement sentence four.\n",
-        encoding="utf-8",
-    )
-    bt = ProfileEvaluator("BacktestCleanTarget", bt_dirs).run_temporal_backtest()
-    assert bt["is_prior_fallback"] is True
-
-    # Bilimsel Karne 2: Simulator conformal_prediction_set_90 honestly declares uncalibrated model cumulative mass
-    sim_dirs = settings.get_target_dirs("SimLabelTarget")
-    # 1.7.0: the sweep no longer runs behind a command; its internal label is still checked until 1.8.
-    sim_res = Simulator("SimLabelTarget", sim_dirs)._heuristic_sweep(
-        "Proposal to sign open verification charter", iterations=5, random_seed=7
-    )
-    cps = sim_res["conformal_prediction_set_90"]
-    assert cps["calibration_method"] == "model_cumulative_probability_mass_uncalibrated"
-    assert cps["empirical_coverage_guaranteed"] is False

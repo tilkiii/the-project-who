@@ -244,8 +244,8 @@ def test_p0_3_pre_generation_gate_and_lexical_hash_embedding():
     assert abs(_cos_sim(v_tr_a, v_unrel)) < 0.20
 
 
-def test_p1_1_caps_unobserved_backtest_invariant_jsd_split_and_dissonance(tmp_path: Path):
-    """Unobserved CAPS stays null; untimestamped holdout is filename-invariant; JSD vs epistemic support separate; co-occurrence != contradiction."""
+def test_p1_1_caps_unobserved_jsd_split_and_dissonance(tmp_path: Path):
+    """Unobserved CAPS stays null; JSD vs epistemic support separate; co-occurrence != contradiction."""
     # 1. CAPS without crisis context
     fe = FeatureExtractor(output_dir=None)
     feats = fe.extract_features([
@@ -257,29 +257,6 @@ def test_p1_1_caps_unobserved_backtest_invariant_jsd_split_and_dissonance(tmp_pa
     assert crisis_ctx["dominant_posture"] is None
     assert crisis_ctx["if_then_signature"] is None
     assert not any(sig["if_context"] == "HIGH_STAKES_CRISIS" for sig in feats["caps_contextual_matrix"]["if_then_signatures"])
-
-    # 2. Untimestamped backtest filename invariance
-    dirs_a = settings.get_target_dirs("RenameInvariantA")
-    (dirs_a.raw_data_dir / "a.md").write_text(
-        "We collaborate through transparent consensus and empirical auditing.", encoding="utf-8"
-    )
-    (dirs_a.raw_data_dir / "b.md").write_text(
-        "However, unilateral control must never override verifiable peer evidence.", encoding="utf-8"
-    )
-    bt_a = ProfileEvaluator("RenameInvariantA", dirs_a).run_temporal_backtest()
-
-    dirs_b = settings.get_target_dirs("RenameInvariantB")
-    (dirs_b.raw_data_dir / "z_renamed.md").write_text(
-        "We collaborate through transparent consensus and empirical auditing.", encoding="utf-8"
-    )
-    (dirs_b.raw_data_dir / "a_renamed.md").write_text(
-        "However, unilateral control must never override verifiable peer evidence.", encoding="utf-8"
-    )
-    bt_b = ProfileEvaluator("RenameInvariantB", dirs_b).run_temporal_backtest()
-
-    assert bt_a["temporal_verified"] is False
-    assert bt_a["split_method"] == "unindexed_document_lexical_holdout"
-    assert bt_a["brier_score"] == bt_b["brier_score"]
 
     # 3. JSD vs Epistemic alignment separation
     st_dirs = settings.get_target_dirs("JsdVsSupportTarget")

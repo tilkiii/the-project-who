@@ -125,15 +125,16 @@ def test_cognitive_twin_analyze_drift(populated_target):
     assert "epistemic_calibration" in drift["metrics_delta"]
 
 
-def test_cognitive_twin_ask_backtest_and_verify(populated_target):
+def test_cognitive_twin_ask_and_verify(populated_target):
     twin = CognitiveTwin(populated_target)
     ans = twin.ask("What is your stance on empirical observation?")
     assert "answer" in ans
     assert "confidence_score" in ans
 
-    bt = twin.backtest(holdout_ratio=0.25)
-    assert "brier_score" in bt
-
+    # 1.8: the Brier backtest was removed, and verify_response no longer returns the style-distance numbers.
+    assert not hasattr(twin, "backtest")
     ver = twin.verify_response("Empirical observation is paramount for probabilistic reasoning.")
-    assert "stylometric_jsd" in ver
-    assert "stylometric_fidelity_score" in ver
+    assert "referee_gate_passed" in ver
+    assert "stylometric_jsd" not in ver
+    assert "stylometric_fidelity_score" not in ver
+    assert set(ver["stylometric_alignment"]) == {"style_gate_passed"}

@@ -27,7 +27,6 @@ from who.engine.evaluator import ProfileEvaluator
 from who.engine.explainability_engine import ExplainabilityEngine
 from who.engine.oracle import Oracle
 from who.engine.quote_verifier import verify_quote_in_document
-from who.engine.simulator import Simulator
 from who.engine.twin_chat import TwinChat
 from who.harvest.dialogue_harvester import DialogueHarvester
 from who.learn.autonomous_researcher import AutonomousAcademicResearcher
@@ -414,11 +413,3 @@ def test_topic_rank_graph_noise_oracle_name_guard_and_stratified_quotes(tmp_path
     assert ev["evaluation_verdict"] != "RESEARCH_GRADE"
     assert ev["capability_verdicts"]["index_and_retrieval"]["non_target_speaker_leaks"] == 0
     assert ev["metrics"]["citation_validity"]["verified_in_corpus"] == ev["metrics"]["citation_validity"]["quotes_checked"]
-
-    # 1.7.0: the context/branch model only runs inside the retained heuristic path (no command uses it offline).
-    sim_res = Simulator(e2e_target, e2e_dirs)._heuristic_simulate_scenario(
-        "Hafta sonu arkadaşlarla buluşma planı son dakikada değişirse ne yapar?"
-    )
-    assert sim_res["caps_situational_context"]["active_context"] == "INTERPERSONAL_DIALOGUE"
-    op_move = sim_res["dual_layer_prediction"]["revealed_strategic_action"]["operational_move"].lower()
-    assert "sign-off" not in op_move and "veto" not in op_move

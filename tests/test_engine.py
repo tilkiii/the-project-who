@@ -12,11 +12,12 @@ import pytest
 
 from who.config import settings
 from who.engine.composer import Composer
-from who.engine.evaluator import ProfileEvaluator, compute_jensen_shannon_divergence
+from who.engine.evaluation.metrics import compute_jensen_shannon_divergence
+from who.engine.evaluator import ProfileEvaluator
 from who.engine.explainability_engine import ExplainabilityEngine
 from who.engine.oracle import Oracle
 from who.engine.psych_insights import PsychInsights
-from who.engine.simulator import Simulator, compute_boltzmann_gibbs_distribution
+from who.engine.simulator import Simulator
 from who.engine.twin_chat import TwinChat
 
 
@@ -48,44 +49,11 @@ def test_oracle(target_dirs):
     assert res["provider_invoked"] is False
 
 
-def test_boltzmann_gibbs_statistical_mechanics():
-    utilities = {
-        "REJECT_AND_COUNTER": 0.75,
-        "STRATEGIC_CONCESSION": 0.30,
-        "SUBGAME_EQUILIBRIUM_ACCEPT": 0.45,
-        "DEADLOCK_WALKAWAY": 0.15,
-    }
-    low_beta = compute_boltzmann_gibbs_distribution(utilities, beta=0.8)
-    high_beta = compute_boltzmann_gibbs_distribution(utilities, beta=8.0)
-
-    assert sum(low_beta["probabilities"].values()) == pytest.approx(1.0, abs=0.005)
-    assert sum(high_beta["probabilities"].values()) == pytest.approx(1.0, abs=0.005)
-    # Higher inverse temperature beta (lower cognitive temperature T) concentrates probability on the optimal utility branch
-    assert high_beta["probabilities"]["REJECT_AND_COUNTER"] > low_beta["probabilities"]["REJECT_AND_COUNTER"]
-    # And lowers Shannon decision entropy S
-    assert high_beta["shannon_entropy_S"] < low_beta["shannon_entropy_S"]
-    assert "specific_heat_capacity_C" in low_beta
-    assert low_beta["specific_heat_capacity_C"] > 0.0
-
-
 def test_simulator(target_dirs):
+    """Offline, simulate produces nothing (the hand-weighted model was removed in 1.8)."""
     sim = Simulator("Alice", target_dirs)
-    # 1.7.0: offline, simulate produces nothing; the heuristic path stays (unused) until 1.8.
     assert sim.simulate_scenario("x")["status"] == "REQUIRES_LLM_PROVIDER"
-    res = sim._heuristic_simulate_scenario("Proposing a closed-source proprietary governance council during an urgent crisis")
-
-    assert "simulation_analysis" in res
-    assert "confidence_score" in res
-    assert "caps_situational_context" in res
-    assert res["caps_situational_context"]["active_context"] == "HIGH_STAKES_CRISIS"
-    assert "dual_layer_prediction" in res
-    assert "stated_public_reaction" in res["dual_layer_prediction"]
-    assert "revealed_strategic_action" in res["dual_layer_prediction"]
-    assert "statistical_mechanics" in res
-    assert "inverse_temperature_beta" in res["statistical_mechanics"]
-    assert "calibration_metrics" in res
-    assert "brier_score" in res["calibration_metrics"]
-    assert "epistemic_qualification" in res
+    assert not hasattr(sim, "_heuristic_simulate_scenario")
 
 
 def test_composer(target_dirs):
@@ -115,7 +83,7 @@ def test_explainability_engine(target_dirs):
     assert "required_phrasing" in res
 
 
-def test_profile_evaluator_and_temporal_backtest(target_dirs):
+def test_profile_evaluator(target_dirs):
     evaluator = ProfileEvaluator("Alice", target_dirs)
     res = evaluator.evaluate_profile()
 
@@ -127,23 +95,9 @@ def test_profile_evaluator_and_temporal_backtest(target_dirs):
     assert "hallucination_rate" not in res["metrics"]
     assert res["own_text"]["words"] > 0
     assert res["evaluation_verdict"] == "MISSING_INDEX"  # no build-vault here; index problems come first
-
-    bt = evaluator.run_temporal_backtest(holdout_ratio=0.25)
-    assert "brier_score" in bt
-    assert 0.0 <= bt["brier_score"] <= 1.0
-    assert "brier_ci_95" in bt
-    assert len(bt["brier_ci_95"]) == 2
-    assert "brier_skill_score_bss" in bt
-    assert "bss_ci_95" in bt
-    assert "log_loss_score" in bt
-    assert "log_loss_skill_score_llss" in bt
-    assert "empirical_confidence_score" in bt
-    assert bt["empirical_confidence_score"] == pytest.approx(max(0.50, min(0.98, 1.0 - bt["brier_score"])), abs=0.01)
-
-    rec = ProfileEvaluator.run_synthetic_parameter_recovery(n_samples=200, random_seed=42)
-    assert rec["is_identifiable"] is True
-    assert rec["recovery_rmse"] < 0.35
-    assert rec["sloppiness_condition_number_kappa"] < 100.0
+    # 1.8: the Brier backtest and parameter recovery were removed.
+    assert not hasattr(evaluator, "run_temporal_backtest")
+    assert not hasattr(evaluator, "run_synthetic_parameter_recovery")
 
 
 def test_stylometric_jsd_and_referee_gate(target_dirs):
@@ -226,26 +180,4 @@ def test_twin_chat_dynamic_character_voice(target_dirs):
 def test_simulator_monte_carlo(target_dirs):
     sim = Simulator("Alice", target_dirs)
     assert sim.simulate_monte_carlo("x", iterations=3)["status"] == "REQUIRES_LLM_PROVIDER"
-    res = sim._heuristic_sweep("Counterparty demands unilateral board veto under 48h deadline", iterations=15, random_seed=42)
-
-    assert "dominant_branch" in res
-    assert "branch_probabilities" in res
-    assert "boltzmann_branch_probabilities" in res
-    assert len(res["branch_probabilities"]) == 4
-    assert sum(res["branch_probabilities"].values()) == pytest.approx(1.0, abs=0.01)
-    assert sum(res["boltzmann_branch_probabilities"].values()) == pytest.approx(1.0, abs=0.01)
-    assert "statistical_mechanics" in res
-    assert "shannon_decision_entropy_S" in res["statistical_mechanics"]
-    assert "helmholtz_free_energy_F" in res["statistical_mechanics"]
-    assert "expected_nash_payoff" in res
-    assert "critical_sensitivity" in res
-    assert "caps_situational_context" in res
-    assert "dual_layer_prediction" in res
-    assert "calibration_metrics" in res
-    assert "strategic_synthesis" in res
-    assert res["dominant_branch"] in [
-        "REJECT_AND_COUNTER",
-        "STRATEGIC_CONCESSION",
-        "SUBGAME_EQUILIBRIUM_ACCEPT",
-        "DEADLOCK_WALKAWAY",
-    ]
+    assert not hasattr(sim, "_heuristic_sweep")

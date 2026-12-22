@@ -251,7 +251,7 @@ class StylometricFidelityMixin:
             for source_id, content in cleaned_docs:
                 for line in re.split(r"\n|(?<=[.!?])\s+", content):
                     line_clean = line.strip()
-                    if len(line_clean) < 20 or line_clean.startswith("#"):
+                    if len(line_clean) < 8 or line_clean.startswith("#"):
                         continue
                     if line_clean[:220] in contradicted_snippets:
                         continue

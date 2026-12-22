@@ -26,7 +26,9 @@ from who.engine.stance import (
 )
 from who.engine.stance import agrees as stance_agrees
 from who.engine.stance import contradicts as stance_contradicts
+from who.engine.statement_match import about_something_else, lacks_a_detail, match_statement
 from who.utils.provenance import detect_passage_language, has_english_function_word, is_turkish_message
+from who.utils.word_forms import turkish_participle
 
 SUPPORTED = "SUPPORTED"
 PARTIALLY_SUPPORTED = "PARTIALLY_SUPPORTED"
@@ -73,6 +75,7 @@ _CONDITION_WORDS = {
     "olmadan", "olmaksızın", "olmaksizin", "önce", "once", "sonra",
 }
 _TOKEN_RE = re.compile(r"[^\W_]+(?:'[^\W_]+)?|,", re.UNICODE)
+_RELATIVE = {"who", "which", "whose"}
 _FIRST_PERSON = {"i", "we", "my", "our", "ben", "biz", "he", "she", "they", "o", "onlar", "subject", "person", "target"}
 _AUX = {
     "do", "does", "did", "will", "would", "can", "could", "should", "must", "may", "might", "have", "has", "had",
@@ -224,7 +227,7 @@ def _predicate(toks: Sequence[str], i: int) -> Tuple[int, int, bool]:
         return (-1 if _TR_NEG_RE.search(nxt) else 1), 2, True
     if tok in {"object", "objects", "objected"} and nxt == "to":
         return -1, 2, False
-    if tok in {"karşı", "karsi"} and re.match(r"^(?:ç[ıi]k|cik|dur)\w*$", nxt):
+    if tok in {"karşı", "karsi"} and re.match(r"^(?:ç[ıi]k|cik|dur)\w*$", nxt) and not turkish_participle(nxt):
         return (1 if _TR_NEG_RE.search(nxt) else -1), 2, True
     if _TR_AGAINST_RE.match(tok):
         return (1 if _TR_NEG_RE.search(tok) else -1), 1, True
@@ -240,7 +243,9 @@ def extract_stances(sentence: str, ignore_terms: Iterable[str] = ()) -> List[Sta
     for clause in _HARD_BREAK_RE.split(normalize_text(sentence)):
         toks = _TOKEN_RE.findall(clause)
         preds: List[Tuple[int, int, int, bool]] = []
-        for i in range(len(toks)):
+        relative = next((i for i, t in enumerate(toks) if i and t in _RELATIVE), len(toks))
+        for i in range(relative):
+            # "teachers who oppose the reform": what follows is about them, not about the speaker.
             pol, width, is_tr = _predicate(toks, i)
             if not pol:
                 continue
@@ -249,7 +254,7 @@ def extract_stances(sentence: str, ignore_terms: Iterable[str] = ()) -> List[Sta
             preds.append((i, pol, width, is_tr))
         prev_end = 0
         for n, (i, pol, width, is_tr) in enumerate(preds):
-            next_start = preds[n + 1][0] if n + 1 < len(preds) else len(toks)
+            next_start = preds[n + 1][0] if n + 1 < len(preds) else relative
             before = toks[prev_end:i]
             passive = not is_tr and bool(_EN_PARTICIPLE_RE.search(toks[i])) and any(t in _BE for t in before[-3:])
             if not is_tr and any(t in NEGATION_TOKENS for t in before[-3:]):
@@ -453,6 +458,12 @@ def claim_language(text: str) -> Optional[str]:
     return None
 
 
+def statement_language(claim: str, sentence: str) -> str:
+    """The language of a claim and a sentence read together: "Eats fish" alone shows none, "I do not eat fish" does."""
+    found = claim_language(sentence) or claim_language(claim)
+    return found or ("en" if re.search(r"\b(?:i|we|my|our)\b", normalize_text(sentence)) else "tr")
+
+
 def _language(text: str) -> str:
     return claim_language(text) or "mixed"
 
@@ -460,8 +471,13 @@ def _language(text: str) -> str:
 _FREE_OF_RE = re.compile(r"\b([^\W_]+)-free\b|\bfree of\b", re.IGNORECASE)
 
 
+# "I can't read without my glasses" says that they are needed.
+_CANNOT_WITHOUT_RE = re.compile(r"\b(?:can't|cannot|can not|couldn't|never|don't|do not)\b[^.;,]*\bwithout\b")
+
+
 def _spell_out_negation(text: str) -> str:
     """ "camera-free decks" and "free of cameras" deny cameras, like "decks without cameras"."""
+    text = re.sub(r"\bnot only\b", "", text, flags=re.IGNORECASE)  # "I do not only write poems": I do write them
     return _FREE_OF_RE.sub(lambda m: f"without {m.group(1)}" if m.group(1) else "without", text)
 
 
@@ -472,6 +488,19 @@ def compare(
     min_ratio: float = 0.34,
 ) -> str:
     """Compare one atomic claim with one passage sentence: aligned, contradicting, topical or unrelated."""
+    language = statement_language(claim, sentence)
+    stated = match_statement(claim, sentence, language, ignore_terms)
+    if stated:
+        return stated
+    result = _compare_loosely(claim, sentence, ignore_terms, min_ratio=min_ratio)
+    if result == "contradicting":
+        needed = _CANNOT_WITHOUT_RE.search(normalize_text(sentence)) and "without" not in normalize_text(claim)
+        if needed or (not extract_stances(claim, ignore_terms) and about_something_else(claim, sentence, language, ignore_terms)):
+            return "topical"
+    return result
+
+
+def _compare_loosely(claim: str, sentence: str, ignore_terms: Iterable[str], *, min_ratio: float) -> str:
     claim, sentence = _spell_out_negation(claim), _spell_out_negation(sentence)
     c_prof = analyze_stance(claim, ignore_terms=ignore_terms)
     s_prof = analyze_stance(sentence, ignore_terms=ignore_terms)
@@ -588,7 +617,12 @@ def verify_claim(claim: str, passages: Sequence[str], ignore_terms: Sequence[str
         status = CONTRADICTED
     elif aligned:
         weak = foreign_subject(claim, ignore_terms) or contradicting
-        weak = weak or missing_predicate(claim, aligned_sentences, claim_language(claim), ignore_terms)
+        # One sentence must show the claim: "I repair cars" and "I sell clocks" do not add up to "sells cars".
+        weak = weak or not any(
+            match_statement(claim, s, statement_language(claim, s), ignore_terms) == "aligned"
+            or not (missing_predicate(claim, [s], statement_language(claim, s), ignore_terms) or lacks_a_detail(claim, s, statement_language(claim, s), ignore_terms))
+            for s in aligned_sentences
+        )
         status = PARTIALLY_SUPPORTED if weak else SUPPORTED
     else:
         status = UNSUPPORTED

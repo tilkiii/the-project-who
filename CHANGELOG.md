@@ -4,6 +4,32 @@ All notable changes to **`who??` (`the-project-who`)** are documented in this fi
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-22
+
+True claims are recognised more often without an AI provider, topics and concepts are better in Turkish, chat shows its sources, and the unused prediction code is gone.
+
+### Changed output
+
+- **`explain` recognises more true claims without an AI provider.** It compares who does what in one sentence, with the forms of each word ("teaches" / "teach", "bahçesini" / "bahçemi"), and finds short sentences such as "Et yemem.". On 80 invented true claims that were not used while building it, it recognised 58 (1.7.0: 45); of 40 opposite claims it contradicted 35 (1.7.0: 21). The sentences were invented for this test, so results on real texts can differ.
+- **Fewer false approvals.** "Supports the bridge" is no longer supported by "I am against the bridge", and another time, another direction, another person, a wish or a negation later in the sentence no longer counts as support. `ask` uses the same rule: one sentence must show the whole claim.
+- **Concepts and topics without an AI provider come from the words the person repeats**, not from capitalised words. Turkish word forms count as one ("arılarımı", "arılar" → "arılar"), and Turkish typed without Turkish letters is understood ("cok", "icin"). Function words, greetings, numbers, days and verbs are left out, and so are links and file names. A 25-word text no longer gives "On Saturdays" as a concept but "beehives, house, spring, bicycles, children, street". This affects the offline concept map (`build-vault`), the frequent words in `learn` (`top_characteristic_terms`) and `topics`.
+- **Topic names are plain words from the texts** (for example "arılar, bahar, değerli") instead of "X & Related Dynamics". Each topic lists the words used with it in the same sentences, and a topic that repeats an earlier one is skipped.
+- **`topics` no longer invents topics.** Without usable text it used to show "analysis, strategy, governance, systems, research"; now it shows none.
+- **`chat` sees up to four passages of the person's own text, each up to 500 characters cut at a word** (before: two passages of 250 characters). The check before a reply is unchanged: a reply that the texts do not back is still not shown and not kept in the history.
+- **`chat` shows its sources:** under each reply it lists the closest sentences of the person's texts with their file names. A rejected reply lists none.
+- **SDK `verify_response`** no longer returns the style-distance numbers (`stylometric_jsd`, `stylometric_fidelity_score`); `stylometric_alignment` holds only `style_gate_passed`. The quotes for and against the reply and `referee_gate_passed` are unchanged.
+
+### Removed
+
+- **The heuristic simulation model** (hand-set weights, Boltzmann/softmax branch probabilities, conformal sets), unused since 1.7: the `who.engine.simulation` package, `Simulator._heuristic_simulate_scenario` and `_heuristic_sweep`, and `compute_boltzmann_gibbs_distribution`. `simulate` and `simulate --monte-carlo` still work with an AI provider; `parameter_ranges` is ignored.
+- **SDK `backtest()`** and the Brier backtest, the synthetic parameter recovery and the action-label evaluation behind it (`who.engine.evaluation.backtest`, `parameter_recovery`, `action_labels`, `compute_murphy_brier_decomposition`, `compute_split_conformal_prediction_set`). They did not measure how accurately the twin answers.
+- The arena's unused agreement scores and the offline template for the removed Monte Carlo model.
+- Tests of the removed code. The tests of what stays were kept, in shorter form where they also covered removed code.
+
+### Notes
+
+- The Target X demo's `generated_mapping_skill.json` was made again with this version (new topic names). The other demo files are unchanged.
+
 ## [1.7.0] - 2026-12-22
 
 Every number and label who?? shows can now be explained in one sentence. What was not measured is not shown.

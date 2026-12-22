@@ -30,8 +30,8 @@ runner = CliRunner()
 
 
 def test_v1_0_0_version_consistency():
-    """Verify package metadata, CLI --version flag, and MCP server handshake all report 1.7.0."""
-    assert who.__version__ == "1.7.0"
+    """Verify package metadata, CLI --version flag, and MCP server handshake all report 1.8.0."""
+    assert who.__version__ == "1.8.0"
 
     mcp = MCPServer()
     init_resp = mcp.handle_request({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
@@ -197,8 +197,8 @@ def test_multi_provider_tool_calling_and_transport_contracts(monkeypatch: pytest
         assert all(isinstance(ann[k], bool) for k in ("readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"))
 
 
-def test_offline_monte_carlo_synthesis_and_concept_network_fallback():
-    """Verify offline Monte Carlo summary stays scenario-grounded and SDK reads concept_network.json."""
+def test_offline_monte_carlo_and_concept_network_fallback():
+    """Offline Monte Carlo asks for a provider, and the SDK reads concept_network.json."""
     dirs = _seed_sample_target("Fallback Twin")
 
     targets = list_targets()
@@ -210,12 +210,3 @@ def test_offline_monte_carlo_synthesis_and_concept_network_fallback():
     assert kg.get("nodes") and kg["nodes"][0]["name"] == "Mutual Governance"
 
     assert Simulator("Fallback Twin", dirs).simulate_monte_carlo("x", iterations=2)["status"] == "REQUIRES_LLM_PROVIDER"
-    sim = Simulator("Fallback Twin", dirs)._heuristic_sweep(  # 1.7.0: kept (unused) until 1.8
-        "Joint proposal for Mutual Governance and transparent bilateral audit.",
-        iterations=10,
-        random_seed=42,
-    )
-    syn = sim["strategic_synthesis"]
-    assert "Monte Carlo Scenario Synthesis" in syn
-    assert sim["dominant_branch"] in syn
-    assert "**Question:** this topic" not in syn

@@ -1,6 +1,6 @@
 {
   "target_name": "Target X",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "epistemic_framework": "Statements grounded in the person's own words",
   "behavioral_profile": {
     "cognitive_style": null,
@@ -270,7 +270,7 @@
   "empirical_decision_boundaries": {},
   "generation_rules": [
     "Ground all statements in the person's own words. Do not make psychological claims that the texts do not show.",
-    "Primary thematic focus centers upon: Strategic & Related Dynamics, Empirical & Related Dynamics, Governance & Related Dynamics."
+    "Main topics in the texts: strategic, empirical, incentive; governance, symmetric, terms; system, incentive, verifiable."
   ],
   "supported_evidence_models": [],
   "required_output_phrasings": [

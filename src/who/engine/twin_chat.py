@@ -48,6 +48,12 @@ _BIO_QUESTION_RE = re.compile(
 _MIN_BIO_SUPPORT = 0.5
 
 
+# How much of the person's own text a chat reply sees.
+CHAT_QUOTES = 4
+CHAT_QUOTE_CHARS = 500
+_MIN_QUOTE_CHARS = 8  # "Et yemem." is a statement too
+
+
 def _excerpt_at_word_boundary(text: str, limit: int) -> str:
     """Shorten a quote to at most `limit` chars without cutting a word in half (adds an ellipsis)."""
     text = str(text or "").strip()
@@ -310,15 +316,20 @@ class TwinChat:
                 if float(c.get("similarity_score", 0.0)) < 0.35:
                     continue
                 text = (c.get("text") or "").strip()
-                if text and len(text) > 35 and not is_boilerplate_or_junk(text):
+                if not is_boilerplate_or_junk(text, min_length=_MIN_QUOTE_CHARS):
                     valid_quotes.append(text)
             if not valid_quotes and self.dirs.raw_data_dir.exists():
-                for c in search_across_languages(self.dirs.raw_data_dir, user_message, self.target_name, top_k=3):
+                for c in search_across_languages(self.dirs.raw_data_dir, user_message, self.target_name, top_k=CHAT_QUOTES):
                     text = (c.get("text") or "").strip()
-                    if text and len(text) > 25 and not is_boilerplate_or_junk(text):
+                    if not is_boilerplate_or_junk(text, min_length=_MIN_QUOTE_CHARS):
                         valid_quotes.append(text)
+            # Up to four passages, each up to 500 characters and cut at a word: the reply can rest on the
+            # person's own words instead of two short fragments. Repeated passages are shown once.
+            valid_quotes = list(dict.fromkeys(valid_quotes))
             if valid_quotes:
-                quotes_ctx = "\n".join(f'- Quotation: "{q[:250]}"' for q in valid_quotes[:2])
+                quotes_ctx = "\n".join(
+                    f'- Quotation: "{_excerpt_at_word_boundary(q, CHAT_QUOTE_CHARS)}"' for q in valid_quotes[:CHAT_QUOTES]
+                )
 
             # Pre-generation Evidence Gate for factual/non-pure-social turns on empty corpus
             corpus_probe = self.evaluator.verify_stylometric_and_epistemic_fidelity("corpus availability check")

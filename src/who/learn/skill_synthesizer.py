@@ -74,7 +74,7 @@ class SkillSynthesizer:
 
         if topics:
             top_themes = [t.get("name", "") for t in topics[:3]]
-            rules.append(f"Primary thematic focus centers upon: {', '.join(top_themes)}.")
+            rules.append(f"Main topics in the texts: {'; '.join(top_themes)}.")
 
         # Check for empirical behavioral boundaries & operational rules
         boundaries_payload = {}

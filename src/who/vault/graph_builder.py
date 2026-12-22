@@ -8,10 +8,10 @@ from __future__ import annotations
 
 import json
 import re
-from collections import Counter
 from typing import Any, Dict, List, Optional
 
 from who.config import call_llm
+from who.learn.key_terms import key_terms
 from who.utils.logger import get_logger
 from who.utils.text_cleaner import clean_text
 
@@ -364,25 +364,14 @@ class GraphBuilder:
         if not cleaned_body.strip():
             return {"entities": [], "relationships": [], "dissonances": []}
 
-        # Use horizontal whitespace [ \t]+ so paragraph breaks never concatenate unrelated words
-        candidates = re.findall(
-            r"\b[A-ZÇĞİÖŞÜ][a-zA-ZçğıöşüÇĞİÖŞÜ0-9_-]+(?:[ \t]+[A-ZÇĞİÖŞÜ][a-zA-ZçğıöşüÇĞİÖŞÜ0-9_-]+)?\b",
-            cleaned_body,
-        )
-        counts: Counter[str] = Counter()
-        target_low = self.target_name.strip().lower()
-        for raw_cand in candidates:
-            cand = re.sub(r"[ \t]+", " ", raw_cand).strip()
-            low = cand.lower()
-            if len(cand) <= 3 or low == target_low:
-                continue
-            if _is_noise_entity_name(cand):
-                continue
-            if " " not in cand and low in _GRAPH_STOPWORDS:
-                continue
-            counts[cand] += 1
-
-        filtered = [c for c, _ in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))][:8]
+        # Recurring content words and word pairs (Turkish words grouped by stem). Sentence-initial words such as
+        # "On Saturdays" or verbs such as "keep" are not concepts.
+        terms = [
+            t for t in key_terms(cleaned_body, ignore=[self.target_name], max_terms=8)
+            if not _is_noise_entity_name(str(t["term"]))
+        ]
+        filtered = [str(t["term"]) for t in terms]
+        quote_for = {str(t["term"]): str(t["sentence"]) for t in terms}
 
         sentences_pool = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", cleaned_body) if len(s.strip()) > 10]
         for cand in filtered:
@@ -393,7 +382,7 @@ class GraphBuilder:
             })
 
             matching = [s for s in sentences_pool if cand.lower() in s.lower()]
-            quote = matching[0] if matching else cleaned_body[:100] + "..."
+            quote = matching[0] if matching else quote_for.get(cand) or cleaned_body[:100] + "..."
 
             rel_type = "MENTIONS"
             s_lower = quote.lower()
