@@ -4,6 +4,39 @@ All notable changes to **`who??` (`the-project-who`)** are documented in this fi
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-23
+
+`explain` recognises many more true claims with an AI provider, and still approves no false one in the tests below.
+
+### Fixed
+
+- **True claims were often reported as not shown with an AI provider**, although the right sentence had been found. The second question did not know that "I" in the text is the person named in the claim, and any uncertainty rejected the claim. Now both questions say who wrote the texts, the second one names what is missing, and a doubt is settled with one more question that sees all found passages.
+- **Claims with two facts** may rest on two sentences. If only one of the facts is shown, the claim is partly supported and the other fact is listed.
+- **Names, relatives and places may stand elsewhere in the same text.** For "I owe you a jar of quinces" the check now also sees "Dear Ottoline" at the top of the letter: all of a short document, or the nearby text and the first and last line of a long one.
+- **Numbers written as words count**: "forty-two years" and "kırk iki yıl" show "42 years".
+- **Short quotes of two words** such as "I refuse" can show the opposite of a claim.
+
+### Removed
+
+- `confidence_score` and `confidence_rating_str` in the results of `explain`, `ask` and the profile report, as announced in 1.7.0. They described the amount of evidence, not the chance of being right. Use `evidence` and `evidence_alignment_status`.
+
+### Measured
+
+An unseen set about four invented people (two Turkish, two English): 38 true and 37 false claims, written by other AI models and fixed before the first run. One run for each column, with a small AI model as provider:
+
+| | 1.9.0, Claude Haiku | 2.0.0, Claude Haiku | 2.0.0, Gemini 3.5 Flash-Lite |
+|---|---|---|---|
+| True claims recognised as supported | 15 of 38 | 33 of 38 (87%) | 31 of 38 (82%) |
+| False claims reported as supported | 0 of 37 | 0 of 37 | 0 of 37 |
+| Opposite claims recognised as contradicted | 14 of 20 | 18 of 20 | 18 of 20 |
+
+The set is small, so one claim is worth almost 3 points, and other providers give other numbers. On the set that was used to find the errors, Gemini 3.5 Flash-Lite recognised 20 of 40 true claims with 1.9.0 and 31 of 40 with 2.0.0, both without a false approval. Claims with two facts are still the weakest: 7 of 11 with Gemini.
+
+### Notes
+
+- A claim takes about two provider calls, and a third one when there is a doubt.
+- Without a provider, `explain` still compares words only and misses most claims that say the same thing in other words.
+
 ## [1.9.0] - 2026-12-22
 
 Long texts are searched completely. Until now, most of a book was never looked at.

@@ -102,15 +102,3 @@ def test_the_search_notes_a_failed_question_embedding(monkeypatch):
     monkeypatch.setattr(store, "_get_query_embedding_and_space", lambda q: ([0.1] * 8, {"embedding_model": "gemini-embedding-001"}))
     store.search_similar("anything")
     assert store.last_query_embedding_failed is False
-
-
-def test_parts_keep_every_passage_and_show_a_shared_quote_once(monkeypatch):
-    monkeypatch.setattr(meaning, "claim_parts", lambda claim: ["first part", "second part"])
-    shared = {"verdict": "supports", "index": 0, "quote": OVENS, "details": []}
-    monkeypatch.setattr(meaning, "judge_claim", lambda part, passages, ignore=(): shared)
-    assert meaning.judge_parts("first and second part", [OVENS])["quote"] == OVENS
-
-    two = {"verdict": "supports", "index": 0, "indices": [0, 2], "quote": f"{OVENS} / {LEFTOVERS}", "details": []}
-    answers = {"first part": two, "second part": {"verdict": "supports", "index": 1, "quote": OTHER, "details": []}}
-    monkeypatch.setattr(meaning, "judge_claim", lambda part, passages, ignore=(): answers[part])
-    assert meaning.judge_parts("first and second part", [OVENS, OTHER, LEFTOVERS])["indices"] == [0, 1, 2]

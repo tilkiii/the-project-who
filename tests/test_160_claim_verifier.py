@@ -154,7 +154,6 @@ def test_ask_flags_an_answer_that_reverses_its_cited_passage(doctrine, monkeypat
     monkeypatch.setattr(oracle_mod, "provider_missing", lambda: False)  # 1.7.0: answers need a provider
     res = Oracle("StanceUser", doctrine).ask(question)
     assert res["evidence_status"] == "ANSWER_CONTRADICTS_EVIDENCE"
-    assert res["confidence_score"] <= 0.10
     assert "empirical verification" in res["contradictions"][0]["passage"]
 
     monkeypatch.setattr(oracle_mod, "call_llm", lambda *a, **k: "StanceUser requires empirical verification [P1].")

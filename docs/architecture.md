@@ -43,6 +43,14 @@ These are word-level signals from the corpus, not psychological measurements of 
 
 `ask` gives the model up to 24 passages. If the model says that they do not answer the question, it is asked once for other words that an answer may contain, and the search is repeated with them. Only the passages that the answer cites are shown and checked.
 
+### Checking a claim
+`explain` compares the claim with the found passages by words. With a provider that already has the passages (see `evidence_check` in the [SDK reference](sdk-reference.md)), the meaning is checked too:
+1. **Find.** The model names the sentences that show the claim or say the opposite. Each must be in the passage word for word, or the answer is dropped.
+2. **Compare.** A separate question sees only those sentences, with the text around them, and writes down what the claim says and they do not.
+3. **Settle a doubt.** Only when the two disagree, a third question checks the named doubt against all found passages. A doubt that stays open means "not shown".
+
+Numbers and words such as "only" must also be in the quoted sentences themselves; if not, the claim is at most partly supported.
+
 ## 3. Behavioral boundaries
 Derived rules (e.g. `[TACTICAL_TRANSACTIONALISM]`, `[STOIC_EQUANIMITY]`) shape the LLM system prompt to reduce persona drift in multi-turn chats.
 

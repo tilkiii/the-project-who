@@ -40,7 +40,7 @@ def fake_provider(monkeypatch):
 def test_offline_result_says_the_claim_was_not_checked(dirs):
     res = ExplainabilityEngine("CrossLang", dirs).explain_claim(CLAIM)
     assert res["evidence_alignment_status"] == "LANGUAGE_MISMATCH"
-    assert res["confidence_score"] == 0.0
+    assert res["evidence"]["supporting"] == 0
     assert "another language" in res["required_phrasing"]
 
 

@@ -425,7 +425,6 @@ def test_p1_06_oracle_relevance_floor_and_explainability_contradiction():
     with patch("who.vault.vector_embedder.get_embedding", side_effect=lambda txt: [1.0, 0.0] if "centralized" in txt.lower() else [0.0, 1.0]):
         oracle = Oracle(target, dirs)
         unrel = oracle.ask("Favorite pizza dough hydration recipe?")
-        assert unrel["confidence_score"] == 0.0
         assert unrel["evidence_status"] == "NO_RELEVANT_EVIDENCE"
 
         ee = ExplainabilityEngine(target, dirs)
@@ -433,8 +432,7 @@ def test_p1_06_oracle_relevance_floor_and_explainability_contradiction():
         opposed = ee.explain_claim("Target supports centralized control")
         assert aligned["evidence_alignment_status"] == "SUPPORTED"
         assert opposed["evidence_alignment_status"] == "CONTRADICTED_BY_CORPUS"
-        assert aligned["confidence_score"] > opposed["confidence_score"]
-        assert opposed["confidence_score"] <= 0.25
+        assert aligned["evidence"]["supporting"] == 1 and opposed["evidence"]["supporting"] == 0
 
 
 def test_p2_01_and_p2_02_spotify_150_tracks_and_empty_vision_json(tmp_path: Path):

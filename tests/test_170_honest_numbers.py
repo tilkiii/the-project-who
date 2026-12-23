@@ -154,7 +154,7 @@ def test_explain_reports_passage_counts_not_percentages(tmp_path):
 
     assert res["evidence"] == {"supporting": 1, "contradicting": 0, "sources": 1, "checked_by": "words"}
     assert "%" not in res["required_phrasing"]
-    assert "confidence_score" in res  # deprecated, kept until 2.0
+    assert "confidence_score" not in res and "confidence_rating_str" not in res  # removed in 2.0
 
     unrelated = ExplainabilityEngine(BEEKEEPER, dirs).explain_claim("She plays the trumpet in an orchestra")
     assert unrelated["evidence"]["supporting"] == 0

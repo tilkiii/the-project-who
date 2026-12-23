@@ -70,13 +70,13 @@ The twin reacts to the scenario `samples` times, each time from a different rand
 Checks a claim against the person's own texts and returns the passages for and against it.
 
 - `evidence`: `{"supporting": int, "contradicting": int, "sources": int, "checked_by": "words" | "meaning"}`, the passages counted for and against the claim and the number of distinct source files they come from.
-- `confidence_score` and `confidence_rating_str` are **deprecated**: they describe the amount of evidence, not the chance of being right, and are removed in 2.0. Use `evidence`.
+- `confidence_score` and `confidence_rating_str` were removed in 2.0. They described the amount of evidence, not the chance of being right. Use `evidence`.
 
 - `evidence_alignment_status`: `SUPPORTED`, `PARTIALLY_SUPPORTED`, `CONTRADICTED_BY_CORPUS`, `CONTESTED`, `TOPICAL_OVERLAP_ONLY`, `UNSUPPORTED` or `LANGUAGE_MISMATCH` (the claim is in another language than the corpus and could not be translated offline).
 - `atomic_claims`: the status of each part of a compound claim. `unverified_details`: details that no passage mentions.
 - `translated_claim`: the translation that was checked, or `None`. `translation_word_choices`: words of the translation that were compared as another equally good translation, because the passage uses that one (`{"modification": "revision"}`).
 
-- `evidence_check`: `words`, or `meaning` when the AI provider compared the meaning. `deciding_quote` is then the sentence of the passage that decided it. The passages are sent only if the search index was built with the same provider or the provider is local.
+- `evidence_check`: `words`, or `meaning` when the AI provider compared the meaning. `deciding_quote` is then the sentence of the passage that decided it, or several sentences joined with ` / `. The passages are sent only if the search index was built with the same provider or the provider is local.
 
 #### `compose_outreach(goal: str, context: Optional[str] = None) -> Dict[str, Any]`
 Writes a message to the person from their own passages, lists why they might turn it down, and improves it. Needs an AI provider (`REQUIRES_LLM_PROVIDER` without one, `PROVIDER_FAILED` on a failed call).

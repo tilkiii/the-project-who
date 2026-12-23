@@ -1,6 +1,6 @@
 """
 Oracle Q&A engine for who??.
-Answers complex queries backed by Neo4j graph relationships, vector quotes, and probabilistic confidence.
+Answers complex queries backed by knowledge graph relationships and quotes from the texts.
 """
 
 from __future__ import annotations
@@ -148,7 +148,6 @@ class Oracle:
                     else f"Insufficient verified primary corpus or knowledge-graph evidence for '{self.target_name}' "
                     "to answer this query."
                 ),
-                "confidence_score": 0.0,
                 "evidence_status": "NO_RELEVANT_EVIDENCE",
                 "provider_invoked": False,
                 "relevance_threshold": MIN_RELEVANCE_SCORE,
@@ -161,7 +160,6 @@ class Oracle:
         base = {
             "target_name": self.target_name,
             "query": query,
-            "confidence_score": 0.0,
             "relevance_threshold": MIN_RELEVANCE_SCORE,
             "primary_quotes": quotes,
             "passage_citations": passage_citations,
@@ -221,15 +219,6 @@ class Oracle:
         except ProviderCallError as exc:
             return {**base, "answer": provider_failed(exc)["message"], "evidence_status": PROVIDER_FAILED, "provider_invoked": True}
 
-        avg_sim = (
-            sum(float(v.get("similarity_score", 0.0)) for v in vector_results) / len(vector_results)
-            if vector_results
-            else 0.45
-        )
-        confidence_score = min(
-            0.92,
-            (avg_sim * 0.60) + min(0.22, len(quotes) * 0.07) + min(0.15, len(graph_rels) * 0.05),
-        )
         evidence_status = "CONTESTED_EVIDENCE" if has_contradiction else "EVIDENCE_MATCHED"
 
         # Post-generation citation gate: every [P#] the model cites must be one we supplied.
@@ -246,7 +235,6 @@ class Oracle:
                 ),
                 "rejected_answer": raw_answer,
                 "invalid_citations": invalid_refs,
-                "confidence_score": 0.0,
                 "evidence_status": "INVALID_CITATION",
                 "provider_invoked": True,
                 "relevance_threshold": MIN_RELEVANCE_SCORE,
@@ -258,11 +246,9 @@ class Oracle:
         if is_abstaining_answer(raw_answer):
             # "The records do not say" is honest, but it is not evidence for anything.
             evidence_status = "NO_DIRECT_ANSWER"
-            confidence_score = min(confidence_score, 0.15)
         elif passage_citations and not cited_refs:
             # Retrieval found passages but the answer is not tied to any of them.
             evidence_status = "UNCITED_ANSWER"
-            confidence_score = min(confidence_score, 0.25)
 
         # Compare the answer itself with the passages it cites: a valid [P1] does not make a reversed claim true.
         cited_passages = [pc for pc in passage_citations if str(pc["ref"]).upper() in cited_refs]
@@ -277,7 +263,6 @@ class Oracle:
                     contradictions.append({"claim": part, "passage": conflict})
         if contradictions:
             evidence_status = "ANSWER_CONTRADICTS_EVIDENCE"
-            confidence_score = min(confidence_score, 0.10)
 
         # A citation shows where the answer looked, not that the passage answers the question.
         answer_check = None
@@ -286,16 +271,13 @@ class Oracle:
             answer_check = check_answer(query, plain_answer, evidence)
             if answer_check == "not_answered":
                 evidence_status = "NO_DIRECT_ANSWER"
-                confidence_score = min(confidence_score, 0.15)
             elif answer_check == "unrelated":
                 evidence_status = "ANSWER_NOT_SUPPORTED"
-                confidence_score = min(confidence_score, 0.10)
 
         return {
             "target_name": self.target_name,
             "query": query,
             "answer": raw_answer,
-            "confidence_score": round(confidence_score, 2),
             "evidence_status": evidence_status,
             "cited_passages": cited_passages,
             "claim_checks": verify_text(plain_answer, passages, sorted(target_name_parts)),

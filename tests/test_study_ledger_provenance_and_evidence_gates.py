@@ -203,7 +203,6 @@ def test_p0_3_pre_generation_gate_and_lexical_hash_embedding():
         o_res = Oracle("GateEmptyTarget", empty_dirs).ask("What does GateEmptyTarget think about auditability?")
     assert o_res["evidence_status"] == "NO_RELEVANT_EVIDENCE"
     assert o_res["provider_invoked"] is False
-    assert o_res["confidence_score"] == 0.0
 
     with patch("who.engine.twin_chat.call_llm", side_effect=AssertionError("TwinChat must short-circuit before call_llm")):
         chat = TwinChat("GateEmptyTarget", empty_dirs)

@@ -218,7 +218,7 @@ class CognitiveTwin:
     def explain(self, claim: str) -> Dict[str, Any]:
         """
         Check a claim against the person's own texts. The result's status and `evidence` dict
-        (supporting, contradicting, sources, checked_by) say what was found; confidence_score is deprecated.
+        (supporting, contradicting, sources, checked_by) say what was found.
         """
         return self.explain_engine.explain_claim(claim)
 

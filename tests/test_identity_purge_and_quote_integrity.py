@@ -72,7 +72,6 @@ def test_p0_03_oracle_rejects_interlocutor_and_social_json_filters_authors(tmp_p
 
     oracle = Oracle("AttributionGuardTarget", dirs)
     res_interlocutor = oracle.ask("What did they say about nuclear submarine telemetry UnrelatedInterlocutorPhrase888?")
-    assert res_interlocutor["confidence_score"] == 0.0
     assert res_interlocutor["evidence_status"] == "NO_RELEVANT_EVIDENCE"
     assert res_interlocutor["primary_quotes"] == []
 
@@ -139,7 +138,6 @@ def test_p1_02_empty_stylometric_audit_and_psych_insights_honesty():
     # Empty PsychInsights profile must not return hardcoded 0.88 or claim "0% dissonance"
     report = PsychInsights("EmptyScientificTarget", dirs).generate_report()
     assert report["evidence_status"] == "INSUFFICIENT_DATA"
-    assert report["confidence_score"] == 0.0
     assert "0% dissonance" not in report["dissonance_statement"]
     assert "not computed yet" in report["dissonance_statement"]
 

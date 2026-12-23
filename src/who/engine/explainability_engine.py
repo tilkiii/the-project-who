@@ -1,6 +1,6 @@
 """
 Explainability engine for who??.
-Traces claims back to primary quotes, Neo4j graph paths, BERTopic themes, and quantified confidence scores.
+Traces claims back to primary quotes, knowledge graph paths and BERTopic themes, and counts the evidence.
 Strictly neutralizes deterministic psychological assertions.
 """
 
@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from who.engine.claim_verifier import (
@@ -24,10 +25,11 @@ from who.engine.claim_verifier import (
     statement_language,
     use_corpus_words,
 )
-from who.engine.meaning_check import ProviderFailures, conflict_is_real, judge_parts
+from who.engine.meaning_check import ProviderFailures, conflict_is_real, judge_claim
 from who.engine.stance import analyze_stance, stem
 from who.engine.statement_match import match_statement
 from who.utils.logger import get_logger
+from who.utils.provenance import extract_target_primary_passages
 from who.utils.text_cleaner import search_raw_corpus_paragraphs, search_terms
 from who.utils.translation import (
     corpus_language,
@@ -44,6 +46,8 @@ from who.vault.vector_embedder import HASH_MODEL, VectorEmbedder, active_embeddi
 logger = get_logger("who.engine.explainability")
 
 
+_NEIGHBOUR_CHARS = 400  # how much of the text before and after a passage goes with it
+_DOCUMENT_CHARS = 4000  # a document up to this length goes with its passage as a whole
 _WORDS_ONLY = "\0words only"
 
 
@@ -89,7 +93,7 @@ class ExplainabilityEngine:
     def explain_claim(self, claim: str) -> Dict[str, Any]:
         """
         Audit a claim, neutralize deterministic language, trace primary quotes,
-        locate graph paths, and compute confidence.
+        locate graph paths, and count the evidence.
         """
         logger.info(f"Auditing and tracing claim for {self.target_name}: '{claim}'")
 
@@ -169,7 +173,7 @@ class ExplainabilityEngine:
             if quotes and self._passages_may_be_sent():
                 name_parts = re.findall(r"[^\W_]+", (self.target_name or "").replace("İ", "i").lower())
                 meaning_asked = True
-                meaning = judge_parts(original_claim, quotes, name_parts)
+                meaning = judge_claim(original_claim, quotes, name_parts, self.target_name or "", self._surroundings(candidate_quotes))
         if meaning_asked and meaning is None and alignment["status"] == "SUPPORTED":
             # Asked, but no confirmed answer: the call failed, the quote was not verbatim or the two answers differ.
             # Matching words alone are then not enough for full support.
@@ -204,7 +208,7 @@ class ExplainabilityEngine:
             counted = decided
             word_against = alignment.get("contradicting_quote_indices") or sorted({i for i, _ in alignment.get("contradicting_sentences", [])})
             if supports and alignment["status"] in ("CONTRADICTED_BY_CORPUS", "CONTESTED") and conflict_is_real(
-                original_claim, [(s, quotes[i]) for i, s in alignment.get("contradicting_sentences", [])]
+                original_claim, [(s, quotes[i]) for i, s in alignment.get("contradicting_sentences", [])], self.target_name or ""
             ):
                 status = "CONTESTED"  # one passage for the claim and one against it
                 counted = list(dict.fromkeys([*decided, *word_against]))
@@ -244,25 +248,6 @@ class ExplainabilityEngine:
             graph_trace_paths = graph_trace_paths if dissonance_info.get("has_dissonance_tension") else []
             bertopic_themes = []
 
-        quote_weight = min(1.0, len(supporting_quotes) / 3.0) * 0.5
-        graph_weight = min(1.0, len(graph_trace_paths) / 2.0) * 0.3
-        topic_weight = min(1.0, len(bertopic_themes) / 1.0) * 0.2
-        base_score = quote_weight + graph_weight + topic_weight
-
-        if status in ("UNSUPPORTED", "LANGUAGE_MISMATCH"):
-            confidence_score = 0.0
-        elif status == "CONTRADICTED_BY_CORPUS":
-            confidence_score = round(min(0.15, base_score * 0.20), 2)
-        elif status == "CONTESTED":
-            confidence_score = round(min(0.45, base_score * 0.55), 2)
-        elif status == "SUPPORTED":
-            confidence_score = round(base_score, 2)
-        elif status == "PARTIALLY_SUPPORTED":
-            confidence_score = round(min(0.30, base_score * 0.5), 2)
-        else:
-            # TOPICAL_OVERLAP_ONLY: passages touch the topic but take no clear direction on the claim
-            confidence_score = round(min(0.30, base_score * 0.5), 2)
-
         evidence_check = "meaning" if meaning else "words" if ProviderFailures.count == failures_before else "words (meaning check failed)"
         counted_idx = set(alignment.get("counted_quote_indices", relevant_idx))
         evidence = {
@@ -289,9 +274,6 @@ class ExplainabilityEngine:
             "evidence_check": evidence_check,
             "deciding_quote": meaning.get("quote") if meaning else None,
             "calibrated_probabilistic_statement": calibrated_claim,
-            # Deprecated: the amount of evidence, not the chance of being right. Removed in 2.0; use "evidence".
-            "confidence_score": confidence_score,
-            "confidence_rating_str": f"{int(confidence_score * 100)}%",
             "evidence": evidence,
             "evidence_alignment_status": status,
             "aligned_quotes_count": alignment["aligned_quotes_count"],
@@ -330,6 +312,38 @@ class ExplainabilityEngine:
                 "Restate the claim in the language of the texts or configure an AI provider."
             )
         return f"The person's texts say nothing that supports this claim: {claim}."
+
+    def _surroundings(self, candidates: List[tuple]) -> List[str]:
+        """
+        Each passage with the subject's own text around it: all of a short document such as a letter, else the text
+        just before and after it and the first and last line. "I miss you both" says to whom only together with
+        "Dear Ruth and Sam" at the top and "Your loving aunt" at the end.
+        """
+        documents: Dict[str, List[str]] = {}
+        result: List[str] = []
+        for quote, source in candidates:
+            if source not in documents:
+                path = self.dirs.raw_data_dir / Path(str(source)).name
+                content = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+                own = extract_target_primary_passages(content, target_name=self.target_name, source_id=path.name)
+                documents[source] = [str(p.get("text") or "") for p in own]
+            passages = documents[source]
+            # A signature or a heading ("Ruth") may also stand inside another passage, so short ones must match exactly.
+            inside = [i for i, p in enumerate(passages) if p == quote or quote in p or (len(p) > 30 and p in quote)]
+            if not inside:
+                result.append(quote)
+                continue
+            if sum(map(len, passages)) <= _DOCUMENT_CHARS:
+                result.append("\n".join(passages))
+                continue
+            before = passages[max(0, inside[0] - 1) : inside[0]]
+            after = passages[inside[-1] + 1 : inside[-1] + 2]
+            opening = passages[:1] if inside[0] > 1 else []
+            closing = passages[-1:] if inside[-1] < len(passages) - 2 else []
+            before = [text[-_NEIGHBOUR_CHARS:] for text in before]
+            parts = [*(o[:_NEIGHBOUR_CHARS] for o in opening), *before, quote, *(a[:_NEIGHBOUR_CHARS] for a in [*after, *closing])]
+            result.append("\n".join(parts))
+        return result
 
     def _passages_may_be_sent(self) -> bool:
         """

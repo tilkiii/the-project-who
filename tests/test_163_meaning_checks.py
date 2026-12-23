@@ -178,7 +178,7 @@ def test_the_provider_may_say_that_nothing_settles_it(judge):
 
 def test_the_word_check_can_veto_the_provider(judge):
     quote = "I reject unilateral contract revisions without reciprocal safeguards."
-    judge[1].extend([_found(quote=quote), {"verdict": "true"}])
+    judge[1].extend([_found(quote=quote), {"verdict": "true"}, {"verdict": "open"}])
     assert meaning.judge_claim("Accepts unilateral contract revisions", [quote]) is None
 
 
@@ -217,7 +217,7 @@ def test_explain_uses_the_meaning_when_words_find_nothing(engine, judge, monkeyp
     judge[1].extend([_found("contradicts"), {"verdict": "false"}])
     res = engine.explain_claim("Hides safety incidents")
     assert res["evidence_alignment_status"] == "CONTRADICTED_BY_CORPUS"
-    assert res["confidence_score"] <= 0.15
+    assert (res["evidence"]["supporting"], res["evidence"]["contradicting"]) == (0, 1)
 
 
 def test_the_two_checks_disagree(engine, judge, monkeypatch):
@@ -292,15 +292,15 @@ def test_support_in_one_language_and_conflict_in_the_other_is_contested():
 
 
 @pytest.mark.parametrize(
-    ("verdict", "status", "limit"),
+    ("verdict", "status"),
     [
-        ("answered", "EVIDENCE_MATCHED", 1.0),
-        ("not_answered", "NO_DIRECT_ANSWER", 0.15),
-        ("unrelated", "ANSWER_NOT_SUPPORTED", 0.10),
-        ("nonsense", "EVIDENCE_MATCHED", 1.0),
+        ("answered", "EVIDENCE_MATCHED"),
+        ("not_answered", "NO_DIRECT_ANSWER"),
+        ("unrelated", "ANSWER_NOT_SUPPORTED"),
+        ("nonsense", "EVIDENCE_MATCHED"),
     ],
 )
-def test_ask_label_follows_the_answer(judge, monkeypatch, verdict, status, limit):
+def test_ask_label_follows_the_answer(judge, monkeypatch, verdict, status):
     dirs = settings.get_target_dirs("LabelUser")
     (dirs.raw_data_dir / "a.md").write_text(f"---\nauthorship_mode: self\n---\n\n{MUSIC}\n", encoding="utf-8")
     monkeypatch.setattr(oracle_mod, "call_llm", lambda *a, **k: "The data suggests that shares are not for sale [P1].")
@@ -308,7 +308,6 @@ def test_ask_label_follows_the_answer(judge, monkeypatch, verdict, status, limit
     judge[1].append({"verdict": verdict})
     res = Oracle("LabelUser", dirs).ask("Would they sell music on deck to tourists?")
     assert res["evidence_status"] == status
-    assert res["confidence_score"] <= limit
     assert res["answer_check"] == (verdict if verdict != "nonsense" else "not_checked")
 
 

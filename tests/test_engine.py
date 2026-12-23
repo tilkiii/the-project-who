@@ -43,7 +43,6 @@ def test_oracle(target_dirs):
     res = oracle.ask("What is your view on decentralized governance?")
 
     assert "answer" in res
-    assert "confidence_score" in res
     # 1.7.0: offline, ask lists the closest passages instead of writing an answer.
     assert res["evidence_status"] in ("PASSAGES_ONLY", "NO_RELEVANT_EVIDENCE")
     assert res["provider_invoked"] is False
@@ -79,7 +78,7 @@ def test_explainability_engine(target_dirs):
     res = ee.explain_claim("Determine exactly how the target thinks about centralized control")
 
     assert "infer likely reasoning patterns" in res["calibrated_probabilistic_statement"]
-    assert "confidence_score" in res
+    assert res["evidence_alignment_status"]
     assert "required_phrasing" in res
 
 

@@ -223,19 +223,8 @@ class PsychInsights:
 
         report_content = header + written + literature_md + cultural_md
 
-        # Deprecated: an amount of input, not the chance of being right. Not shown; removed in 2.0.
         has_any_evidence = bool(quotes or features or literature or graph_metrics)
-        if not has_any_evidence:
-            report_confidence = 0.0
-            evidence_status = "INSUFFICIENT_DATA"
-        else:
-            quote_part = min(0.35, len(quotes) * 0.12)
-            word_cnt = float(features.get("corpus_stats", {}).get("total_words", 0)) if features else 0.0
-            feat_part = min(0.25, (word_cnt / 150.0) * 0.25) if features else 0.0
-            lit_part = min(0.20, len(literature) * 0.07)
-            graph_part = 0.15 if graph_metrics else 0.0
-            report_confidence = round(min(0.92, quote_part + feat_part + lit_part + graph_part), 2)
-            evidence_status = "EVIDENCE_GROUNDED"
+        evidence_status = "EVIDENCE_GROUNDED" if has_any_evidence else "INSUFFICIENT_DATA"
 
         return {
             "target_name": self.target_name,
@@ -252,7 +241,6 @@ class PsychInsights:
             "scientific_weights": _displayable_weights(calibrated_weights),
             "agent_reasoning_items": agent_reasoning_items,
             "evidence_status": evidence_status,
-            "confidence_score": report_confidence,
             "unverified_items_removed": removed_items,
         }
 

@@ -232,10 +232,10 @@ def test_no_placeholder_fabrication_across_harvest_and_mindset(tmp_path: Path, m
 
 
 def test_oracle_zero_evidence_honesty_and_raw_corpus_fallback():
-    """Oracle returns 0.0 when corpus & graph are empty, and falls back to raw_data when unindexed."""
+    """Oracle finds nothing when corpus & graph are empty, and falls back to raw_data when unindexed."""
     ghost_dirs = settings.get_target_dirs("TrueGhost", create=False)
     res_empty = Oracle("TrueGhost", ghost_dirs).ask("Any evidence?")
-    assert res_empty["confidence_score"] == 0.0
+    assert res_empty["evidence_status"] == "NO_RELEVANT_EVIDENCE"
 
     raw_only_dirs = settings.get_target_dirs("RawOnlyTarget")
     (raw_only_dirs.raw_data_dir / "notes.md").write_text(
@@ -254,7 +254,7 @@ def test_oracle_zero_evidence_honesty_and_raw_corpus_fallback():
     assert len(res_raw["primary_quotes"]) >= 1
 
     exp = ExplainabilityEngine("RawOnlyTarget", raw_only_dirs).explain_claim("Empirical verification")
-    assert exp["confidence_score"] > 0.0
+    assert exp["primary_quotes"]
     assert len(exp["graph_trace_paths"]) >= 1
 
 

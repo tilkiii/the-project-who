@@ -104,7 +104,7 @@ def test_conflict_of_words_needs_a_conflict_of_meaning(monkeypatch, answer, stat
     )
     engine = ExplainabilityEngine("ConflictUser", dirs)
     monkeypatch.setattr(engine, "_passages_may_be_sent", lambda: True)
-    monkeypatch.setattr(ex_mod, "judge_parts", lambda *a: answer)
+    monkeypatch.setattr(ex_mod, "judge_claim", lambda *a: answer)
     assert engine.explain_claim("Reads long reports")["evidence_alignment_status"] == status
 
 

@@ -68,7 +68,7 @@ def test_a_shown_claim_is_contested_only_by_a_real_conflict(engine, judge, monke
     judge[1].extend([*SHOWN, answer])
     assert engine.explain_claim(CLAIM)["evidence_alignment_status"] == status
     assert not judge[1]
-    assert "STATEMENT: I never drink coffee at breakfast." in judge[0][-1] and DRINKS in judge[0][-1]
+    assert "STATEMENT:\nI never drink coffee at breakfast." in judge[0][-1] and DRINKS in judge[0][-1]
 
 
 @pytest.mark.parametrize(
@@ -109,18 +109,6 @@ def test_too_many_or_unknown_conflicts_stand_without_a_question(judge):
 def test_one_real_conflict_is_enough(judge):
     judge[1].extend([{"verdict": "unclear"}, {"verdict": "false"}])
     assert meaning.conflict_is_real(CLAIM, [(PIANO, PIANO), (DRINKS, DRINKS)]) is True
-
-
-@pytest.mark.parametrize(
-    ("claim", "parts"),
-    [
-        ("Tunes the piano twice a year, and she doesn't lend it", ["Tunes the piano twice a year", "doesn't lend it"]),
-        ("Reads poems, but he has no bookshelf", ["Reads poems", "has no bookshelf"]),
-        ("Her sister and she run a bakery", ["Her sister and she run a bakery"]),
-    ],
-)
-def test_a_new_clause_with_a_pronoun_is_its_own_part(claim, parts):
-    assert meaning.claim_parts(claim) == parts
 
 
 @pytest.mark.parametrize(

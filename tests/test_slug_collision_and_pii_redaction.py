@@ -188,7 +188,7 @@ def test_bilimsel_karne_explainability_target_x_evaluator_and_interval_label():
     empty_dirs = settings.get_target_dirs("UnsupportedExplainTarget")
     exp = ExplainabilityEngine("UnsupportedExplainTarget", empty_dirs).explain_claim("Arbitrary unbacked hypothesis")
     assert exp["evidence_alignment_status"] == "UNSUPPORTED"
-    assert exp["confidence_score"] == 0.0
+    assert exp["evidence"]["supporting"] == 0
     assert "plausible alignment" not in exp["required_phrasing"].lower()
     assert "say nothing that supports this claim" in exp["required_phrasing"]  # 1.7.0 plain wording
 

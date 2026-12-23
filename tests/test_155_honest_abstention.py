@@ -186,11 +186,9 @@ def test_ask_scores_no_information_as_no_direct_answer(target_x, monkeypatch):
     res, _ = _ask(target_x, monkeypatch, question, "There is no mention of this in the corpus ([P1]).")
     assert res["passage_citations"], "precondition: retrieval must find passages"
     assert res["evidence_status"] == "NO_DIRECT_ANSWER"
-    assert res["confidence_score"] <= 0.15
 
     real, _ = _ask(target_x, monkeypatch, question, "Empirical verification is required before endorsing [P1].")
     assert real["evidence_status"] == "EVIDENCE_MATCHED"
-    assert real["confidence_score"] > 0.15
 
 
 def test_ask_requests_the_language_of_the_question(target_x, monkeypatch):

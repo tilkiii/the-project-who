@@ -109,8 +109,8 @@ def test_explain_distinguishes_supported_contradicted_unrelated(target_x):
     assert contradicted["evidence_alignment_status"] == "CONTRADICTED_BY_CORPUS"
     assert unrelated["evidence_alignment_status"] == "UNSUPPORTED"
     assert supported["evidence_alignment_status"] == "SUPPORTED"
-    assert unrelated["confidence_score"] == 0.0
-    assert contradicted["confidence_score"] < supported["confidence_score"]
+    assert unrelated["evidence"]["supporting"] == 0
+    assert contradicted["evidence"]["supporting"] == 0 < supported["evidence"]["supporting"]
     # Unrelated claims must not borrow quotes as "evidence".
     assert not unrelated.get("primary_evidence_quotes")
 

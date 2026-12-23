@@ -35,7 +35,6 @@ def test_fabricated_passage_reference_is_rejected(built_target, monkeypatch):
     res = Oracle(TARGET, built_target).ask("What do they think about independent audits and contracts?")
     assert res["passage_citations"], "precondition: retrieval must find real passages"
     assert res["evidence_status"] == "INVALID_CITATION"
-    assert res["confidence_score"] == 0.0
     assert "Atlantis" not in res["answer"]
     assert res["invalid_citations"] == ["P999"]
 
@@ -45,7 +44,6 @@ def test_valid_reference_is_kept(built_target, monkeypatch):
     monkeypatch.setattr(oracle_mod, "provider_missing", lambda: False)  # 1.7.0: answers need a provider
     res = Oracle(TARGET, built_target).ask("What do they think about independent audits and contracts?")
     assert res["evidence_status"] in ("EVIDENCE_MATCHED", "CONTESTED_EVIDENCE")
-    assert res["confidence_score"] > 0.0
 
 
 def test_uncited_answer_is_downgraded(built_target, monkeypatch):
@@ -53,4 +51,3 @@ def test_uncited_answer_is_downgraded(built_target, monkeypatch):
     monkeypatch.setattr(oracle_mod, "provider_missing", lambda: False)  # 1.7.0: answers need a provider
     res = Oracle(TARGET, built_target).ask("What do they think about independent audits and contracts?")
     assert res["evidence_status"] == "UNCITED_ANSWER"
-    assert res["confidence_score"] <= 0.25

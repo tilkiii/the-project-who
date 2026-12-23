@@ -120,7 +120,7 @@ Every source keeps a record of where it came from. `who-twin revoke-source` remo
 
 ## Choose an AI provider
 
-Without a provider, `explain` compares words only, `ask` lists the closest passages and `chat` replies with the closest quote. Written answers and simulations need an AI provider. To set one up, run `who-twin init` or put one key in a `.env` file in the folder you work in.
+Without a provider, `explain` compares words only, so it misses most claims that say the same thing in other words. `ask` lists the closest passages and `chat` replies with the closest quote. Written answers and simulations need an AI provider. To set one up, run `who-twin init` or put one key in a `.env` file in the folder you work in.
 
 | Provider | Setting | Good to know |
 |:--|:--|:--|
@@ -164,7 +164,7 @@ The server offers seven tools, described in the [MCP guide](https://github.com/t
 1. **Separate the speakers.** Each passage is labelled with who said it, so an interviewer's question is not mistaken for the person's opinion.
 2. **Build the profile.** The person's passages go into a search index and a concept graph, along with language and topic statistics.
 3. **Find the evidence.** For each question or claim, the whole of the texts is searched by words, and the search index by meaning. The closest passages are used.
-4. **Check before answering.** A claim needs a sentence that actually supports it. With an AI provider, the meaning is checked as well as the words, and every quote must match the source text exactly.
+4. **Check before answering.** A claim needs a sentence that actually supports it. With an AI provider, the meaning is checked as well as the words: one question finds the sentences, a second one compares them with the claim, and every quote must match the source text exactly.
 
 <details>
 <summary><b>How simulations work</b></summary>

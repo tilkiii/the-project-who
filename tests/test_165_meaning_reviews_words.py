@@ -62,35 +62,26 @@ FREE_RIDES = "Children under twelve ride the tram for free."
 ONE_PRICE = "We were told to charge visitors double, and I said no."
 
 
-@pytest.mark.parametrize(
-    ("claim", "parts"),
-    [
-        ("Lets children ride free and refuses to charge visitors more", ["Lets children ride free", "refuses to charge visitors more"]),
-        ("Films the depot while keeping the platforms camera-free", ["Films the depot", "keeping the platforms camera-free"]),
-        ("Runs the tram and the ferry", ["Runs the tram and the ferry"]),
-        ("Requires audits and rejects unilateral revisions", ["Requires audits", "rejects unilateral revisions"]),
-    ],
-)
-def test_claim_parts(claim, parts):
-    assert meaning.claim_parts(claim) == parts
-
-
 def test_every_part_needs_its_own_quote(judge):
-    _, replies = judge
+    prompts, replies = judge
     claim = "Lets children ride free and refuses to charge visitors more"
-    replies += [_found("supports", FREE_RIDES), {"verdict": "true"}, _found("supports", ONE_PRICE, 2), {"verdict": "true"}]
-    res = meaning.judge_parts(claim, [FREE_RIDES, ONE_PRICE])
+    replies += [{"verdict": "supports", "quotes": [FREE_RIDES, ONE_PRICE]}, {"verdict": "true"}]
+    res = meaning.judge_claim(claim, [FREE_RIDES, ONE_PRICE])
     assert res["verdict"] == "supports" and res["indices"] == [0, 1] and res["details"] == []
 
-    replies += [_found("supports", FREE_RIDES), {"verdict": "true"}, {"verdict": "none"}]
-    res = meaning.judge_parts(claim, [FREE_RIDES, ONE_PRICE])
-    assert res["verdict"] == "supports" and res["details"] == ["refuses to charge visitors more"]
+    price = "refuses to charge visitors more"
+    replies += [{"verdict": "partly", "quotes": [FREE_RIDES], "missing": price}, {"verdict": "unclear"}]
+    res = meaning.judge_claim(claim, [FREE_RIDES, ONE_PRICE])
+    assert res["verdict"] == "supports" and res["details"] == [price]
 
-    replies += [_found("supports", FREE_RIDES), {"verdict": "true"}, _found("contradicts", ONE_PRICE, 2), {"verdict": "false"}]
-    assert meaning.judge_parts(claim, [FREE_RIDES, ONE_PRICE])["verdict"] == "contradicts"
+    # "Partly" stays partly, whatever the second question says, and an opposite sentence is no part of a proof.
+    replies += [{"verdict": "partly", "quotes": [FREE_RIDES]}, {"verdict": "true"}]
+    assert meaning.judge_claim(claim, [FREE_RIDES, ONE_PRICE])["details"] == [claim]
+    replies += [{"verdict": "partly", "quotes": [FREE_RIDES], "missing": price}, {"verdict": "false"}]
+    assert meaning.judge_claim(claim, [FREE_RIDES, ONE_PRICE]) is None
 
-    replies += [{"verdict": "none"}, "no json"]
-    assert meaning.judge_parts(claim, [FREE_RIDES, ONE_PRICE]) is None
+    replies += [_found("contradicts", ONE_PRICE, 2), {"verdict": "false"}]
+    assert meaning.judge_claim(claim, [FREE_RIDES, ONE_PRICE])["verdict"] == "contradicts"
 
 
 def test_both_questions_say_that_others_are_not_the_person(judge):

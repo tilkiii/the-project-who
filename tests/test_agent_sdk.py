@@ -129,7 +129,7 @@ def test_cognitive_twin_ask_and_verify(populated_target):
     twin = CognitiveTwin(populated_target)
     ans = twin.ask("What is your stance on empirical observation?")
     assert "answer" in ans
-    assert "confidence_score" in ans
+    assert "evidence_status" in ans and "confidence_score" not in ans
 
     # 1.8: the Brier backtest was removed, and verify_response no longer returns the style-distance numbers.
     assert not hasattr(twin, "backtest")
