@@ -14,6 +14,7 @@ from who.config import call_llm
 from who.engine.evaluation.fidelity import PERSONAL_CLAIM_RE
 from who.engine.evaluator import ProfileEvaluator
 from who.harvest.social_context_ingestor import load_cultural_signals
+from who.learn.boundary_synthesizer import rules_with_evidence
 from who.learn.feature_extractor import CAPS_CONTEXT_MARKERS, FeatureExtractor
 from who.utils.abstention import abstention_sentences, introduces_specifics
 from who.utils.logger import get_logger
@@ -576,7 +577,8 @@ class TwinChat:
                 with open(skill_file, "r", encoding="utf-8") as f:
                     data = json.load(f)
                     rules = data.get("generation_rules", [])
-                    return [r for r in rules if r.startswith("[") or "Ground all" not in r]
+                    rules = [r for r in rules if r.startswith("[") or "Ground all" not in r]
+                    return rules_with_evidence(rules, self.dirs.learned_skills_dir)
             except Exception:
                 pass
         return []

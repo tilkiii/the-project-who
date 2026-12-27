@@ -52,7 +52,7 @@ These are word-level signals from the corpus, not psychological measurements of 
 Numbers and words such as "only" must also be in the quoted sentences themselves; if not, the claim is at most partly supported.
 
 ## 3. Behavioral boundaries
-Derived rules (e.g. `[TACTICAL_TRANSACTIONALISM]`, `[STOIC_EQUANIMITY]`) shape the LLM system prompt to reduce persona drift in multi-turn chats.
+Derived rules (e.g. `[TACTICAL_TRANSACTIONALISM]`, `[STOIC_EQUANIMITY]`) shape the LLM system prompt to reduce persona drift in multi-turn chats. A rule is written only when the person's own texts have at least 100 words and at least 5 matching words for it; otherwise there is no rule.
 
 ## 4. Simulation and Arena (need an AI provider)
 - **`simulate`:** the model describes how the person might react, using only the passages of their texts that relate to the scenario, and cites them. The result is the answer and those passages, with no score.

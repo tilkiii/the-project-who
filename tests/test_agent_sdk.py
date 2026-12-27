@@ -48,6 +48,14 @@ def populated_target():
         ]
     }), encoding="utf-8")
 
+    # The rule above rests on enough matching words in the texts
+    (dirs.learned_skills_dir / "features.json").write_text(json.dumps({
+        "corpus_stats": {"total_words": 1000},
+        "machiavellianism_index": {
+            "score": 0.8, "sufficient_signal": True, "machiavellian_hits": 16, "cooperation_hits": 3,
+        },
+    }), encoding="utf-8")
+
     return target
 
 

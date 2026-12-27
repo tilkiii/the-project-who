@@ -253,11 +253,12 @@ def test_default_prior_is_not_reported_as_literature(tmp_path: Path):
 def test_behavioral_rules_cite_correctly_and_label_thresholds():
     bs = BoundarySynthesizer()
     features = {
-        "machiavellianism_index": {"score": 0.9},
-        "need_for_closure_index": {"score": 0.9},
-        "loss_aversion_index": {"loss_to_gain_ratio": 3.0, "score": 0.9},
-        "affective_volatility_index": {"volatility_score": 0.9},
-        "moral_foundations_profile": {"dominant_foundation": "BİREY & HAKKANİYET ODAKLI"},
+        "corpus_stats": {"total_words": 1000},
+        "machiavellianism_index": {"score": 0.9, "sufficient_signal": True, "machiavellian_hits": 15},
+        "need_for_closure_index": {"score": 0.9, "sufficient_signal": True, "closure_hits": 15},
+        "loss_aversion_index": {"loss_to_gain_ratio": 3.0, "score": 0.9, "sufficient_signal": True, "loss_hits": 15, "gain_hits": 5},
+        "affective_volatility_index": {"volatility_score": 0.9, "sufficient_signal": True, "arousal_hits": 15},
+        "moral_foundations_profile": {"dominant_foundation": "BİREY & HAKKANİYET ODAKLI", "sufficient_signal": True, "individualizing_hits": 9},
     }
     rules = bs.generate_behavioral_rules(features)
     assert rules

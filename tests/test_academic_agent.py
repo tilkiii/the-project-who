@@ -32,6 +32,7 @@ def test_anomaly_detection_and_query_generation(tmp_path: Path):
     agent = AutonomousAcademicResearcher(output_dir=tmp_path, profiles_dir=tmp_path / "profiles")
 
     features = {
+        "corpus_stats": {"total_words": 1000},
         "pronoun_ratios": {
             "first_person_singular_pct": 4.5,
             "first_person_plural_pct": 1.2,
@@ -40,6 +41,8 @@ def test_anomaly_detection_and_query_generation(tmp_path: Path):
         "epistemic_markers": {
             "epistemic_calibration_ratio": 0.35,
             "certainty_density": 2.8,
+            "certainty_per_1k": 14.0,
+            "tentative_per_1k": 4.9,
         },
         "chronomics": {
             "circadian_drift_summary": {
@@ -49,6 +52,9 @@ def test_anomaly_detection_and_query_generation(tmp_path: Path):
         },
         "epistemic_manipulation_index": {
             "score": 0.65,
+            "sufficient_signal": True,
+            "dogmatic_density_per_k": 13.0,
+            "evidence_density_per_k": 7.0,
             "risk_tier": "HIGH (HIGH_MANIPULATION_RISK)",
         },
     }

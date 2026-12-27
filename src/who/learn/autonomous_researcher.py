@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional
 
 import httpx  # noqa: F401  (kept: tests patch who.learn.autonomous_researcher.httpx.Client)
 
-from who.learn.boundary_synthesizer import BoundarySynthesizer
+from who.learn.boundary_synthesizer import BoundarySynthesizer, has_enough_evidence
 from who.learn.research.benchmarks import BenchmarkCatalogMixin
 from who.learn.research.extraction import MetricExtractionMixin
 from who.learn.research.sources import LiteratureSourcesMixin
@@ -26,9 +26,26 @@ from who.learn.research.stats import (
 )
 from who.learn.research.weights import ScientificWeightsMixin
 from who.learn.scientific_referee import ScientificReferee
+from who.learn.skill_synthesizer import writing_style
 from who.utils.logger import get_logger
 
 logger = get_logger("who.learn.autonomous_researcher")
+
+
+# Findings that describe the person, and the feature each one rests on.
+_ANOMALY_FEATURES = {
+    "epistemic_gaslighting_dogmatism": "epistemic_manipulation_index",
+    "machiavellian_strategic_orientation": "machiavellianism_index",
+    "altruistic_cooperative_orientation": "machiavellianism_index",
+    "high_need_for_cognitive_closure": "need_for_closure_index",
+    "high_ambiguity_exploration_tolerance": "need_for_closure_index",
+    "heightened_loss_aversion_threat_vigilance": "loss_aversion_index",
+    "opportunity_oriented_risk_tolerance": "loss_aversion_index",
+    "affective_volatility_reactivity": "affective_volatility_index",
+    "high_stoic_emotional_regulation": "affective_volatility_index",
+    "moral_foundation_individual_fairness": "moral_foundations_profile",
+    "moral_foundation_binding_institutional_loyalty": "moral_foundations_profile",
+}
 
 
 class AutonomousAcademicResearcher(LiteratureSourcesMixin, MetricExtractionMixin, ScientificWeightsMixin, BenchmarkCatalogMixin):
@@ -232,6 +249,14 @@ class AutonomousAcademicResearcher(LiteratureSourcesMixin, MetricExtractionMixin
                 "phenomenon": "Moral foundations priority on institutional authority, loyalty, and tradition",
                 "academic_keywords": ["moral foundations theory", "authority loyalty morality", "binding foundations", "institutional order"],
             })
+
+        # An unmeasured score (0.0 from too little text) is not a finding about the person.
+        style, _ = writing_style(features)
+        anomalies = [
+            a for a in anomalies
+            if (a["marker"] not in _ANOMALY_FEATURES or has_enough_evidence(features, _ANOMALY_FEATURES[a["marker"]]))
+            and (style or a["marker"] not in ("epistemic_overconfidence_dogmatism", "high_epistemic_doubt_calibration"))
+        ]
 
         # Add domain anchor from dominant topics if available
         if topics:

@@ -216,12 +216,13 @@ def test_boundary_synthesizer_rules(tmp_path: Path):
     assert boundaries["calibrated_distribution"]["extreme_cutoff"] > 0
 
     test_features = {
-        "machiavellianism_index": {"score": 0.65, "tier": "YÜKSEK / MAKYAVELİST"},
-        "need_for_closure_index": {"score": 0.58, "tier": "YÜKSEK KAPALILIK"},
-        "loss_aversion_index": {"loss_to_gain_ratio": 1.85, "orientation": "KAYIPTAN KAÇINMA"},
-        "affective_volatility_index": {"volatility_score": 0.15, "composure_score": 0.85},
-        "moral_foundations_profile": {"dominant_foundation": "BİREY & HAKKANİYET ODAKLI (INDIVIDUALIZING_FAIRNESS)"},
-        "epistemic_manipulation_index": {"score": 0.48},
+        "corpus_stats": {"total_words": 1000},
+        "machiavellianism_index": {"score": 0.65, "sufficient_signal": True, "machiavellian_hits": 13, "tier": "YÜKSEK / MAKYAVELİST"},
+        "need_for_closure_index": {"score": 0.58, "sufficient_signal": True, "closure_hits": 11, "tier": "YÜKSEK KAPALILIK"},
+        "loss_aversion_index": {"loss_to_gain_ratio": 1.85, "sufficient_signal": True, "loss_hits": 13, "gain_hits": 7, "orientation": "KAYIPTAN KAÇINMA"},
+        "affective_volatility_index": {"volatility_score": 0.15, "composure_score": 0.85, "sufficient_signal": True, "calm_hits": 12},
+        "moral_foundations_profile": {"dominant_foundation": "BİREY & HAKKANİYET ODAKLI (INDIVIDUALIZING_FAIRNESS)", "sufficient_signal": True, "individualizing_hits": 9},
+        "epistemic_manipulation_index": {"score": 0.48, "sufficient_signal": True, "dogmatic_density_per_k": 10.0},
     }
 
     rules = bs.generate_behavioral_rules(test_features)
@@ -250,16 +251,17 @@ def test_autonomous_researcher_cycle_integration(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(researcher, "query_crossref", lambda q, max_results=1: [])
 
     test_features = {
+        "corpus_stats": {"total_words": 1000},
         "pronoun_ratios": {"first_person_singular_pct": 4.2, "first_person_plural_pct": 0.8, "i_to_we_ratio": 3.5},
         "epistemic_markers": {"epistemic_calibration_ratio": 0.45, "certainty_density": 2.5},
         "emotional_cadence": {"critical_density": 1.8},
         "epistemic_manipulation_index": {"score": 0.52},
         "chronomics": {"circadian_drift_summary": {"epistemic_filter_decay_pct": -18.0}},
-        "machiavellianism_index": {"score": 0.60, "tier": "YÜKSEK / MAKYAVELİST"},
-        "need_for_closure_index": {"score": 0.56, "tier": "YÜKSEK KAPALILIK"},
-        "loss_aversion_index": {"loss_to_gain_ratio": 1.75},
-        "affective_volatility_index": {"volatility_score": 0.48, "composure_score": 0.52},
-        "moral_foundations_profile": {"dominant_foundation": "BİREY & HAKKANİYET ODAKLI"},
+        "machiavellianism_index": {"score": 0.60, "sufficient_signal": True, "machiavellian_hits": 12, "tier": "YÜKSEK / MAKYAVELİST"},
+        "need_for_closure_index": {"score": 0.56, "sufficient_signal": True, "closure_hits": 11, "tier": "YÜKSEK KAPALILIK"},
+        "loss_aversion_index": {"loss_to_gain_ratio": 1.75, "sufficient_signal": True, "loss_hits": 14, "gain_hits": 8},
+        "affective_volatility_index": {"volatility_score": 0.48, "composure_score": 0.52, "sufficient_signal": True, "arousal_hits": 10},
+        "moral_foundations_profile": {"dominant_foundation": "BİREY & HAKKANİYET ODAKLI", "sufficient_signal": True, "individualizing_hits": 9},
     }
 
     anomalies = researcher.detect_behavioral_anomalies(test_features, [])

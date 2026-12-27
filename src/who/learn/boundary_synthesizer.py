@@ -24,6 +24,63 @@ HEURISTIC_THRESHOLD_NOTE = (
 )
 
 
+# A rule about how someone behaves needs enough of their own text and enough matching words, the same bar as
+# for the writing style. Without them the scores are placeholders (0.0), not low measured values.
+MIN_RULE_WORDS = 100
+MIN_RULE_MATCHES = 5
+
+# Which feature each rule rests on.
+RULE_FEATURES = {
+    "TACTICAL_TRANSACTIONALISM": "machiavellianism_index",
+    "COOPERATIVE_INTEGRITY": "machiavellianism_index",
+    "RIGID_COGNITIVE_CLOSURE": "need_for_closure_index",
+    "EXPLORATORY_AMBIGUITY_TOLERANCE": "need_for_closure_index",
+    "ASYMMETRIC_LOSS_PREVENTION": "loss_aversion_index",
+    "OPPORTUNITY_MAXIMIZATION": "loss_aversion_index",
+    "AFFECTIVE_SURGE_RESPONSE": "affective_volatility_index",
+    "STOIC_EQUANIMITY": "affective_volatility_index",
+    "INDIVIDUAL_RIGHTS_PRIMACY": "moral_foundations_profile",
+    "INSTITUTIONAL_LOYALTY_PRIMACY": "moral_foundations_profile",
+    "RHETORICAL_ASSERTION_DOMINANCE": "epistemic_manipulation_index",
+}
+
+
+def has_enough_evidence(features: Dict[str, Any], feature_name: str) -> bool:
+    """Whether the texts hold enough matching words to say anything about this feature."""
+    feature = features.get(feature_name) or {}
+    words = int((features.get("corpus_stats") or {}).get("total_words", 0) or 0)
+    if words < MIN_RULE_WORDS or not feature.get("sufficient_signal"):
+        return False
+    if feature_name == "epistemic_manipulation_index":
+        # This feature stores its matches per 1,000 words only.
+        per_1k = float(feature.get("dogmatic_density_per_k", 0.0) or 0.0) + float(
+            feature.get("evidence_density_per_k", 0.0) or 0.0
+        )
+        matches = round(per_1k * words / 1000.0)
+    else:
+        matches = sum(
+            int(value or 0) for key, value in feature.items() if key.endswith("_hits")
+        )
+    return matches >= MIN_RULE_MATCHES
+
+
+def rules_with_evidence(rules: List[str], learned_skills_dir: Path) -> List[str]:
+    """Leave out saved "[RULE_ID] ..." lines the texts do not support (profiles learned before 2.0.1)."""
+    try:
+        features = json.loads((learned_skills_dir / "features.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        features = {}
+    if not isinstance(features, dict):
+        features = {}
+    kept = []
+    for rule in rules:
+        rule_id = rule[1:].split("]", 1)[0] if rule.startswith("[") else ""
+        if rule_id in RULE_FEATURES and not has_enough_evidence(features, RULE_FEATURES[rule_id]):
+            continue
+        kept.append(rule)
+    return kept
+
+
 class BoundarySynthesizer:
     """
     Synthesizes empirical psychometric distribution boundaries and derives
@@ -323,6 +380,9 @@ class BoundarySynthesizer:
                 ),
                 "scientific_grounding": "Fricker (2007) Epistemic Injustice; Mercier & Sperber (2011) Why Do Humans Reason?.",
             })
+
+        # Too little text says nothing about the person: no rule at all, not a "low" one.
+        rules = [r for r in rules if has_enough_evidence(features, RULE_FEATURES[r["rule_id"]])]
 
         for rule in rules:
             # The cited works are theoretical background for the dimension; the numeric trigger is

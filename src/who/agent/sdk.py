@@ -20,6 +20,7 @@ from who.harvest.account_registry import AccountRegistry
 from who.harvest.social_context_ingestor import load_cultural_signals
 from who.harvest.source_adapters import MultiPlatformAdapterHub
 from who.learn.autonomous_researcher import AutonomousAcademicResearcher
+from who.learn.boundary_synthesizer import rules_with_evidence
 from who.learn.feature_extractor import MIN_WORDS_RECOMMENDED
 from who.learn.indicators import own_word_count, without_unmeasured
 from who.learn.scientific_referee import ScientificReferee
@@ -293,10 +294,13 @@ class CognitiveTwin:
                 profile["caps_contextual_matrix"] = b_prof.get("caps_contextual_matrix", {})
                 profile["stated_vs_revealed_preference"] = b_prof.get("stated_vs_revealed_preference", {})
                 profile["boundaries"] = skill_data.get("empirical_decision_boundaries", {})
-                profile["operational_rules"] = [
-                    r for r in skill_data.get("generation_rules", [])
-                    if r.startswith("[") or "Ground all" not in r
-                ]
+                profile["operational_rules"] = rules_with_evidence(
+                    [
+                        r for r in skill_data.get("generation_rules", [])
+                        if r.startswith("[") or "Ground all" not in r
+                    ],
+                    self.dirs.learned_skills_dir,
+                )
             except (OSError, json.JSONDecodeError, ValueError, TypeError) as exc:
                 corrupt_artifacts.append("generated_mapping_skill.json")
                 warnings.append(f"Corrupt or unreadable generated_mapping_skill.json: {exc}")

@@ -4,6 +4,18 @@ All notable changes to **`who??` (`the-project-who`)** are documented in this fi
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-27
+
+Too little text no longer turns into rules about the person.
+
+### Fixed
+
+- **`learn` invented behaviour rules when it had almost no text.** An indicator without enough matching words has the placeholder score 0.0, and this was read as a low measured score. A text of seven words about shopping gave the person "High Altruism" and "High Openness to Ambiguity", and `chat` was told to speak that way. Now a rule is written only when the person's own texts have at least 100 words and at least 5 matching words for that indicator, the same bar as for the writing style. Otherwise there is no rule.
+- **Profiles learned with an older version** may still hold such rules. `chat` and the Python SDK now leave them out, without a new `learn`.
+- **The literature search of `learn`** no longer looks for papers about a trait that was never measured.
+
+The bar removes rules without evidence. It does not make the remaining rules a personality test: they still come from counted words.
+
 ## [2.0.0] - 2026-12-23
 
 `explain` recognises many more true claims with an AI provider, and still approves no false one in the tests below.

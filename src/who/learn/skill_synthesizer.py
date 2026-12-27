@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from who import __version__
+from who.learn.boundary_synthesizer import RULE_FEATURES, has_enough_evidence
 from who.learn.indicators import without_unmeasured
 from who.utils.logger import get_logger
 
@@ -84,6 +85,10 @@ class SkillSynthesizer:
                     boundaries_payload = json.load(f)
                     derived_rules = boundaries_payload.get("operational_rules", [])
                     for dr in derived_rules:
+                        # The file may come from an earlier run with other texts or an older version.
+                        feature_name = RULE_FEATURES.get(dr.get("rule_id", ""))
+                        if feature_name and not has_enough_evidence(features, feature_name):
+                            continue
                         rule_text = f"[{dr.get('rule_id', 'RULE')}] {dr.get('directive', '')}"
                         if rule_text not in rules:
                             rules.append(rule_text)
